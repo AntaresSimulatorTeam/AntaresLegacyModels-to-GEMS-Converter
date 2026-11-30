@@ -171,8 +171,6 @@ class TemplateParameter(ModifiedBaseModel):
     name: str
     description: Optional[str] = None
     cluster_type: Optional[str] = None
-    # The objects the template is instantiated for: those matching an entry of
-    # `values` (all if not given), except those matching an entry of `exclude`
     values: Optional[list[ReferencedLegacyObjects]] = None
     exclude: Optional[list[ReferencedLegacyObjects]] = None
 
@@ -207,7 +205,7 @@ class TemplateInstance(TemplateBody):
 class ConversionTemplate(TemplateBody):
     """A conversion template as read from YAML: the body, with placeholders
     such as ${area}, and the template parameter, which says what the template
-    is instantiated for (`for_each`), which objects it keeps (`listed_objects`)
+    is instantiated for (`for_each`), which objects it keeps (`values_objects`)
     and which it skips (`excluded_objects`). Instantiated once per study
     object."""
 
@@ -255,46 +253,55 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': unknown placeholder "
                     f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
-        if parameter.values is not None and not parameter.values:
-            raise ValueError(f"Template '{self.name}': values must not be empty")
-        self._check_entries("values", self.listed_objects or [])
-        self._check_entries("exclude", self.excluded_objects)
+        # `values:` with its entries commented out would convert every object
+        if "values" in parameter.model_fields_set and not parameter.values:
+            raise ValueError(
+                f"Template '{self.name}': values must not be empty: remove it "
+                f"to convert every object"
+            )
+        self._check_entries("values", parameter.values or [])
+        self._check_entries("exclude", parameter.exclude or [])
         return self
 
-    def _check_entries(self, key: str, entries: list[ObjectProperties]) -> None:
+    def _check_entries(self, key: str, entries: list[ReferencedLegacyObjects]) -> None:
         """Check the entries of `values` or `exclude` (`key`): each must be
         able to match an object the template is instantiated for (see
         `templates.matches`)."""
         for entry in entries:
+            properties = entry.object_properties
+            set_fields = {name: v for name, v in properties if v is not None}
+            label = f"{key} entry '{entry.id}' {set_fields}"
             # An ill-formed entry would silently match nothing, or more than
             # meant: {type: area, area: fr, cluster: c} matches the whole area fr
-            fields = ENTRY_FIELDS.get(entry.type, ("area", "cluster"))
-            set_fields = {name for name, value in entry if value is not None}
-            if entry.type not in list(ObjectKind) or set_fields != {"type", *fields}:
+            fields = ENTRY_FIELDS.get(properties.type, ("area", "cluster"))
+            expected = {"type", *fields}
+            if properties.type not in list(ObjectKind) or set(set_fields) != expected:
                 raise ValueError(
-                    f"Template '{self.name}': invalid {key} entry {entry!r}, its "
-                    f"type must be one of {', '.join(ObjectKind)} and it must set "
-                    f"only {', '.join(fields)}"
+                    f"Template '{self.name}': invalid {label}, its type must be "
+                    f"one of {', '.join(ObjectKind)} and it must set only "
+                    f"{', '.join(fields)}"
                 )
             # Only an area entry or one of the kind the template is
             # instantiated for can match
             allowed = dict.fromkeys((ObjectKind.AREA, self.for_each))
-            if entry.type not in allowed:
+            if properties.type not in allowed:
                 raise ValueError(
-                    f"Template '{self.name}': {key} entry {entry!r} never "
-                    f"matches, the template is instantiated for each "
-                    f"{self.for_each}: only {' and '.join(allowed)} entries apply"
+                    f"Template '{self.name}': {label} never matches, the "
+                    f"template is instantiated for each {self.for_each}: only "
+                    f"{' and '.join(allowed)} entries apply"
                 )
             # ${area} is the only placeholder, substituted in a cluster entry
             # only: {type: area, area: ${area}} matches no area
-            values = " ".join(v for v in (entry.area, entry.link, entry.cluster) if v)
-            if entry.type in CLUSTER_KINDS:
-                values = values.replace("${area}", "")
-            if leftover := PLACEHOLDER_PATTERN.search(values):
+            ids = " ".join(
+                v for v in (properties.area, properties.link, properties.cluster) if v
+            )
+            if properties.type in CLUSTER_KINDS:
+                ids = ids.replace("${area}", "")
+            if leftover := PLACEHOLDER_PATTERN.search(ids):
                 raise ValueError(
-                    f"Template '{self.name}': {key} entry {entry!r} never "
-                    f"matches, '{leftover.group()}' is not substituted in an "
-                    f"entry of type {entry.type}"
+                    f"Template '{self.name}': {label} never matches, "
+                    f"'{leftover.group()}' is not substituted in an entry of "
+                    f"type {properties.type}"
                 )
 
     def _placeholders(self) -> set[str]:
@@ -337,10 +344,10 @@ class ConversionTemplate(TemplateBody):
         return TemplateInstance.model_validate_json(text)
 
     @property
-    def listed_objects(self) -> Optional[list[ObjectProperties]]:
-        """The entries of `values`: the template is only instantiated for the
-        objects matching one of them (see `templates.matches`), or for every
-        object if None."""
+    def values_objects(self) -> Optional[list[ObjectProperties]]:
+        """The objects this template is instantiated for, those matching one
+        of the entries of `values` (see `templates.matches`), or None for every
+        object."""
         values = self.template_parameters[0].values
         if values is None:
             return None

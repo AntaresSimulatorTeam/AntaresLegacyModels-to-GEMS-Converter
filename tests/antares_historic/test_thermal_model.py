@@ -13,7 +13,6 @@ from antares.craft.model.study import read_study_local
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.logger import Logger
-from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
 from antares_gems_converter.input_converter.src.templates import (
     load_conversion_template,
 )
@@ -23,6 +22,7 @@ from tests.antares_historic.utils import (
     first_optim_relgap,
     random_availability_ratio,
 )
+from tests.template_helpers import entry, with_entries
 
 ## TESTING PROCEDURE FOR GEMS MODEL REPRENSENTING ANTARES v9.3 "THERMAL CLUSTER"  : CONSTANT DATA  ##
 LOAD_FILES_DIR = Path("tests/antares_historic/data")
@@ -1034,19 +1034,10 @@ def test_restricted_thermal_clusters(
         marg_cluster_properties,
         pd.DataFrame(data=100 * np.ones((8760, 1))),
     )
-    data = load_conversion_template("thermal").model_dump()
-    data["template_parameters"][0]["values"] = [
-        {
-            "id": cluster,
-            "object-properties": {
-                "type": "thermal",
-                "area": "unique",
-                "cluster": cluster,
-            },
-        }
-        for cluster in ("prod2", "prod3")
-    ]
-    thermal = ConversionTemplate.model_validate(data)
+    thermal = with_entries(
+        load_conversion_template("thermal"),
+        values=[entry("thermal", area="unique", cluster=c) for c in ("prod2", "prod3")],
+    )
     original_study_path, converted_study_path = convert_study(
         auto_generated_studies_path, study_name, ["thermal"], {"thermal": thermal}
     )

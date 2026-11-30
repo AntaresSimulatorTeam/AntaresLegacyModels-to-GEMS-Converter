@@ -44,6 +44,8 @@ class StudyObject:
     link: Optional[str] = None
     area_from: Optional[str] = None
     area_to: Optional[str] = None
+    # Only a cluster can be disabled
+    enabled: bool = True
 
     def substitutions(self) -> dict[str, str]:
         """{placeholder: value} to instantiate a template for this object."""
@@ -109,24 +111,27 @@ def matches(obj: StudyObject, entries: Sequence[ObjectProperties]) -> bool:
 
 def _all_study_objects(
     kind: ObjectKind, study: Study, areas: Mapping[str, Area]
-) -> Iterator[tuple[StudyObject, bool]]:
-    """Yield, in study order, every link, area or cluster of the study of
-    `kind`, with whether it is enabled (only a cluster can be disabled)."""
+) -> Iterator[StudyObject]:
+    """Yield, in study order, every link, area or cluster of `kind` of the
+    study, disabled clusters included."""
     if kind == ObjectKind.LINK:
         for link in study.get_links().values():
             yield StudyObject(
                 kind, link=link.id, area_from=link.area_from_id, area_to=link.area_to_id
-            ), True
+            )
         return
     for area in areas.values():
         if kind == ObjectKind.AREA:
-            yield StudyObject(kind, area=area.id), True
+            yield StudyObject(kind, area=area.id)
             continue
         clusters = getattr(area, TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD[kind])()
         for cluster_id, cluster in clusters.items():
             yield StudyObject(
-                kind, area=area.id, cluster=cluster_id
-            ), cluster.properties.enabled
+                kind,
+                area=area.id,
+                cluster=cluster_id,
+                enabled=cluster.properties.enabled,
+            )
 
 
 def study_objects(
@@ -138,16 +143,16 @@ def study_objects(
     """Yield, in study order, the links, areas or clusters that
     `conversion_template` is instantiated for: those matching its `values`, if
     given, except those matching its `exclude` and the disabled clusters."""
-    values = conversion_template.listed_objects
+    values = conversion_template.values_objects
     exclusions = conversion_template.excluded_objects
-    for obj, enabled in _all_study_objects(conversion_template.for_each, study, areas):
+    for obj in _all_study_objects(conversion_template.for_each, study, areas):
         if values is not None and not matches(obj, values):
             continue
         if matches(obj, exclusions):
             continue
         # A disabled cluster contributes nothing in Antares: no component, and
         # in hybrid mode it is not deleted, so it stays, disabled, in the study
-        if not enabled:
+        if not obj.enabled:
             logger.warning(
                 f"{obj.kind} cluster '{obj.cluster}' in area "
                 f"'{obj.area}' is disabled; skipping conversion."
@@ -160,14 +165,13 @@ def check_values_match_study(
     conversion_template: ConversionTemplate, study: Study, areas: Mapping[str, Area]
 ) -> None:
     """Raise a ValueError if an entry of the `values` of `conversion_template`
-    matches no object of the study of its `for_each`, before `exclude`: a
-    misspelt id, or an area with no cluster of the template's type."""
+    matches none of the study's objects of the template's kind, ignoring
+    `exclude` and whether clusters are enabled: a misspelt id, or an area with
+    no cluster of the template's type."""
     values = conversion_template.template_parameters[0].values
     if values is None:
         return
-    objects = [
-        obj for obj, _ in _all_study_objects(conversion_template.for_each, study, areas)
-    ]
+    objects = list(_all_study_objects(conversion_template.for_each, study, areas))
     unmatched = [
         entry.id
         for entry in values

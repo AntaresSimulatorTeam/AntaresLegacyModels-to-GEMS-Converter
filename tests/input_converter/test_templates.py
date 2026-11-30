@@ -13,6 +13,7 @@
 import logging
 import shutil
 from pathlib import Path
+from typing import Callable, Optional, Sequence
 
 import pytest
 from antares.craft.model.renewable import RenewableClusterProperties
@@ -39,9 +40,11 @@ from antares_gems_converter.input_converter.src.templates import (
 )
 from tests.input_converter.conftest import (
     LIB_PATHS,
+    create_dataframe_from_constant,
     exclude_battery_artefacts,
     with_exclude,
 )
+from tests.template_helpers import entry, with_entries
 
 BATTERY_STUDY = Path(__file__).parent / "resources" / "mini_test_batterie_BP23"
 
@@ -119,9 +122,9 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
     ],
 )
 @pytest.mark.parametrize("key", ["values", "exclude"])
-def test_invalid_entry(object_properties: dict, key: str):
+def test_invalidentry(object_properties: dict, key: str):
     entries = [{"id": "e", "object-properties": object_properties}]
-    with pytest.raises(ValueError, match=f"invalid {key} entry"):
+    with pytest.raises(ValueError, match=f"invalid {key} entry 'e'"):
         _template([{"name": "area", key: entries}])
 
 
@@ -190,16 +193,18 @@ def test_entry_that_never_matches(
 def test_entry_that_can_match(template_parameter: dict, object_properties: dict):
     entries = [{"id": "e", "object-properties": object_properties}]
     template = _template([{**template_parameter, "values": entries}])
-    assert template.listed_objects == [ObjectProperties(**object_properties)]
+    assert template.values_objects == [ObjectProperties(**object_properties)]
     template = _template([{**template_parameter, "exclude": entries}])
     assert template.excluded_objects == [ObjectProperties(**object_properties)]
 
 
-def test_empty_values():
+@pytest.mark.parametrize("values", [[], None])
+def test_empty_values(values: Optional[list]):
+    # `values:` with its entries commented out is null
     with pytest.raises(ValueError, match="values must not be empty"):
-        _template([{"name": "area", "values": []}])
+        _template([{"name": "area", "values": values}])
     # Without values, every object
-    assert _template([{"name": "area"}]).listed_objects is None
+    assert _template([{"name": "area"}]).values_objects is None
 
 
 @pytest.mark.parametrize(
@@ -451,23 +456,11 @@ def study_w_clusters(local_study_with_st_storage: Study) -> Study:
     return study
 
 
-def _entry(type_: str, **fields: str) -> dict:
-    """An entry of values or exclude."""
-    return {
-        "id": "_".join([type_, *fields.values()]),
-        "object-properties": {"type": type_, **fields},
-    }
-
-
 def _with_values(
-    model: str, *values: dict, exclude: tuple[dict, ...] = ()
+    model: str, *values: dict, exclude: Sequence[dict] = ()
 ) -> ConversionTemplate:
     """The reference template of `model`, with `values` and `exclude`."""
-    data = load_conversion_template(model).model_dump()
-    parameter = data["template_parameters"][0]
-    parameter["values"] = list(values)
-    parameter["exclude"] = (parameter["exclude"] or []) + list(exclude)
-    return ConversionTemplate.model_validate(data)
+    return with_entries(load_conversion_template(model), list(values), exclude)
 
 
 def _selected(template: ConversionTemplate, study: Study) -> list:
@@ -484,45 +477,45 @@ def _selected(template: ConversionTemplate, study: Study) -> list:
 
 def test_values_select_areas_and_links(study_w_clusters: Study):
     # In study order, whatever the order of the entries
-    load = _with_values("load", _entry("area", area="it"), _entry("area", area="fr"))
+    load = _with_values("load", entry("area", area="it"), entry("area", area="fr"))
     assert _selected(load, study_w_clusters) == ["fr", "it"]
-    link = _with_values("link", _entry("link", link="at / fr"))
+    link = _with_values("link", entry("link", link="at / fr"))
     assert _selected(link, study_w_clusters) == ["at / fr"]
     # An area entry selects the links it is an end of
-    link = _with_values("link", _entry("area", area="it"))
+    link = _with_values("link", entry("area", area="it"))
     assert _selected(link, study_w_clusters) == ["at / it", "fr / it"]
 
 
 @pytest.mark.parametrize(
     "model, values, expected",
     [
-        ("thermal", [_entry("thermal", area="fr", cluster="coal")], [("fr", "coal")]),
+        ("thermal", [entry("thermal", area="fr", cluster="coal")], [("fr", "coal")]),
         # An area entry selects all its clusters of the template's type
         (
             "thermal",
-            [_entry("area", area="fr")],
+            [entry("area", area="fr")],
             [("fr", "gaz"), ("fr", "coal"), ("fr", "it_gaz")],
         ),
         # All of fr, and only coal in it
         (
             "thermal",
-            [_entry("area", area="fr"), _entry("thermal", area="it", cluster="coal")],
+            [entry("area", area="fr"), entry("thermal", area="it", cluster="coal")],
             [("fr", "gaz"), ("fr", "coal"), ("fr", "it_gaz"), ("it", "coal")],
         ),
         # ${area} stands for the area of the cluster: it_gaz in it only
         (
             "thermal",
-            [_entry("thermal", area="${area}", cluster="${area}_gaz")],
+            [entry("thermal", area="${area}", cluster="${area}_gaz")],
             [("it", "it_gaz")],
         ),
         (
             "renewable",
-            [_entry("renewable", area="it", cluster="it_pv")],
+            [entry("renewable", area="it", cluster="it_pv")],
             [("it", "it_pv")],
         ),
         (
             "short-term-storage",
-            [_entry("st_storage", area="fr", cluster="storage_1")],
+            [entry("st_storage", area="fr", cluster="storage_1")],
             [("fr", "storage_1")],
         ),
     ],
@@ -537,48 +530,56 @@ def test_values_select_clusters(
 def test_exclude_applies_after_values(study_w_clusters: Study):
     thermal = _with_values(
         "thermal",
-        _entry("area", area="fr"),
-        _entry("area", area="it"),
-        exclude=(
-            _entry("thermal", area="fr", cluster="coal"),
-            _entry("area", area="it"),
-        ),
+        entry("area", area="fr"),
+        entry("area", area="it"),
+        exclude=[
+            entry("thermal", area="fr", cluster="coal"),
+            entry("area", area="it"),
+        ],
     )
     assert _selected(thermal, study_w_clusters) == [("fr", "gaz"), ("fr", "it_gaz")]
 
 
-def test_values_must_match_the_study(study_w_clusters: Study):
-    study = study_w_clusters
-    areas = study.get_areas()
-    # Each entry that matches nothing is named
-    load = _with_values("load", _entry("area", area="fr"), _entry("area", area="de"))
-    with pytest.raises(ValueError, match="'load'.*\\['area_de'\\] match no area"):
-        check_values_match_study(load, study, areas)
-    # fr / at is not an antares-craft link id: at / fr is
-    link = _with_values("link", _entry("link", link="fr / at"))
-    with pytest.raises(ValueError, match="match no link"):
-        check_values_match_study(link, study, areas)
-    # An area with no cluster of the template's type
-    thermal = _with_values("thermal", _entry("area", area="at"))
-    with pytest.raises(ValueError, match="\\['area_at'\\] match no thermal"):
-        check_values_match_study(thermal, study, areas)
-    # ${area} entries match if any area has such a cluster
-    thermal = _with_values(
-        "thermal", _entry("thermal", area="${area}", cluster="${area}_nuclear")
-    )
-    with pytest.raises(ValueError, match="match no thermal"):
-        check_values_match_study(thermal, study, areas)
+@pytest.mark.parametrize(
+    "model, values, error",
+    [
+        # Each entry that matches nothing is named
+        (
+            "load",
+            [entry("area", area="fr"), entry("area", area="de")],
+            "'load'.*\\['area_de'\\] match no area",
+        ),
+        # fr / at is not an antares-craft link id: at / fr is
+        ("link", [entry("link", link="fr / at")], "match no link"),
+        # An area with no cluster of the template's type
+        ("thermal", [entry("area", area="at")], "\\['area_at'\\] match no thermal"),
+        # ${area} entries fail only if no area has such a cluster
+        (
+            "thermal",
+            [entry("thermal", area="${area}", cluster="${area}_nuclear")],
+            "match no thermal",
+        ),
+    ],
+)
+def test_values_must_match_the_study(
+    study_w_clusters: Study, model: str, values: list[dict], error: str
+):
+    template = _with_values(model, *values)
+    with pytest.raises(ValueError, match=error):
+        check_values_match_study(
+            template, study_w_clusters, study_w_clusters.get_areas()
+        )
 
-    # Checked before exclude: an entry whose objects are all excluded is valid
+
+def test_values_checked_before_exclude(study_w_clusters: Study):
+    # An entry whose objects are all excluded is valid
     thermal = _with_values(
         "thermal",
-        _entry("thermal", area="it", cluster="coal"),
-        exclude=(_entry("area", area="it"),),
+        entry("thermal", area="it", cluster="coal"),
+        exclude=[entry("area", area="it")],
     )
-    check_values_match_study(thermal, study, areas)
-    assert _selected(thermal, study) == []
-    # Without values, nothing to check
-    check_values_match_study(load_conversion_template("thermal"), study, areas)
+    check_values_match_study(thermal, study_w_clusters, study_w_clusters.get_areas())
+    assert _selected(thermal, study_w_clusters) == []
 
 
 def test_listed_disabled_cluster(
@@ -588,8 +589,8 @@ def test_listed_disabled_cluster(
     areas["fr"].create_thermal_cluster("off", ThermalClusterProperties(enabled=False))
     thermal = _with_values(
         "thermal",
-        _entry("thermal", area="fr", cluster="gaz"),
-        _entry("thermal", area="fr", cluster="off"),
+        entry("thermal", area="fr", cluster="gaz"),
+        entry("thermal", area="fr", cluster="off"),
     )
     # It exists, so listing it is not an error, but it is skipped with a warning
     check_values_match_study(thermal, study_w_clusters, areas)
@@ -604,7 +605,7 @@ def _study_converter(study: Study, mode: str) -> AntaresStudyConverter:
         logger=Logger(__name__, study.path),
         mode=mode,
         lib_paths=LIB_PATHS,
-        models_to_convert=["load", "thermal"],
+        models_to_convert=[],
         output_folder=study.path.parent / "converter_output",
     )
 
@@ -614,12 +615,11 @@ def test_values_checked_at_load(
 ):
     converter = _study_converter(study_w_clusters, "full")
     templates = {
-        "load": _with_values("load", _entry("area", area="de")),
+        "load": _with_values("load", entry("area", area="de")),
         "thermal": load_conversion_template("thermal"),
     }
     monkeypatch.setattr(
-        "antares_gems_converter.input_converter.src.converter."
-        "load_conversion_templates",
+        f"{AntaresStudyConverter.__module__}.load_conversion_templates",
         lambda models: templates,
     )
     with pytest.raises(ValueError, match="\\['area_de'\\] match no area"):
@@ -629,7 +629,7 @@ def test_values_checked_at_load(
 @pytest.mark.parametrize("mode", ["full", "hybrid"])
 def test_values_only_restrict_their_template(study_w_clusters: Study, mode: str):
     converter = _study_converter(study_w_clusters, mode)
-    thermal = _with_values("thermal", _entry("thermal", area="fr", cluster="coal"))
+    thermal = _with_values("thermal", entry("thermal", area="fr", cluster="coal"))
     templates = {"thermal": thermal, "link": load_conversion_template("link")}
     system, _ = converter.system_and_scenario_groups(templates)
     assert [c.id for c in system.components] == [
@@ -648,32 +648,69 @@ def test_values_only_restrict_their_template(study_w_clusters: Study, mode: str)
         assert set(areas["it"].get_thermals()) == {"it_gaz", "coal"}
 
 
+def _links(study: Study) -> set:
+    return set(study.get_links())
+
+
+def _clusters(getter: str) -> Callable[[Study], set]:
+    def clusters(study: Study) -> set:
+        areas = study.get_areas()
+        return {(a, c) for a in areas for c in getattr(areas[a], getter)()}
+
+    return clusters
+
+
+def _areas_with_load(study: Study) -> set:
+    # A blanked load reads back as zeros
+    areas = study.get_areas()
+    return {a for a in areas if areas[a].get_load_matrix().to_numpy().any()}
+
+
 @pytest.mark.parametrize(
-    "model, values, converted, kept",
+    "model, values, converted, remaining, kept",
     [
         (
             "link",
-            [_entry("link", link="at / fr")],
+            [entry("link", link="at / fr")],
             ["at_fr_link"],
+            _links,
             {"at / it", "fr / it"},
         ),
         (
             "renewable",
-            [_entry("renewable", area="it", cluster="it_pv")],
+            [entry("renewable", area="it", cluster="it_pv")],
             ["it_renewable_it_pv"],
+            _clusters("get_renewables"),
             {("fr", "generation")},
         ),
         (
             "short-term-storage",
-            [_entry("area", area="it")],
+            [entry("area", area="it")],
             ["it_short_term_storage_it_storage"],
+            _clusters("get_st_storages"),
             {("fr", "storage_1")},
+        ),
+        # An area-level object is blanked, not deleted: only the listed one
+        (
+            "load",
+            [entry("area", area="fr")],
+            ["fr_load_gems"],
+            _areas_with_load,
+            {"it"},
         ),
     ],
 )
 def test_objects_not_listed_stay_legacy(
-    study_w_clusters: Study, model: str, values: list, converted: list, kept: set
+    study_w_clusters: Study,
+    model: str,
+    values: list,
+    converted: list,
+    remaining: Callable[[Study], set],
+    kept: set,
 ):
+    areas = study_w_clusters.get_areas()
+    for area in ("fr", "it"):
+        areas[area].set_load(create_dataframe_from_constant(8760, value=100))
     converter = _study_converter(study_w_clusters, "hybrid")
     system, _ = converter.system_and_scenario_groups(
         {model: _with_values(model, *values)}
@@ -682,14 +719,7 @@ def test_objects_not_listed_stay_legacy(
     delete_legacy_objects(
         converter.study, converter.areas, converter.legacy_objects, converter.logger
     )
-    areas = converter.study.get_areas()
-    if model == "link":
-        remaining = set(converter.study.get_links())
-    elif model == "renewable":
-        remaining = {(a, c) for a in areas for c in areas[a].get_renewables()}
-    else:
-        remaining = {(a, c) for a in areas for c in areas[a].get_st_storages()}
-    assert remaining == kept
+    assert remaining(converter.study) == kept
 
 
 def test_duplicate_component_ids(study_w_clusters: Study):

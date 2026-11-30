@@ -24,6 +24,7 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
+from tests.template_helpers import with_entries
 
 
 @pytest.fixture
@@ -78,10 +79,7 @@ def with_exclude(
     template: ConversionTemplate, entries: list[dict]
 ) -> ConversionTemplate:
     """Return a copy of `template` whose `exclude` also has `entries`."""
-    data = template.model_dump()
-    parameter = data["template_parameters"][0]
-    parameter["exclude"] = (parameter["exclude"] or []) + entries
-    return ConversionTemplate.model_validate(data)
+    return with_entries(template, exclude=entries)
 
 
 def exclude_battery_artefacts(
