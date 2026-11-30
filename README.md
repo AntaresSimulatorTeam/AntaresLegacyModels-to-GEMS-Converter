@@ -62,6 +62,8 @@ antares-to-gems --conf path/to/config.ini --logging path/to/output.log
 
 The `--conf` and `--logging` arguments are optional — they default to `data/config.ini` and `data/logging.log` respectively.
 
+How the converter gives each GEMS component its scenario group, from the legacy scenario builder or from your own `modeler-scenariobuilder.dat`: see [docs/scenario-groups.md](docs/scenario-groups.md).
+
 ## Related projects
 
 | Project | Description |
