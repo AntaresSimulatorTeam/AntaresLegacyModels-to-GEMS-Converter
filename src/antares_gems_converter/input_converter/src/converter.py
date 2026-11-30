@@ -46,8 +46,9 @@ from antares_gems_converter.input_converter.src.parsing import (
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
     get_legacy_sb,
+    groups_defined_in,
     legacy_sb_source,
-    read_scenario_groups,
+    read_user_scenario_builder,
     read_year_ts,
     write_scenario_builder_file,
 )
@@ -105,8 +106,8 @@ class SystemFragment:
 
     def add_group(self, group: str, year_ts: dict[int, int], component_id: str) -> None:
         """Put the component `component_id` in the scenario group `group`,
-        with the years `year_ts`: those of the components already in it, or a
-        ValueError."""
+        with the entries `year_ts`, {year: ts index}: those of the components
+        already in it, or a ValueError."""
         components = self.group_components.setdefault(group, [])
         if self.group_data.setdefault(group, year_ts) != year_ts:
             raise ValueError(
@@ -135,12 +136,11 @@ class AntaresStudyConverter:
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
         self.modeler_scenario_builder_file = modeler_scenario_builder_file
-        # The groups it defines take their years from it
-        self.user_scenario_groups = (
-            read_scenario_groups(modeler_scenario_builder_file)
-            if modeler_scenario_builder_file
-            else set()
+        # The groups the user's file defines take their years from it
+        self.user_sb_lines = read_user_scenario_builder(
+            modeler_scenario_builder_file, logger
         )
+        self.user_scenario_groups = groups_defined_in(self.user_sb_lines or [])
         try:
             self.mode = ConversionMode(mode)
         except ValueError:
@@ -221,8 +221,10 @@ class AntaresStudyConverter:
                 continue
             scenario_group = None
             if comp.scenario_group is not None:
+                # " / " in group names comes from link IDs (e.g. "at / fr")
+                group = comp.scenario_group.replace(" / ", "_")
                 scenario_group = self._scenario_group(
-                    instance.name, comp, legacy_sb, fragment
+                    instance.name, comp, group, legacy_sb, fragment
                 )
                 if scenario_group is None:
                     ungrouped.append(comp.id)
@@ -270,24 +272,18 @@ class AntaresStudyConverter:
         self,
         template_name: str,
         comp: ComponentConversionConfig,
+        group: str,
         legacy_sb: ScenarioBuilder | None,
         fragment: SystemFragment,
     ) -> Optional[str]:
-        """The scenario group of `comp`, which declares one, or None.
+        """Return `group`, the scenario group `comp` declares, or None.
 
         A group the user's modeler-scenariobuilder.dat defines takes its years
         from it. Otherwise the years are the explicit legacy SB entries of the
         legacy object `comp` reads (see `legacy_sb_source`), recorded in
         `fragment`; there is no group if it reads none or all are random.
         """
-        assert comp.scenario_group is not None
-        # " / " in group names comes from link IDs (e.g. "at / fr")
-        group = comp.scenario_group.replace(" / ", "_")
         if group in self.user_scenario_groups:
-            self.logger.info(
-                f"Scenario group '{group}' of component '{comp.id}': years from "
-                f"{self.modeler_scenario_builder_file}, legacy SB not read"
-            )
             return group
         source = legacy_sb_source(template_name, comp)
         year_ts = read_year_ts(legacy_sb, source) if source else {}
@@ -379,6 +375,16 @@ class AntaresStudyConverter:
                 f"Error while converting model '{conversion_template.name}' to "
                 f"component list: {e!r}. Please check the model configuration file."
             )
+        if from_user := [
+            c.id
+            for c in fragment.components
+            if c.scenario_group in self.user_scenario_groups
+        ]:
+            self.logger.info(
+                f"Template '{conversion_template.name}': scenario groups of "
+                f"components {from_user} from {self.modeler_scenario_builder_file}, "
+                f"legacy scenario builder not read"
+            )
         if ungrouped:
             self.logger.warning(
                 f"Template '{conversion_template.name}': no scenario group for "
@@ -455,12 +461,9 @@ class AntaresStudyConverter:
             self.load_and_check_templates()
         )
 
-        if self.modeler_scenario_builder_file or scenario_groups:
+        if self.user_sb_lines is not None or scenario_groups:
             write_scenario_builder_file(
-                scenario_groups,
-                series_folder,
-                self.logger,
-                self.modeler_scenario_builder_file,
+                scenario_groups, series_folder, self.logger, self.user_sb_lines or []
             )
 
         if self.mode == ConversionMode.HYBRID:

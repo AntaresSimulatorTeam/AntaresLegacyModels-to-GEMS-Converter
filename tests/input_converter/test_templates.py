@@ -231,19 +231,23 @@ def test_read_year_ts(fr_wind: Study):
 @pytest.mark.parametrize(
     "model, obj, source",
     [
-        ("thermal", FR_GAZ, ("thermal", "fr", "gaz", None)),
-        ("wind", FR, ("wind", "fr", None, None)),
+        ("thermal", FR_GAZ, {"type": "thermal", "area": "fr", "cluster": "gaz"}),
+        ("wind", FR, {"type": "wind", "area": "fr"}),
         # Several fields of the same object
-        ("hydro", FR, ("hydro", "fr", None, None)),
-        ("link", AT_FR, ("link", None, None, "at / fr")),
+        ("hydro", FR, {"type": "hydro", "area": "fr"}),
+        ("link", AT_FR, {"type": "link", "link": "at / fr"}),
         # No object with a legacy SB entry
         ("short-term-storage", StudyObject(ObjectKind.ST_STORAGE, "fr", "s"), None),
     ],
 )
-def test_legacy_sb_source(model: str, obj: StudyObject, source: Optional[tuple]):
+def test_legacy_sb_source(model: str, obj: StudyObject, source: Optional[dict]):
     component = load_conversion_template(model).instantiate(obj.substitutions())
     found = legacy_sb_source(model, component.components[0])
-    assert source == (found and (found.type, found.area, found.cluster, found.link))
+    if source is None:
+        assert found is None
+    else:
+        assert found is not None
+        assert found.model_dump(exclude={"field"}, exclude_none=True) == source
 
 
 def test_legacy_sb_source_several_objects():

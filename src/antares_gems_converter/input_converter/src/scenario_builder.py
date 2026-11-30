@@ -19,7 +19,7 @@ from typing import Optional
 from antares.craft.model.scenario_builder import ScenarioBuilder
 from antares.craft.model.study import Study
 
-from antares_gems_converter.input_converter.src.config import LEGACY_TYPE_TO_SB_ATTR
+from antares_gems_converter.input_converter.src.config import LEGACY_SB_TYPES
 from antares_gems_converter.input_converter.src.parsing import (
     ComponentConversionConfig,
     ObjectProperties,
@@ -50,7 +50,7 @@ def legacy_sb_source(
         if (
             parameter.scenario_dependent
             and source is not None
-            and source.type in LEGACY_TYPE_TO_SB_ATTR
+            and source.type in LEGACY_SB_TYPES
         ):
             # Several fields of one object share its entry
             sources[(source.type, source.area, source.cluster, source.link)] = source
@@ -71,7 +71,7 @@ def read_year_ts(
     random) legacy SB entry for `source`."""
     if legacy_sb is None:
         return {}
-    sb_matrices = getattr(legacy_sb, LEGACY_TYPE_TO_SB_ATTR[source.type])
+    sb_matrices = getattr(legacy_sb, source.type)
     if source.type == "link":
         # SB link ids are sorted alphabetically
         sb_matrix = sb_matrices.get_link(source.link)
@@ -84,10 +84,26 @@ def read_year_ts(
     }
 
 
-def read_scenario_groups(sb_file: Path) -> set[str]:
-    """Return the scenario groups that `sb_file`, a modeler-scenariobuilder.dat,
-    defines: its lines are `<group>, <year> = <ts>`, or blank, or `#` comments."""
-    lines = (line.strip() for line in sb_file.read_text().splitlines())
+def read_user_scenario_builder(
+    sb_file: Optional[Path], logger: logging.Logger
+) -> Optional[list[str]]:
+    """Return the lines of `sb_file`, the user's modeler-scenariobuilder.dat,
+    or None if it is not given, or cannot be read (with a warning)."""
+    if sb_file is None:
+        return None
+    try:
+        # utf-8-sig: a BOM would stick to the first group name
+        return sb_file.read_text(encoding="utf-8-sig").splitlines()
+    except OSError as e:
+        logger.warning(f"Could not read the scenario builder file {sb_file}: {e}")
+        return None
+
+
+def groups_defined_in(sb_lines: list[str]) -> set[str]:
+    """Return the scenario groups that the lines of a modeler-scenariobuilder.dat
+    define: the text before the first comma of each line, blank lines and `#`
+    comments aside."""
+    lines = (line.strip() for line in sb_lines)
     return {
         line.split(",", 1)[0].strip()
         for line in lines
@@ -116,12 +132,12 @@ def write_scenario_builder_file(
     group_data: dict[str, dict[int, int]],
     series_folder: Path,
     logger: logging.Logger,
-    user_file: Optional[Path] = None,
+    user_lines: list[str],
 ) -> None:
-    """Write modeler-scenariobuilder.dat: the lines of `user_file`, if given,
-    then the lines of `group_data`, {group: {year: ts index}}, whose groups it
-    does not define."""
-    lines = user_file.read_text().splitlines() if user_file else []
+    """Write modeler-scenariobuilder.dat: `user_lines`, the lines of the user's
+    file, then one line per year of each group of `group_data`, {group: {year:
+    ts index}}, sorted by group then year."""
+    lines = list(user_lines)
     for group in sorted(group_data):
         for year, ts_index in sorted(group_data[group].items()):
             lines.append(f"{group}, {year} = {ts_index}")

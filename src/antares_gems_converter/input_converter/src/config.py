@@ -56,17 +56,9 @@ MATRIX_TYPES_TO_GET_METHOD = {
     "misc_gen": "get_misc_gen_matrix",
 }
 
-# The legacy SB attribute of each object-properties type that has a legacy SB
-# entry: by cluster (thermal, renewable), by link, or else by area
-LEGACY_TYPE_TO_SB_ATTR: dict[str, str] = {
-    "thermal": "thermal",
-    "renewable": "renewable",
-    "load": "load",
-    "solar": "solar",
-    "wind": "wind",
-    "hydro": "hydro",
-    "link": "link",
-}
+# The object-properties types with a legacy SB entry, each also the name of its
+# legacy SB attribute: by cluster (thermal, renewable), by link, else by area
+LEGACY_SB_TYPES = {"thermal", "renewable", "load", "solar", "wind", "hydro", "link"}
 TIMESERIES_NAME_TO_METHOD = {
     "capacity_direct": "get_capacity_direct",
     "capacity_indirect": "get_capacity_indirect",
