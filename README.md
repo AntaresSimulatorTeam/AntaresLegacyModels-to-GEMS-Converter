@@ -62,6 +62,8 @@ antares-to-gems --conf path/to/config.ini --logging path/to/output.log
 
 The `--conf` and `--logging` arguments are optional — they default to `data/config.ini` and `data/logging.log` respectively.
 
+To choose which areas, links or clusters a conversion template is applied to (`values`, `exclude`), see [docs/template-parameters.md](docs/template-parameters.md).
+
 ## Related projects
 
 | Project | Description |
