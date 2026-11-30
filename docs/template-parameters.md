@@ -36,10 +36,6 @@ Each conversion template has one template parameter, which says what the templat
   - **hybrid mode**: they stay legacy, simulated as before;
   - **full mode**: they are absent from the converted system. Leaving out an area does not leave out what the other templates connect to it: their components still connect to the area's node, which is missing, and the converter does not check it. Restrict the templates consistently, e.g. exclude the area in the link, thermal, load… templates too.
 
-## Where the templates are
-
-The converter reads the templates from the package: `src/antares_gems_converter/input_converter/data/model_configuration/*.yaml`. To restrict what a template converts, edit its file there, in a source checkout or in the installed package; edits to an installed package are lost when it is reinstalled or upgraded. The models converted are those named in `model_list` of the converter configuration in hybrid mode, and all those of `MODEL_NAME_TO_FILE_NAME` (`src/antares_gems_converter/input_converter/src/config.py`) in full mode.
-
 ## Examples
 
 The examples use a study with:

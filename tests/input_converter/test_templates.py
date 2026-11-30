@@ -41,10 +41,11 @@ from antares_gems_converter.input_converter.src.templates import (
 from tests.input_converter.conftest import (
     LIB_PATHS,
     create_dataframe_from_constant,
+    entry,
     exclude_battery_artefacts,
+    with_entries,
     with_exclude,
 )
-from tests.template_helpers import entry, with_entries
 
 BATTERY_STUDY = Path(__file__).parent / "resources" / "mini_test_batterie_BP23"
 
@@ -122,7 +123,7 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
     ],
 )
 @pytest.mark.parametrize("key", ["values", "exclude"])
-def test_invalidentry(object_properties: dict, key: str):
+def test_invalid_entry(object_properties: dict, key: str):
     entries = [{"id": "e", "object-properties": object_properties}]
     with pytest.raises(ValueError, match=f"invalid {key} entry 'e'"):
         _template([{"name": "area", key: entries}])
@@ -614,10 +615,7 @@ def test_values_checked_at_load(
     study_w_clusters: Study, monkeypatch: pytest.MonkeyPatch
 ):
     converter = _study_converter(study_w_clusters, "full")
-    templates = {
-        "load": _with_values("load", entry("area", area="de")),
-        "thermal": load_conversion_template("thermal"),
-    }
+    templates = {"load": _with_values("load", entry("area", area="de"))}
     monkeypatch.setattr(
         f"{AntaresStudyConverter.__module__}.load_conversion_templates",
         lambda models: templates,

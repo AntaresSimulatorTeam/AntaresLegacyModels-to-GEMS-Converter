@@ -10,7 +10,7 @@
 #
 # This file is part of the Antares project.
 from pathlib import Path
-from typing import Union
+from typing import Optional, Sequence, Union
 
 import pandas as pd
 import pytest
@@ -24,7 +24,6 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
-from tests.template_helpers import with_entries
 
 
 @pytest.fixture
@@ -73,6 +72,30 @@ INJECTION_CLUSTERS_EXCLUDE = safe_load(
   object-properties: {type: thermal, area: "${area}", cluster: "${area}_batteries_inj"}
 """
 )
+
+
+def entry(type_: str, **fields: str) -> dict:
+    """An entry of `values` or `exclude`, its id made of its fields."""
+    return {
+        "id": "_".join([type_, *fields.values()]),
+        "object-properties": {"type": type_, **fields},
+    }
+
+
+def with_entries(
+    template: ConversionTemplate,
+    values: Optional[list[dict]] = None,
+    exclude: Sequence[dict] = (),
+) -> ConversionTemplate:
+    """A copy of `template` with `values`, if given, and `exclude` added to
+    its own exclusions."""
+    # exclude_unset: a dumped `values: None` would read as `values:` left empty
+    data = template.model_dump(exclude_unset=True)
+    parameter = data["template_parameters"][0]
+    if values is not None:
+        parameter["values"] = values
+    parameter["exclude"] = (parameter.get("exclude") or []) + list(exclude)
+    return ConversionTemplate.model_validate(data)
 
 
 def with_exclude(
