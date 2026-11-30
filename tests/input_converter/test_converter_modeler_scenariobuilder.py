@@ -668,6 +668,40 @@ class TestScenarioGroupRules:
         converter.process_all()
         assert not self._written(converter).exists()
 
+    def test_undecodable_user_file(
+        self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        # Not UTF-8 (e.g. cp1252): a warning, then as without a user file
+        sb_file = tmp_path / "cp1252.dat"
+        sb_file.write_bytes("# énergie\nmy_group, 0 = 1".encode("cp1252"))
+        with caplog.at_level(logging.WARNING):
+            converter = self._converter(fr_wind, sb_file)
+        assert "cp1252.dat" in caplog.text
+        assert converter.user_sb_lines is None
+
+    def test_user_file_as_str(self, fr_wind: Study, tmp_path: Path):
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("my_group, 0 = 1")
+        converter = self._converter(fr_wind, str(sb_file))  # type: ignore[arg-type]
+        assert converter.user_scenario_groups == {"my_group"}
+
+    def test_component_that_fails_leaves_no_group(
+        self, fr_wind: Study, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The component fails after its group is read: the template error is
+        # logged, and its group must not reach modeler-scenariobuilder.dat
+        self._set_sb(fr_wind, gaz=[3])
+        converter = self._converter(fr_wind)
+
+        def fail(*args, **kwargs):
+            raise FileNotFoundError("series")
+
+        monkeypatch.setattr(converter, "_component_schema", fail)
+        _, groups = converter.system_and_scenario_groups(
+            {"thermal": self._template("thermal")}
+        )
+        assert groups == {}
+
     def test_no_group_one_warning_per_template(
         self, fr_wind: Study, caplog: pytest.LogCaptureFixture
     ):

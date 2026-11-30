@@ -109,10 +109,14 @@ class SystemFragment:
         with the entries `year_ts`, {year: ts index}: those of the components
         already in it, or a ValueError."""
         components = self.group_components.setdefault(group, [])
-        if self.group_data.setdefault(group, year_ts) != year_ts:
+        if (group_year_ts := self.group_data.setdefault(group, year_ts)) != year_ts:
             raise ValueError(
                 f"Scenario group '{group}': components {components} and "
-                f"'{component_id}' have different legacy scenario builder entries"
+                f"'{component_id}' have different legacy scenario builder entries "
+                f"({group_year_ts} and {year_ts}, {{year: ts index}}). If they are "
+                f"different objects whose ids give the same group name (ids are "
+                f"joined with '_', and ' / ' becomes '_'), give one of them "
+                f"another scenario-group in the template"
             )
         components.append(component_id)
 
@@ -219,12 +223,12 @@ class AntaresStudyConverter:
             ):
                 skipped_components.add(comp.id)
                 continue
-            scenario_group = None
+            scenario_group, year_ts = None, None
             if comp.scenario_group is not None:
                 # " / " in group names comes from link IDs (e.g. "at / fr")
                 group = comp.scenario_group.replace(" / ", "_")
-                scenario_group = self._scenario_group(
-                    instance.name, comp, group, legacy_sb, fragment
+                scenario_group, year_ts = self._scenario_group(
+                    instance.name, comp, group, legacy_sb
                 )
                 if scenario_group is None:
                     ungrouped.append(comp.id)
@@ -233,6 +237,10 @@ class AntaresStudyConverter:
                     comp, instance.model, scenario_group, id_suffix, mp
                 )
             )
+            # Recorded once the component exists: a component that fails to
+            # convert leaves no group in modeler-scenariobuilder.dat
+            if scenario_group is not None and year_ts:
+                fragment.add_group(scenario_group, year_ts, comp.id)
 
         if self.mode == ConversionMode.HYBRID:
             for area_connection in instance.area_connections:
@@ -274,23 +282,22 @@ class AntaresStudyConverter:
         comp: ComponentConversionConfig,
         group: str,
         legacy_sb: ScenarioBuilder | None,
-        fragment: SystemFragment,
-    ) -> Optional[str]:
-        """Return `group`, the scenario group `comp` declares, or None.
+    ) -> tuple[Optional[str], Optional[dict[int, int]]]:
+        """Return `group`, the scenario group `comp` declares, or None, with
+        the years to record for it, {year: ts index}, or None.
 
         A group the user's modeler-scenariobuilder.dat defines takes its years
-        from it. Otherwise the years are the explicit legacy SB entries of the
-        legacy object `comp` reads (see `legacy_sb_source`), recorded in
-        `fragment`; there is no group if it reads none or all are random.
+        from it (none to record). Otherwise the years are the explicit legacy
+        SB entries of the legacy object `comp` reads (see `legacy_sb_source`);
+        there is no group if it reads none or all are random.
         """
         if group in self.user_scenario_groups:
-            return group
+            return group, None
         source = legacy_sb_source(template_name, comp)
         year_ts = read_year_ts(legacy_sb, source) if source else {}
         if not year_ts:
-            return None
-        fragment.add_group(group, year_ts, comp.id)
-        return group
+            return None, None
+        return group, year_ts
 
     def _component_schema(
         self,

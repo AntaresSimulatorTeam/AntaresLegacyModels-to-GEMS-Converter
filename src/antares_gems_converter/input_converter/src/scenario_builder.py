@@ -58,8 +58,8 @@ def legacy_sb_source(
         raise ValueError(
             f"Template '{template_name}', component '{component.id}': its "
             f"scenario-dependent parameters read several legacy objects with a "
-            f"legacy scenario builder entry {sorted(sources)}, so its scenario "
-            f"group is ambiguous"
+            f"legacy scenario builder entry {sorted(sources, key=str)}, so its "
+            f"scenario group is ambiguous"
         )
     return next(iter(sources.values()), None)
 
@@ -85,7 +85,7 @@ def read_year_ts(
 
 
 def read_user_scenario_builder(
-    sb_file: Optional[Path], logger: logging.Logger
+    sb_file: Optional[Path | str], logger: logging.Logger
 ) -> Optional[list[str]]:
     """Return the lines of `sb_file`, the user's modeler-scenariobuilder.dat,
     or None if it is not given, or cannot be read (with a warning)."""
@@ -93,8 +93,8 @@ def read_user_scenario_builder(
         return None
     try:
         # utf-8-sig: a BOM would stick to the first group name
-        return sb_file.read_text(encoding="utf-8-sig").splitlines()
-    except OSError as e:
+        return Path(sb_file).read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
         logger.warning(f"Could not read the scenario builder file {sb_file}: {e}")
         return None
 
