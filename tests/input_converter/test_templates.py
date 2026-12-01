@@ -13,6 +13,7 @@
 import logging
 import shutil
 from pathlib import Path
+from typing import Optional
 
 import pytest
 from antares.craft.model.renewable import RenewableClusterProperties
@@ -23,11 +24,15 @@ from antares_gems_converter.input_converter.src.converter import AntaresStudyCon
 from antares_gems_converter.input_converter.src.deletion import delete_legacy_objects
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
+    ComponentConversionConfig,
     ConversionTemplate,
     ObjectKind,
     ObjectProperties,
 )
-from antares_gems_converter.input_converter.src.scenario_builder import read_year_ts
+from antares_gems_converter.input_converter.src.scenario_builder import (
+    legacy_sb_source,
+    read_year_ts,
+)
 from antares_gems_converter.input_converter.src.templates import (
     StudyObject,
     is_excluded,
@@ -206,25 +211,64 @@ def test_study_object_substitutions():
     assert AT_FR.substitutions()["${link}"] == "at / fr"
 
 
-def test_read_year_ts_by_kind(fr_wind: Study):
+def test_read_year_ts(fr_wind: Study):
     sb = fr_wind.get_scenario_builder()
     sb.wind.get_area("fr").set_new_scenario([2])
     sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
     sb.renewable.get_cluster("fr", "generation").set_new_scenario([4])
     sb.link.get_link("at / fr").set_new_scenario([5])
 
-    assert read_year_ts(sb, "wind", FR) == {0: 2}
-    # Templates without a legacy SB attribute
-    assert read_year_ts(sb, "area", FR) == {}
-    assert read_year_ts(sb, "misc_gen", FR) == {}
-    assert read_year_ts(sb, "battery", FR) == {}
-    assert read_year_ts(sb, "thermal", FR_GAZ) == {0: 3}
-    generation = StudyObject(ObjectKind.RENEWABLE, area="fr", cluster="generation")
-    assert read_year_ts(sb, "renewable", generation) == {0: 4}
-    storage = StudyObject(ObjectKind.ST_STORAGE, area="fr", cluster="storage_1")
-    assert read_year_ts(sb, "st_storage", storage) == {}
-    assert read_year_ts(sb, "link", AT_FR) == {0: 5}
-    assert read_year_ts(None, "wind", FR) == {}
+    wind = ObjectProperties(type="wind", area="fr")
+    assert read_year_ts(sb, wind) == {0: 2}
+    gaz = ObjectProperties(type="thermal", area="fr", cluster="gaz")
+    assert read_year_ts(sb, gaz) == {0: 3}
+    generation = ObjectProperties(type="renewable", area="fr", cluster="generation")
+    assert read_year_ts(sb, generation) == {0: 4}
+    assert read_year_ts(sb, ObjectProperties(type="link", link="at / fr")) == {0: 5}
+    assert read_year_ts(None, wind) == {}
+
+
+@pytest.mark.parametrize(
+    "model, obj, source",
+    [
+        ("thermal", FR_GAZ, {"type": "thermal", "area": "fr", "cluster": "gaz"}),
+        ("wind", FR, {"type": "wind", "area": "fr"}),
+        # Several fields of the same object
+        ("hydro", FR, {"type": "hydro", "area": "fr"}),
+        ("link", AT_FR, {"type": "link", "link": "at / fr"}),
+        # No object with a legacy SB entry
+        ("short-term-storage", StudyObject(ObjectKind.ST_STORAGE, "fr", "s"), None),
+    ],
+)
+def test_legacy_sb_source(model: str, obj: StudyObject, source: Optional[dict]):
+    component = load_conversion_template(model).instantiate(obj.substitutions())
+    found = legacy_sb_source(model, component.components[0])
+    if source is None:
+        assert found is None
+    else:
+        assert found is not None
+        assert found.model_dump(exclude={"field"}, exclude_none=True) == source
+
+
+def test_legacy_sb_source_several_objects():
+    value = {"object-properties": {"type": "thermal", "area": "fr", "cluster": "gaz"}}
+    other = {"object-properties": {"type": "thermal", "area": "fr", "cluster": "coal"}}
+    component = ComponentConversionConfig.model_validate(
+        {
+            "id": "c",
+            "parameters": [
+                {"id": "p", "scenario-dependent": True, "value": value},
+                {"id": "q", "scenario-dependent": True, "value": other},
+            ],
+        }
+    )
+    with pytest.raises(ValueError, match="component 'c'.*several legacy objects"):
+        legacy_sb_source("t", component)
+    # A parameter that is not scenario-dependent does not count
+    component.parameters[1].scenario_dependent = False
+    assert legacy_sb_source("t", component) == ObjectProperties(
+        **value["object-properties"]
+    )
 
 
 def test_battery_exclusions():

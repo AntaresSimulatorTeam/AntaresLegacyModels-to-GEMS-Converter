@@ -9,15 +9,24 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
+import logging
+from pathlib import Path
+from typing import Optional
+
 import pytest
 from antares.craft.model.area import AreaProperties
 from antares.craft.model.hydro import HydroProperties
 from antares.craft.model.settings.general import GeneralParametersUpdate
 from antares.craft.model.settings.study_settings import StudySettingsUpdate
 from antares.craft.model.study import Study, create_study_local
+from antares.craft.model.thermal import ThermalClusterProperties
 
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.logger import Logger
+from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
+from antares_gems_converter.input_converter.src.templates import (
+    load_conversion_template,
+)
 from tests.input_converter.conftest import create_dataframe_from_constant
 
 LIB_PATHS = [
@@ -576,3 +585,194 @@ class TestScenarioBuilderTwoAreas:
         assert (
             not sb_file.exists()
         ), "No SB file must be generated when the legacy SB is empty"
+
+
+class TestScenarioGroupRules:
+    """The scenario group of a component, from the user's
+    modeler-scenariobuilder.dat or from the legacy object it reads."""
+
+    @staticmethod
+    def _converter(
+        study: Study, sb_file: Optional[Path] = None
+    ) -> AntaresStudyConverter:
+        return AntaresStudyConverter(
+            study_input=study,
+            logger=Logger(__name__, study.path),
+            lib_paths=LIB_PATHS,
+            models_to_convert=["wind", "thermal"],
+            output_folder=study.path.parent / "converter_output",
+            modeler_scenario_builder_file=sb_file,
+        )
+
+    @staticmethod
+    def _set_sb(study: Study, wind: Optional[list] = None, **thermal: list) -> None:
+        sb = study.get_scenario_builder()
+        if wind is not None:
+            sb.wind.get_area("fr").set_new_scenario(wind)
+        for cluster, years in thermal.items():
+            sb.thermal.get_cluster("fr", cluster).set_new_scenario(years)
+        study.set_scenario_builder(sb)
+
+    @staticmethod
+    def _template(model: str, group: Optional[str] = None) -> ConversionTemplate:
+        """The reference template of `model`, its component in `group` if given."""
+        template = load_conversion_template(model)
+        if group is None:
+            return template
+        data = template.model_dump()
+        data["components"][0]["scenario_group"] = group
+        return ConversionTemplate.model_validate(data)
+
+    @staticmethod
+    def _written(converter: AntaresStudyConverter) -> Path:
+        return converter.output_folder / "input/data-series/modeler-scenariobuilder.dat"
+
+    def test_user_file_groups_take_their_years_from_it(
+        self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        self._set_sb(fr_wind, wind=[2], gaz=[3])
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("# mine\nthermal_fr_gaz_group, 0 = 1")
+        converter = self._converter(fr_wind, sb_file)
+        with caplog.at_level(logging.INFO):
+            converter.process_all()
+
+        # The user file's lines, then the generated lines of the other groups:
+        # the legacy entry of fr/gaz (3) is not read
+        assert self._written(converter).read_text().splitlines() == [
+            "# mine",
+            "thermal_fr_gaz_group, 0 = 1",
+            "wind_fr_group, 0 = 2",
+        ]
+        infos = [
+            r for r in caplog.records if "legacy scenario builder not read" in r.message
+        ]
+        assert len(infos) == 1 and "'thermal'" in infos[0].message
+
+    def test_user_file_written_without_generated_groups(
+        self, fr_wind: Study, tmp_path: Path
+    ):
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("my_group, 0 = 1")
+        converter = self._converter(fr_wind, sb_file)
+        converter.process_all()
+        assert self._written(converter).read_text() == "my_group, 0 = 1"
+
+    def test_missing_user_file(
+        self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        # A warning, then as without a user file
+        with caplog.at_level(logging.WARNING):
+            converter = self._converter(fr_wind, tmp_path / "absent.dat")
+        assert "absent.dat" in caplog.text
+        converter.process_all()
+        assert not self._written(converter).exists()
+
+    def test_undecodable_user_file(
+        self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        # Not UTF-8 (e.g. cp1252): a warning, then as without a user file
+        sb_file = tmp_path / "cp1252.dat"
+        sb_file.write_bytes("# énergie\nmy_group, 0 = 1".encode("cp1252"))
+        with caplog.at_level(logging.WARNING):
+            converter = self._converter(fr_wind, sb_file)
+        assert "cp1252.dat" in caplog.text
+        assert converter.user_sb_lines is None
+
+    def test_user_file_as_str(self, fr_wind: Study, tmp_path: Path):
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("my_group, 0 = 1")
+        converter = self._converter(fr_wind, str(sb_file))  # type: ignore[arg-type]
+        assert converter.user_scenario_groups == {"my_group"}
+
+    def test_component_that_fails_leaves_no_group(
+        self, fr_wind: Study, monkeypatch: pytest.MonkeyPatch
+    ):
+        # The component fails after its group is read: the template error is
+        # logged, and its group must not reach modeler-scenariobuilder.dat
+        self._set_sb(fr_wind, gaz=[3])
+        converter = self._converter(fr_wind)
+
+        def fail(*args, **kwargs):
+            raise FileNotFoundError("series")
+
+        monkeypatch.setattr(converter, "_component_schema", fail)
+        _, groups = converter.system_and_scenario_groups(
+            {"thermal": self._template("thermal")}
+        )
+        assert groups == {}
+
+    def test_no_group_one_warning_per_template(
+        self, fr_wind: Study, caplog: pytest.LogCaptureFixture
+    ):
+        # All years random in the legacy SB, and a component that reads no
+        # legacy object with a legacy SB entry (short-term storage)
+        fr_wind.get_areas()["fr"].create_thermal_cluster(
+            "coal", ThermalClusterProperties()
+        )
+        templates = {
+            "thermal": self._template("thermal"),
+            "short-term-storage": self._template("short-term-storage", "sts_group"),
+        }
+        converter = self._converter(fr_wind)
+        with caplog.at_level(logging.WARNING):
+            system, groups = converter.system_and_scenario_groups(templates)
+        assert all(c.scenario_group is None for c in system.components)
+        assert groups == {}
+        warnings = [
+            r.message for r in caplog.records if "no scenario group" in r.message
+        ]
+        assert len(warnings) == 2
+        assert all(c in warnings[0] for c in ("fr_thermal_gaz", "fr_thermal_coal"))
+        assert "fr_short_term_storage_storage_1" in warnings[1]
+
+    def test_skipped_component_gets_no_group(self, fr_wind: Study):
+        # All-zero wind series: the component is skipped, its group not read
+        fr_wind.get_areas()["fr"].set_wind(
+            create_dataframe_from_constant(8760, value=0)
+        )
+        self._set_sb(fr_wind, wind=[2])
+        converter = self._converter(fr_wind)
+        system, groups = converter.system_and_scenario_groups(
+            {"wind": self._template("wind")}
+        )
+        assert system.components == [] and groups == {}
+
+    def test_shared_group(self, fr_wind: Study):
+        fr_wind.get_areas()["fr"].create_thermal_cluster(
+            "coal", ThermalClusterProperties()
+        )
+        self._set_sb(fr_wind, gaz=[2], coal=[2])
+        converter = self._converter(fr_wind)
+        templates = {"thermal": self._template("thermal", "thermal_${area}_group")}
+        system, groups = converter.system_and_scenario_groups(templates)
+        assert [c.scenario_group for c in system.components] == ["thermal_fr_group"] * 2
+        assert groups == {"thermal_fr_group": {0: 2}}
+
+        self._set_sb(fr_wind, gaz=[2], coal=[3])
+        with pytest.raises(ValueError, match="'thermal_fr_group'.*'fr_thermal_coal'"):
+            converter.system_and_scenario_groups(templates)
+
+    def test_shared_group_across_templates(self, fr_wind: Study):
+        self._set_sb(fr_wind, wind=[2], gaz=[3])
+        templates = {
+            "wind": self._template("wind", "shared_group"),
+            "thermal": self._template("thermal", "shared_group"),
+        }
+        with pytest.raises(ValueError, match="'shared_group'"):
+            self._converter(fr_wind).system_and_scenario_groups(templates)
+
+    def test_missing_legacy_object_is_a_template_error(
+        self, fr_wind: Study, caplog: pytest.LogCaptureFixture
+    ):
+        data = load_conversion_template("thermal").model_dump()
+        for parameter in data["components"][0]["parameters"]:
+            if parameter["value"]["object_properties"]:
+                parameter["value"]["object_properties"]["cluster"] = "missing"
+        templates = {"thermal": ConversionTemplate.model_validate(data)}
+        converter = self._converter(fr_wind)
+        with caplog.at_level(logging.ERROR):
+            system, _ = converter.system_and_scenario_groups(templates)
+        # Logged, the conversion goes on without the template
+        assert system.components == []
+        assert "InvalidRequestForScenarioBuilder" in caplog.text

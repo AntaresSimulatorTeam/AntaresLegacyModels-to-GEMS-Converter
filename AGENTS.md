@@ -29,7 +29,7 @@ src/antares_gems_converter/
 
       templates.py - loads the YAML templates; `StudyObject` (a link, area or cluster, with its placeholder substitutions); `study_objects()` yields the objects a template is instantiated for, skipping those it excludes (`is_excluded()`) and the disabled clusters
       checks.py - checks the templates against the provided lib files (model ids, and parameter/property ids in both directions)
-      scenario_builder.py - reads the legacy scenario builder (`read_year_ts()` per `StudyObject`, from which the converter sets the components' scenario groups), clears the legacy entries of deleted objects, copies or writes modeler-scenariobuilder.dat
+      scenario_builder.py - reads the legacy scenario builder: `legacy_sb_source()` gives the legacy object a component reads, `read_year_ts()` its entries; reads a user modeler-scenariobuilder.dat (`read_user_scenario_builder()`, `groups_defined_in()`), clears the legacy entries of deleted objects, writes modeler-scenariobuilder.dat (user lines + generated lines)
       deletion.py - hybrid mode: deletes (or blanks) the converted Antares objects from the study copy in-place
       optim_config.py - writes the default optim-config.yml unless one exists
 
@@ -89,6 +89,8 @@ tests/
   antares_historic/              # E2E tests (require Antares Simulator binary)
   antares_runner/                # Unit tests of antares_runner (simulation table reading)
   consistency/                   # Libraries, catalogs, taxonomies and view configs: consistency and GEMS-ViewsBuilder compatibility (no binary needed)
+docs/
+  scenario-groups.md             # User guide: how components get their scenario group
 .github/workflows/ci.yml        # CI pipeline
 .github/workflows/check-views-builder-update.yml  # Weekly check: opens an issue on new GEMS-ViewsBuilder release
 pyproject.toml                   # Package metadata, tool config (Black, isort, mypy)
@@ -113,7 +115,7 @@ The nested part is the template loop (see below).
 
 ```mermaid
 flowchart TD
-    setup["<b>Setup</b><br/>copy the libs to model-libraries/<br/>copy the user modeler SB file, if given<br/>create data-series/"]
+    setup["<b>Setup</b><br/>copy the libs to model-libraries/<br/>create data-series/"]
     load["<b>load_and_check_templates()</b><br/>YAML to ConversionTemplate, one per model<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>exclusion ill-formed or that can never match<br/>then checked against the lib files"]
     sb["<b>get_legacy_sb()</b><br/>legacy scenario builder, read once"]
 
@@ -123,23 +125,22 @@ flowchart TD
             direction TB
             objs["<b>study_objects()</b><br/>skips the template's own exclusions<br/>and the disabled clusters"]
             inst["<b>instantiate()</b><br/>all placeholders in one pass<br/>gives a TemplateInstance"]
-            ts["<b>read_year_ts()</b><br/>legacy SB entries of the object<br/>{year: ts index}"]
             subgraph conv["_convert_instance()"]
                 direction TB
-                comps["components + .tsv series<br/>matrix components with empty or<br/>all-zero series skipped"]
+                comps["components + .tsv series<br/>matrix components with empty or<br/>all-zero series skipped<br/><b>_scenario_group()</b> per component:<br/>several legacy objects read, or entries<br/>differing from the group's: ValueError"]
                 full["<b>Full mode</b><br/>port connections, minus those<br/>touching a skipped component"]
                 hybrid["<b>Hybrid mode</b><br/>area connections, minus those of a<br/>skipped component<br/>+ legacy objects to delete"]
                 comps --> full
                 comps --> hybrid
             end
-            objs --> inst --> ts --> comps
+            objs --> inst --> comps
         end
-        err["KeyError or FileNotFoundError: logged,<br/>the template's conversion stops at that object"]
+        err["KeyError, FileNotFoundError or InvalidRequestForScenarioBuilder:<br/>logged, the template's conversion stops at that object"]
         perObject -.-> err
     end
 
-    merge["<b>Merge the fragments</b><br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
-    out["<b>Output</b><br/>modeler-scenariobuilder.dat, if scenario groups exist and no user file<br/>delete_legacy_objects(), hybrid only<br/>input/system.yml<br/>optim-config.yml, unless one exists"]
+    merge["<b>Merge the fragments</b><br/>a scenario group with different entries<br/>across templates: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
+    out["<b>Output</b><br/>modeler-scenariobuilder.dat: user file lines + generated groups, if any<br/>delete_legacy_objects(), hybrid only<br/>input/system.yml<br/>optim-config.yml, unless one exists"]
 
     setup --> load --> sb --> perTemplate --> merge --> out
 ```
@@ -156,7 +157,7 @@ flowchart TD
 | instance | `TemplateInstance` | the template instantiated for one study object, no placeholder left |
 | fragment | `SystemFragment` | the GEMS output of one or more instances |
 
-`apply_conversion_template()` loops over `study_objects(template, …)`, instantiates the template for each (`template.instantiate(study_object.substitutions())`), reads its legacy SB entries (`read_year_ts()`) and converts the instance (`_convert_instance()`).
+`apply_conversion_template()` loops over `study_objects(template, …)`, instantiates the template for each (`template.instantiate(study_object.substitutions())`) and converts the instance (`_convert_instance()`). Each component that declares a `scenario-group` gets it from `_scenario_group()`, as described in [docs/scenario-groups.md](docs/scenario-groups.md) (keep it in sync): from the user's modeler-scenariobuilder.dat if it defines the group, else from the explicit legacy SB entries of the one legacy object its scenario-dependent parameters read (`legacy_sb_source()`, types in `LEGACY_SB_TYPES`; several objects: `ValueError`). Components sharing a group must get the same entries (`SystemFragment.add_group()`). Per template, one info line lists the components grouped from the user file, one warning those left without a group. A missing or unreadable user file is a warning: the conversion goes on without it.
 
 - **`for_each`** is derived from the single template parameter: `name: link` → links (`${link}`, `${link}.area_from_id`, `${link}.area_to_id`); `name: area` with `cluster-type: <type>` → the clusters of that type in each area (`${area}` and `${<type>}`, e.g. `${thermal}`); `name: area` alone → areas (`${area}`). A validator rejects any other shape at load.
 - **Substitution** replaces the placeholders in every string of the template (values, not keys), in one pass, the longest placeholder first; a placeholder left raises a `ValueError`.

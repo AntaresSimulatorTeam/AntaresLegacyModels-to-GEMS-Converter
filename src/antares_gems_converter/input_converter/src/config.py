@@ -56,25 +56,9 @@ MATRIX_TYPES_TO_GET_METHOD = {
     "misc_gen": "get_misc_gen_matrix",
 }
 
-# Keyed by YAML template name (conversion_template.name) — used when reading the legacy SB
-# to assign scenario_group on converted components.
-MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR: dict[str, str] = {
-    "load": "load",
-    "solar": "solar",
-    "wind": "wind",
-    "lt_storage": "hydro",
-    "ror": "hydro",
-}
-
-
-CLUSTER_TYPE_TO_SB_ATTR: dict[str, str] = {
-    "thermal": "thermal",
-    "renewable": "renewable",
-}
-
-LINK_TYPE_TO_SCENARIO_BUILDER_ATTR: dict[str, str] = {
-    "link": "link",
-}
+# The object-properties types with a legacy SB entry, each also the name of its
+# legacy SB attribute: by cluster (thermal, renewable), by link, else by area
+LEGACY_SB_TYPES = {"thermal", "renewable", "load", "solar", "wind", "hydro", "link"}
 TIMESERIES_NAME_TO_METHOD = {
     "capacity_direct": "get_capacity_direct",
     "capacity_indirect": "get_capacity_indirect",
