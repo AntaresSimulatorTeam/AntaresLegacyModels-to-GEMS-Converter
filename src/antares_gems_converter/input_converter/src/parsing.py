@@ -37,7 +37,7 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
-# Fields an entry of values or exclude must set, by type (area and cluster for
+# Fields an entry of include or exclude must set, by type (area and cluster for
 # a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
@@ -171,7 +171,7 @@ class TemplateParameter(ModifiedBaseModel):
     name: str
     description: Optional[str] = None
     cluster_type: Optional[str] = None
-    values: Optional[list[ReferencedLegacyObjects]] = None
+    include: Optional[list[ReferencedLegacyObjects]] = None
     exclude: Optional[list[ReferencedLegacyObjects]] = None
 
 
@@ -205,9 +205,8 @@ class TemplateInstance(TemplateBody):
 class ConversionTemplate(TemplateBody):
     """A conversion template as read from YAML: the body, with placeholders
     such as ${area}, and the template parameter, which says what the template
-    is instantiated for (`for_each`), which objects it keeps (`values_objects`)
-    and which it skips (`excluded_objects`). Instantiated once per study
-    object."""
+    is instantiated for (`for_each`), which objects it keeps (`include`) and
+    which it skips (`exclude`). Instantiated once per study object."""
 
     generator_version_compatibility: Optional[str] = None
     template_parameters: list[TemplateParameter] = Field(default_factory=list)
@@ -221,7 +220,7 @@ class ConversionTemplate(TemplateBody):
                 f"Template '{self.name}' must have exactly one template "
                 f"parameter, got {len(self.template_parameters)}"
             )
-        parameter = self.template_parameters[0]
+        parameter = self.parameter
         if parameter.name not in (ObjectKind.AREA, ObjectKind.LINK):
             raise ValueError(
                 f"Template '{self.name}': the template parameter must be named "
@@ -253,18 +252,18 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': unknown placeholder "
                     f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
-        # `values:` with its entries commented out would convert every object
-        if "values" in parameter.model_fields_set and not parameter.values:
+        # `include:` with its entries commented out would convert every object
+        if "include" in parameter.model_fields_set and not parameter.include:
             raise ValueError(
-                f"Template '{self.name}': values must not be empty: remove it "
+                f"Template '{self.name}': include must not be empty: remove it "
                 f"to convert every object"
             )
-        self._check_entries("values", parameter.values or [])
+        self._check_entries("include", parameter.include or [])
         self._check_entries("exclude", parameter.exclude or [])
         return self
 
     def _check_entries(self, key: str, entries: list[ReferencedLegacyObjects]) -> None:
-        """Check the entries of `values` or `exclude` (`key`): each must be
+        """Check the entries of `include` or `exclude` (`key`): each must be
         able to match an object the template is instantiated for (see
         `templates.matches`)."""
         for entry in entries:
@@ -307,7 +306,7 @@ class ConversionTemplate(TemplateBody):
     def _placeholders(self) -> set[str]:
         """The placeholders the template parameter gives (link attributes are
         checked apart: `${link}.area_from_id` contains `${link}`)."""
-        parameter = self.template_parameters[0]
+        parameter = self.parameter
         if parameter.name == ObjectKind.LINK:
             return {"${link}"}
         if parameter.cluster_type is not None:
@@ -319,10 +318,14 @@ class ConversionTemplate(TemplateBody):
         return json.dumps(self.model_dump(include=set(TemplateBody.model_fields)))
 
     @property
+    def parameter(self) -> TemplateParameter:
+        """The template parameter, the only one (checked at load)."""
+        return self.template_parameters[0]
+
+    @property
     def for_each(self) -> ObjectKind:
         """The type of the study objects this template is instantiated for."""
-        parameter = self.template_parameters[0]
-        return ObjectKind(parameter.cluster_type or parameter.name)
+        return ObjectKind(self.parameter.cluster_type or self.parameter.name)
 
     def instantiate(self, substitutions: Mapping[str, str]) -> TemplateInstance:
         """Return the template for one study object: each placeholder of
@@ -337,28 +340,10 @@ class ConversionTemplate(TemplateBody):
             lambda match: json.dumps(substitutions[match.group()])[1:-1],
             self._body_json(),
         )
-        if leftover := PLACEHOLDER_PATTERN.search(text):
-            raise ValueError(
-                f"Template '{self.name}': unresolved placeholder '{leftover.group()}'"
-            )
+        # Unknown placeholders are rejected at load, and `substitutions` gives
+        # every placeholder of the parameter
+        assert not PLACEHOLDER_PATTERN.search(text), text
         return TemplateInstance.model_validate_json(text)
-
-    @property
-    def values_objects(self) -> Optional[list[ObjectProperties]]:
-        """The objects this template is instantiated for, those matching one
-        of the entries of `values` (see `templates.matches`), or None for every
-        object."""
-        values = self.template_parameters[0].values
-        if values is None:
-            return None
-        return [entry.object_properties for entry in values]
-
-    @property
-    def excluded_objects(self) -> list[ObjectProperties]:
-        """The objects this template is not instantiated for (see
-        `templates.matches`)."""
-        exclude = self.template_parameters[0].exclude or []
-        return [excluded.object_properties for excluded in exclude]
 
 
 def parse_conversion_template(input_template: TextIO) -> ConversionTemplate:

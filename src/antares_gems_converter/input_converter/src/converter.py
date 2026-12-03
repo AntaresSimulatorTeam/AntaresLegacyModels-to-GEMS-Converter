@@ -51,7 +51,7 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     write_scenario_builder_file,
 )
 from antares_gems_converter.input_converter.src.templates import (
-    check_values_match_study,
+    check_include_matches_study,
     load_conversion_templates,
     study_objects,
 )
@@ -340,12 +340,12 @@ class AntaresStudyConverter:
 
     def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
         """Load the templates of `models_to_convert` and check them against
-        the libraries and the study: an entry of `values` that matches nothing
+        the libraries and the study: an entry of `include` that matches nothing
         fails before anything is converted."""
         model_conversion_templates = load_conversion_templates(self.models_to_convert)
         check_converted_models_are_in_libs(model_conversion_templates, self.lib_paths)
         for conversion_template in model_conversion_templates.values():
-            check_values_match_study(conversion_template, self.study, self.areas)
+            check_include_matches_study(conversion_template, self.study, self.areas)
         return model_conversion_templates
 
     def system_and_scenario_groups(

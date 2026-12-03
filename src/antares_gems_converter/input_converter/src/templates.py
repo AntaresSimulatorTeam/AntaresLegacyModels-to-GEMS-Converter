@@ -27,7 +27,7 @@ from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
-    ObjectProperties,
+    ReferencedLegacyObjects,
     parse_conversion_template,
 )
 
@@ -85,24 +85,25 @@ def load_conversion_templates(models: list[str]) -> dict[str, ConversionTemplate
     return {model: load_conversion_template(model) for model in models}
 
 
-def matches(obj: StudyObject, entries: Sequence[ObjectProperties]) -> bool:
+def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
-    of the `values` or `exclude` of a template.
+    of the `include` or `exclude` of a template.
 
     An area entry also matches its clusters and the links it is an end of. In
     a cluster entry, ${area} stands for the area of the cluster.
     """
     for entry in entries:
-        if entry.type == ObjectKind.AREA:
-            matched = entry.area in (obj.area, obj.area_from, obj.area_to)
-        elif entry.type == ObjectKind.LINK:
-            matched = entry.link == obj.link
+        properties = entry.object_properties
+        if properties.type == ObjectKind.AREA:
+            matched = properties.area in (obj.area, obj.area_from, obj.area_to)
+        elif properties.type == ObjectKind.LINK:
+            matched = properties.link == obj.link
         else:
             area = obj.area or ""
             matched = (
-                entry.type == obj.kind
-                and (entry.area or "").replace("${area}", area) == obj.area
-                and (entry.cluster or "").replace("${area}", area) == obj.cluster
+                properties.type == obj.kind
+                and (properties.area or "").replace("${area}", area) == obj.area
+                and (properties.cluster or "").replace("${area}", area) == obj.cluster
             )
         if matched:
             return True
@@ -141,14 +142,14 @@ def study_objects(
     logger: logging.Logger,
 ) -> Iterator[StudyObject]:
     """Yield, in study order, the links, areas or clusters that
-    `conversion_template` is instantiated for: those matching its `values`, if
+    `conversion_template` is instantiated for: those matching its `include`, if
     given, except those matching its `exclude` and the disabled clusters."""
-    values = conversion_template.values_objects
-    exclusions = conversion_template.excluded_objects
+    include = conversion_template.parameter.include
+    exclude = conversion_template.parameter.exclude or []
     for obj in _all_study_objects(conversion_template.for_each, study, areas):
-        if values is not None and not matches(obj, values):
+        if include is not None and not matches(obj, include):
             continue
-        if matches(obj, exclusions):
+        if matches(obj, exclude):
             continue
         # A disabled cluster contributes nothing in Antares: no component, and
         # in hybrid mode it is not deleted, so it stays, disabled, in the study
@@ -161,24 +162,24 @@ def study_objects(
         yield obj
 
 
-def check_values_match_study(
+def check_include_matches_study(
     conversion_template: ConversionTemplate, study: Study, areas: Mapping[str, Area]
 ) -> None:
-    """Raise a ValueError if an entry of the `values` of `conversion_template`
+    """Raise a ValueError if an entry of the `include` of `conversion_template`
     matches none of the study's objects of the template's kind, ignoring
     `exclude` and whether clusters are enabled: a misspelt id, or an area with
     no cluster of the template's type."""
-    values = conversion_template.template_parameters[0].values
-    if values is None:
+    include = conversion_template.parameter.include
+    if include is None:
         return
     objects = list(_all_study_objects(conversion_template.for_each, study, areas))
     unmatched = [
         entry.id
-        for entry in values
-        if not any(matches(obj, [entry.object_properties]) for obj in objects)
+        for entry in include
+        if not any(matches(obj, [entry]) for obj in objects)
     ]
     if unmatched:
         raise ValueError(
-            f"Template '{conversion_template.name}': the values entries "
+            f"Template '{conversion_template.name}': the include entries "
             f"{unmatched} match no {conversion_template.for_each} of the study"
         )
