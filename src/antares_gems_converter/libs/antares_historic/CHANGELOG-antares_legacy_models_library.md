@@ -10,7 +10,7 @@ Versioning follows the rules defined in `COMPATIBILITY.md`:
 
 ---
 
-## [Unreleased]
+## [2.5.0]
 
 - `short_term_storage` model: added `is_initial_level_optimized` parameter (Antares `initial_level_optim`). When it is `1`, `initial_level_constraint` is relaxed: the level stays cyclic over the week but its initial value is optimized.
 

@@ -600,9 +600,10 @@ def test_initial_level_optim(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    # Empty initial level: freeing it changes the optimum
+    # The optimized initial level is converted; fixing it to an empty level
+    # changes the optimum
     sts_properties = replace(
-        BASE_STS_PROPERTIES, initial_level=0.0, initial_level_optim=False
+        BASE_STS_PROPERTIES, initial_level=0.0, initial_level_optim=True
     )
     sts_test_procedure_bool_param(
         sts_properties,

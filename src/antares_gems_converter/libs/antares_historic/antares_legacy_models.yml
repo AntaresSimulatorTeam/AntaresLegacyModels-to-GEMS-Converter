@@ -12,7 +12,7 @@
 library:
   id: antares_legacy_models
   description: Antares historic model library
-  version: "2.4.0"
+  version: "2.5.0"
   taxonomy: antares_legacy_taxonomy
 
   port-types:
@@ -471,7 +471,7 @@ library:
           definition: 0
       constraints:
         - id: initial_level_constraint
-          expression: level[167] * (1 - is_initial_level_optimized) = initial_level * reservoir_capacity * (1 - is_initial_level_optimized) #167 = last timestep of the week (168h - 1); enforces end-of-week level target
+          expression: level[167] * (1 - is_initial_level_optimized) = initial_level * reservoir_capacity * (1 - is_initial_level_optimized) # 167 = last timestep of the week (168h - 1); enforces end-of-week level target; becomes 0 = 0 when is_initial_level_optimized = 1
         - id: level_equation
           expression: level = level[t-1] + injection_efficiency * injection_power - withdrawal_efficiency * withdrawal_power + inflows - overflow
         - id: up_injection_variation
