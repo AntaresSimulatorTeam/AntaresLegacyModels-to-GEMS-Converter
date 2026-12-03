@@ -248,20 +248,26 @@ class AntaresStudyConverter:
         mp: ModelConversionPreprocessor,
     ) -> ComponentSchema:
         """The GEMS component, its parameter and property values read from
-        the study (time series are written to the data series folder)."""
+        the study (time series are written to the data series folder).
+        A parameter whose value is a number (e.g. a constant series written as
+        a scalar) depends on neither time nor scenario."""
+        parameters = []
+        for param in comp.parameters:
+            value = mp.convert_param_value(param.id, param.value, comp.id)
+            is_series = isinstance(value, str)
+            parameters.append(
+                ComponentParameterSchema(
+                    id=param.id,
+                    time_dependent=param.time_dependent and is_series,
+                    scenario_dependent=param.scenario_dependent and is_series,
+                    value=value,
+                )
+            )
         return ComponentSchema(
             id=self._output_component_id(comp.id, id_suffix),
             model=model,
             scenario_group=scenario_group,
-            parameters=[
-                ComponentParameterSchema(
-                    id=param.id,
-                    time_dependent=param.time_dependent,
-                    scenario_dependent=param.scenario_dependent,
-                    value=mp.convert_param_value(param.id, param.value, comp.id),
-                )
-                for param in comp.parameters
-            ],
+            parameters=parameters,
             properties=[
                 ComponentPropertySchema(
                     id=prop.id,
