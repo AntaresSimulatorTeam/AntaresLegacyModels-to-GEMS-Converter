@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from antares.craft.model.renewable import RenewableClusterProperties
+from antares.craft.model.thermal import ThermalClusterProperties
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
@@ -62,6 +63,7 @@ EXPECTED_FOR_EACH = {
     "solar": ObjectKind.AREA,
     "short-term-storage": ObjectKind.ST_STORAGE,
     "thermal": ObjectKind.THERMAL,
+    "thermal_must_run": ObjectKind.THERMAL,
     "renewable": ObjectKind.RENEWABLE,
     "wind": ObjectKind.AREA,
     "misc_gen": ObjectKind.AREA,
@@ -99,6 +101,10 @@ def _template(template_parameters: list[dict], **body: list) -> ConversionTempla
         ([{"name": "zone"}], "named 'area' or 'link'"),
         ([{"name": "area", "cluster-type": "hydro"}], "cluster-type must be one of"),
         ([{"name": "link", "cluster-type": "thermal"}], "cluster-type must be one of"),
+        (
+            [{"name": "area", "cluster-properties": {"must_run": True}}],
+            "cluster-properties requires a cluster-type",
+        ),
     ],
 )
 def test_invalid_template_parameters(template_parameters: list[dict], error: str):
@@ -403,3 +409,17 @@ def test_study_objects_skip_excluded_and_disabled(
     link = with_exclude(load_conversion_template("link"), exclude_at)
     links = study_objects(link, study, areas, logger)
     assert [obj.link for obj in links] == ["fr / it"]
+
+
+def test_must_run_clusters_go_to_thermal_must_run(local_study_w_thermal: Study):
+    study = local_study_w_thermal
+    areas = study.get_areas()
+    areas["fr"].create_thermal_cluster("nuke", ThermalClusterProperties(must_run=True))
+    logger = logging.getLogger(__name__)
+
+    def clusters(model: str) -> list[str | None]:
+        template = load_conversion_template(model)
+        return [obj.cluster for obj in study_objects(template, study, areas, logger)]
+
+    assert clusters("thermal") == ["gaz"]
+    assert clusters("thermal_must_run") == ["nuke"]

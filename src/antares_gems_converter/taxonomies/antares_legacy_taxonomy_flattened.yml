@@ -34,6 +34,33 @@ taxonomy:
       ports:
         - id: balance_port
 
+    - id: thermal_generation
+      ports:
+        - id: balance_port
+      extra-outputs:
+        - id: prop_cost
+        - id: non_prop_cost
+        - id: actual_num_units_on
+        - id: cluster_availability
+        - id: min_gen_power
+        - id: co2_emissions
+        - id: nh3_emissions
+        - id: so2_emissions
+        - id: nox_emissions
+        - id: pm2_5_emissions
+        - id: pm5_emissions
+        - id: pm10_emissions
+        - id: nmvoc_emissions
+        - id: op1_emissions
+        - id: op2_emissions
+        - id: op3_emissions
+        - id: op4_emissions
+        - id: op5_emissions
+        - id: profit
+      properties:
+        - id: technology
+        - id: name
+
     - id: dispatchable_generation
       ports:
         - id: balance_port
@@ -94,8 +121,39 @@ taxonomy:
         - id: minus_generation
         - id: generation_power
       properties:
-        - id: technology 
+        - id: technology
         - id: miscellaneous_type
+
+    - id: must_run_generation
+      ports:
+        - id: balance_port
+      parameters:
+        - id: available_power
+      extra-outputs:
+        - id: minus_generation
+        - id: generation_power
+        - id: prop_cost
+        - id: non_prop_cost
+        - id: actual_num_units_on
+        - id: profit
+        - id: cluster_availability
+        - id: min_gen_power
+        - id: co2_emissions
+        - id: nh3_emissions
+        - id: so2_emissions
+        - id: nox_emissions
+        - id: pm2_5_emissions
+        - id: pm5_emissions
+        - id: pm10_emissions
+        - id: nmvoc_emissions
+        - id: op1_emissions
+        - id: op2_emissions
+        - id: op3_emissions
+        - id: op4_emissions
+        - id: op5_emissions
+      properties:
+        - id: technology
+        - id: name
 
     - id: consumption
       extra-outputs:

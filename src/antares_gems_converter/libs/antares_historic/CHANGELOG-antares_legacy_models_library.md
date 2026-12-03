@@ -10,6 +10,13 @@ Versioning follows the rules defined in `COMPATIBILITY.md`:
 
 ---
 
+## [Unreleased]
+
+- New `thermal_must_run` model (taxonomy category `must_run_generation`): same parameters as `thermal`, with `available_power` in place of `cluster_max_generation`. No variable: it generates its whole availability. No objective contribution, as in legacy Antares; its extra-outputs match the legacy outputs.
+- `flow` port-type: the `price` field is mapped to the `price` of the hybrid `area-connection`.
+
+---
+
 ## [2.4.0]
 
 - `flow` port-type: new fields `spillage_bound` and `unsupplied_energy_bound`, mapped to the `spillage-bound` and `unsupplied-energy-bound` of the hybrid `area-connection` (previously `flow` and nothing). Every model with a `flow` port defines them after the legacy bounds on spilled and unsupplied energy:

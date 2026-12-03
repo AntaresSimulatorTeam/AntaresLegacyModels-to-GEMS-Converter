@@ -113,10 +113,11 @@ def study_objects(
     logger: logging.Logger,
 ) -> Iterator[StudyObject]:
     """Yield, in study order, the links, areas or clusters that
-    `conversion_template` is instantiated for, except those it excludes and the
-    disabled clusters."""
+    `conversion_template` is instantiated for, except those it excludes, the
+    clusters without its `cluster-properties` values and the disabled clusters."""
     kind = conversion_template.for_each
     exclusions = conversion_template.excluded_objects
+    cluster_properties = conversion_template.cluster_properties
     if kind == ObjectKind.LINK:
         for link in study.get_links().values():
             link_object = StudyObject(
@@ -142,6 +143,12 @@ def study_objects(
         for cluster_id, cluster in clusters.items():
             cluster_object = StudyObject(kind, area=area.id, cluster=cluster_id)
             if is_excluded(cluster_object, exclusions):
+                continue
+            # Another template converts it, e.g. thermal_must_run the must-run clusters
+            if any(
+                getattr(cluster.properties, name) != value
+                for name, value in cluster_properties.items()
+            ):
                 continue
             # A disabled cluster contributes nothing in Antares: no component, and
             # in hybrid mode it is not deleted, so it stays, disabled, in the study

@@ -55,10 +55,31 @@ class ModifiedBaseModel(BaseModel):
         populate_by_name = True
 
 
+class ObjectProperties(ModifiedBaseModel):
+    type: str
+    area: Optional[str] = None
+    link: Optional[str] = None
+    cluster: Optional[str] = None
+    binding_constraint_id: Optional[str] = None
+    field: Optional[str] = None
+
+
 class Operation(ModifiedBaseModel):
+    """`multiply_by` / `divide_by`: a constant, the id of another parameter, or
+    a scalar read from the study (resolved by the preprocessor)."""
+
     type: Optional[str] = None
-    multiply_by: Optional[Union[float, str]] = None
-    divide_by: Optional[Union[float, str]] = None
+    multiply_by: Optional[Union[float, str, ObjectProperties]] = None
+    divide_by: Optional[Union[float, str, ObjectProperties]] = None
+
+    @property
+    def operand(self) -> Optional[Union[float, str, ObjectProperties]]:
+        return self.multiply_by if self.multiply_by is not None else self.divide_by
+
+    def with_operand(self, value: float) -> "Operation":
+        """This operation, its operand replaced by `value`."""
+        field = "multiply_by" if self.multiply_by is not None else "divide_by"
+        return self.model_copy(update={field: value})
 
     def execute(
         self,
@@ -72,11 +93,13 @@ class Operation(ModifiedBaseModel):
             return float(max(initial_value))  # type: ignore
 
         multiply = self.multiply_by is not None
-        operand = self.multiply_by if multiply else self.divide_by
+        operand = self.operand
         if operand is None:
             raise ValueError(
                 "Operation must have at least one of 'multiply_by', 'divide_by', or 'type'"
             )
+        if isinstance(operand, ObjectProperties):
+            raise ValueError(f"Operand {operand} must be read from the study first")
         if isinstance(operand, str):
             # The id of another parameter, whose value is in preprocessed_values
             if (
@@ -88,15 +111,6 @@ class Operation(ModifiedBaseModel):
                 )
             operand = preprocessed_values[operand]
         return initial_value * operand if multiply else initial_value / operand
-
-
-class ObjectProperties(ModifiedBaseModel):
-    type: str
-    area: Optional[str] = None
-    link: Optional[str] = None
-    cluster: Optional[str] = None
-    binding_constraint_id: Optional[str] = None
-    field: Optional[str] = None
 
 
 ALLOWED_TYPES: list = [
@@ -173,6 +187,9 @@ class TemplateParameter(ModifiedBaseModel):
     name: str
     description: Optional[str] = None
     cluster_type: Optional[str] = None
+    # Cluster templates only: instantiated for the clusters whose properties
+    # have these values, e.g. {must_run: true}
+    cluster_properties: Optional[dict[str, Union[bool, float, str]]] = None
     exclude: Optional[list[ReferencedLegacyObjects]] = None
 
 
@@ -235,6 +252,10 @@ class ConversionTemplate(TemplateBody):
                 f"Template '{self.name}': cluster-type must be one of "
                 f"{', '.join(CLUSTER_KINDS)} on an 'area' parameter, "
                 f"got '{parameter.cluster_type}'"
+            )
+        if parameter.cluster_properties is not None and parameter.cluster_type is None:
+            raise ValueError(
+                f"Template '{self.name}': cluster-properties requires a cluster-type"
             )
         # A typo such as ${link}.area_frm_id would be substituted as ${link}
         # and leave no placeholder for `instantiate` to report
@@ -314,6 +335,11 @@ class ConversionTemplate(TemplateBody):
         `templates.is_excluded`)."""
         exclude = self.template_parameters[0].exclude or []
         return [excluded.object_properties for excluded in exclude]
+
+    @property
+    def cluster_properties(self) -> dict[str, Union[bool, float, str]]:
+        """The property values of the clusters this template is instantiated for."""
+        return self.template_parameters[0].cluster_properties or {}
 
 
 def parse_conversion_template(input_template: TextIO) -> ConversionTemplate:

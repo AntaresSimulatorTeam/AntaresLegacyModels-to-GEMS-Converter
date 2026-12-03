@@ -27,7 +27,7 @@ src/antares_gems_converter/
 - Full: also converts areas themselves into GEMS components
 - `process_all()` copies the libraries, writes modeler-scenariobuilder.dat, deletes the converted legacy objects (hybrid), dumps output/input/system.yml and writes optim-config.yml
 
-      templates.py - loads the YAML templates; `StudyObject` (a link, area or cluster, with its placeholder substitutions); `study_objects()` yields the objects a template is instantiated for, skipping those it excludes (`is_excluded()`) and the disabled clusters
+      templates.py - loads the YAML templates; `StudyObject` (a link, area or cluster, with its placeholder substitutions); `study_objects()` yields the objects a template is instantiated for, skipping those it excludes (`is_excluded()`), the clusters without its `cluster-properties` values and the disabled clusters
       checks.py - checks the templates against the provided lib files (model ids, and parameter/property ids in both directions)
       scenario_builder.py - reads the legacy scenario builder (`read_year_ts()` per `StudyObject`, from which the converter sets the components' scenario groups), clears the legacy entries of deleted objects, copies or writes modeler-scenariobuilder.dat
       deletion.py - hybrid mode: deletes (or blanks) the converted Antares objects from the study copy in-place
@@ -38,7 +38,7 @@ src/antares_gems_converter/
 - ConversionTemplate / TemplateInstance / ObjectKind - see "Template loop"; templates are validated at load
 - ParameterConversionConfig - parameter source: constant (float), matrix column, or object + optional operation
 - PropertyConversionConfig - property source (similar to ParameterConversionConfig; result always converted to string)
-- Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values)
+- Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values); the operand is a constant, another parameter id, or an `object-properties` scalar read from the study
 - parse_conversion_template() - YAML file → ConversionTemplate
 - parse_library() - GEMS library YAML file → LibrarySchema (raises ValueError naming the file)
       config.py  - lookup dictionaries used by the converter
@@ -169,6 +169,7 @@ flowchart TD
   | clusters of a type | its clusters of that type | rejected | that cluster, if of the template's type, else rejected |
 
   `${area}` is the only placeholder in an entry, and only in a cluster exclusion (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected at load. Filling it is the user's responsibility: the reference templates only exclude what they cannot convert themselves (battery excludes the `z_batteries` areas). To keep e.g. the battery legacy artefacts from being converted by the area, thermal or link templates as well, the user declares them in the `exclude` of those templates (see `exclude_battery_artefacts` in `tests/input_converter/conftest.py`); in hybrid mode, excluded objects are not converted, hence not deleted, and stay legacy. Examples: see "`exclude` examples" below.
+- **`cluster-properties`** (under the template parameter, cluster templates only): the template is instantiated only for the clusters whose properties have these values. `thermal` takes `{must_run: false}`, `thermal_must_run` `{must_run: true}`: convert both to convert every thermal cluster.
 - **`exclude` and `legacy-objects-to-delete` are distinct**: the former decides which objects are iterated over (both modes); the latter lists what hybrid mode removes from the study copy after the conversion.
 
 ### Two Conversion Modes
@@ -193,6 +194,7 @@ template:
   template-parameters:
     - name: <variable>                  # e.g., area
       cluster-type: <type>              # optional: thermal, renewable, st_storage
+      cluster-properties: {<property>: <value>}  # optional, with cluster-type: only the clusters with these values (see "Template loop")
       exclude:                          # optional: objects this template is not instantiated for (see "Template loop")
         - id: <identifier>
           object-properties: { type: ..., area: ... }
@@ -212,7 +214,7 @@ template:
               field: <antares_craft_field>
             column: <int>                 # optional: extract specific column from matrix
             operation:                    # optional: transform after extraction
-              type: max                   # OR multiply_by: <value> OR divide_by: <param_ref>
+              type: max                   # OR multiply_by / divide_by: <value>, <param_ref> or {type, area, cluster, field} (a study scalar)
       properties:                         # optional: component properties (string values)
         - id: <property_id>
           value:
@@ -234,7 +236,7 @@ template:
 - **Link attribute access**: `${link}.area_from_id`, `${link}.area_to_id` are replaced by the link's areas; a following `.` is dropped (`${link}.area_from_id._node` → `at_node`). No other link attribute is allowed.
 - **Binding constraint fields**: use `%` and `.` separators (e.g., `${area}%z_batteries`, `${area}.${area}_batteries_inj`).
 - **Column indexing**: 0-based, references actual columns in Antares data matrices.
-- **Operations**: `divide_by` can reference another parameter by name (e.g., `divide_by: reservoir_capacity`).
+- **Operations**: `divide_by` can reference another parameter by name (e.g., `divide_by: reservoir_capacity`). An `object-properties` operand reads a scalar from the study: the thermal costs are the cluster cost times its modulation column (`multiply-by: {type: thermal, …, field: marginal_cost}` on column 0, `market_bid_cost` on column 1).
 - **Constant series**: a single series (the `column` read, or a matrix of one column) that is constant is written as a scalar, time- and scenario-independent, whatever the template declares.
 - **Electricity carrier assumption**: all current templates assume components belong to the electricity system (`carrier: electricity`). Multi-energy support would require revisiting this assumption in every template.
 - **Identifier naming** (components, parameters, properties): `snake_case`; qualifier first (adjective before noun); `is_` prefix for booleans; units in schema metadata, not names. Component IDs start with the area: `${area}_<detail>` (e.g. `${area}_node`, `${area}_hydro_storage`) — never `<detail>_${area}`. Abbreviations whitelist: `gen` (generation), `prop` (proportional), `abs` (absolute), `alg` (algebraic), `min` (minimum), `max` (maximum), `num` (number), pollutant codes (`co2`, `nh3`, `so2`, `nox`, `pm2_5`, `pm5`, `pm10`, `nmvoc`, `op1`–`op5`). Everything else spelled out in full.
@@ -309,7 +311,7 @@ The rules are in "Template loop" above; these examples go from simple to complex
              object-properties: {type: area, area: z_batteries_pcomp}
    ```
 
-   The thermal template also excludes the injection clusters, which are in the real areas:
+   The thermal templates (`thermal` and `thermal_must_run`) also exclude the injection clusters, which are in the real areas:
 
    ```yaml
        - name: area
@@ -338,7 +340,7 @@ The rules are in "Template loop" above; these examples go from simple to complex
 
 ## GEMS Model Libraries
 
-- **`antares_legacy_models.yml`** — Defines models for: `area`, `load`, `link`, `renewable`, `thermal`, `short_term_storage`, `miscellaneous_generation`, `long_term_storage`. These mirror the implicit models in the Antares solver.
+- **`antares_legacy_models.yml`** — Defines models for: `area`, `load`, `link`, `renewable`, `thermal`, `thermal_must_run`, `short_term_storage`, `miscellaneous_generation`, `long_term_storage`. These mirror the implicit models in the Antares solver.
 - **`andromede_v1_models.yml`** — Defines models for: `battery`, `dsr`, `electrolyser`. These represent new modelling constructs not in the legacy solver.
 - **`antares_legacy_investment_candidates.yml`** — Defines `continuous_investment_candidate` and `discrete_investment_candidate`: investment on Antares legacy thermal clusters, HYBRID mode only, solved with Antares Xpansion. No conversion template uses it yet.
 

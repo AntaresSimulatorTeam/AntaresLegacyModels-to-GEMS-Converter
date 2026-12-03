@@ -18,6 +18,8 @@ template:
   template-parameters:
     - name: area
       cluster-type: thermal
+      cluster-properties:
+        must_run: false # must-run clusters: see thermal_must_run.yaml
       # exclude:
 
   components:
@@ -61,24 +63,38 @@ template:
               area: ${area}
               cluster: ${thermal}
               field: nominal_capacity
-        - id: generation_cost
+        - id: generation_cost # marginal cost * marginal cost modulation
           scenario-dependent: false
-          time-dependent: false
+          time-dependent: true
           value:
             object-properties:
               type: thermal
               area: ${area}
               cluster: ${thermal}
-              field: marginal_cost
-        - id: market_bid_cost
+              field: prepro_modulation_matrix
+            column: 0
+            operation:
+              multiply-by:
+                type: thermal
+                area: ${area}
+                cluster: ${thermal}
+                field: marginal_cost
+        - id: market_bid_cost # market bid cost * market bid modulation
           scenario-dependent: false
-          time-dependent: false
+          time-dependent: true
           value:
             object-properties:
               type: thermal
               area: ${area}
               cluster: ${thermal}
-              field: market_bid_cost
+              field: prepro_modulation_matrix
+            column: 1
+            operation:
+              multiply-by:
+                type: thermal
+                area: ${area}
+                cluster: ${thermal}
+                field: market_bid_cost
         - id: startup_cost
           scenario-dependent: false
           time-dependent: false
