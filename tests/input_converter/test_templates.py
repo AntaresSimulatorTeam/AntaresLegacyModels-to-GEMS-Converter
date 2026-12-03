@@ -278,7 +278,7 @@ def _converter(tmp_path: Path, mode: str, models: list[str]) -> AntaresStudyConv
         study_input=input_path,
         logger=Logger(__name__, str(input_path)),
         mode=mode,
-        output_folder=tmp_path / "output",
+        output_path=tmp_path / "output" / BATTERY_STUDY.name,
         lib_paths=LIB_PATHS,
         models_to_convert=models,
     )

@@ -12,6 +12,7 @@
 import logging
 import shutil
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Optional, Union
 
@@ -73,6 +74,25 @@ SERIES_FOLDER = "data-series"
 # clusters and links, so their GEMS components keep the legacy id, but it only
 # blanks area-level objects: the GEMS components replacing them get this suffix.
 HYBRID_COMPONENT_ID_SUFFIX = "_gems"
+# Study root entries a hybrid copy needs (antares-craft and Antares), besides root-level GEMS .yml files
+MINIMAL_STUDY_ENTRIES = {"study.antares", "settings", "input", "user"}
+
+
+def _minimal_study_ignore(source: Path, directory: str, names: list[str]) -> set[str]:
+    """`shutil.copytree` ignore, with `source` bound by `functools.partial`: skips
+    output/, logs/, UI files... and user/ but its Xpansion configuration."""
+    path = Path(directory)
+    if path == source:
+        return {
+            name
+            for name in names
+            if name not in MINIMAL_STUDY_ENTRIES
+            and Path(name).suffix not in (".yml", ".yaml")
+        }
+    if path == source / "user":
+        return {name for name in names if name != "expansion"}
+    return set()
+
 
 # TODO: Move all global variables in a config class, that is used in AntaresStudyConverter constructor
 
@@ -103,14 +123,19 @@ class AntaresStudyConverter:
         study_input: Union[Path, Study],
         logger: logging.Logger,
         mode: str = "full",
-        output_folder: Path = Path("/tmp/"),
+        output_path: Optional[Path] = None,
         period: Optional[int] = None,
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
         modeler_scenario_builder_file: Optional[Path] = None,
+        copy_all: bool = True,
     ):
         """
         Initialize processor
+
+        output_path: folder of the converted study, /tmp/<source study name> by default
+        copy_all: hybrid mode, copy the whole study; if False, only what the
+        conversion and the simulation need (see `_minimal_study_ignore`)
         """
         self.logger = logger
         self.period: int = period if period else 168
@@ -140,19 +165,25 @@ class AntaresStudyConverter:
             self.models_to_convert.remove("area")
 
         # TODO: The logic is still too complicated, needs more refacto / to understand why thermal preprocessing sometimes needs different paths
-        study_input_path = (
-            study_input.path.stem
-            if isinstance(study_input, Study)
-            else study_input.stem
+        source = Path(
+            study_input.path if isinstance(study_input, Study) else study_input
         )
-        self.output_folder = output_folder / study_input_path
+        self.output_folder = output_path or Path("/tmp") / source.stem
 
         if self.mode == ConversionMode.HYBRID:
             # In hybrid mode, the output is the input study from which we replace converted components by Gems ones, hence we copy the original study
+            source = source.resolve()
+            destination = self.output_folder.resolve()
+            if destination == source or source in destination.parents:
+                raise ValueError(
+                    f"The hybrid study would be copied to {destination}, onto or inside "
+                    f"the source study {source}: set another output_path"
+                )
             shutil.copytree(
-                study_input.path if isinstance(study_input, Study) else study_input,
+                source,
                 self.output_folder,
                 dirs_exist_ok=True,
+                ignore=None if copy_all else partial(_minimal_study_ignore, source),
             )
             if isinstance(study_input, Path):
                 study_input = self.output_folder

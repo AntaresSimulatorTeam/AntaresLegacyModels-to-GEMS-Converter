@@ -33,7 +33,10 @@ from antares_gems_converter.input_converter.src.checks import (
     check_converted_models_are_in_libs,
 )
 from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
-from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
+from antares_gems_converter.input_converter.src.converter import (
+    AntaresStudyConverter,
+    _minimal_study_ignore,
+)
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
     Operation,
@@ -106,7 +109,9 @@ class TestConverter:
             mode=mode,
             lib_paths=LIB_PATHS,
             models_to_convert=model_list,
-            output_folder=local_study.path.parent / "converter_output",
+            output_path=local_study.path.parent
+            / "converter_output"
+            / local_study.path.name,
         )
         return converter
 
@@ -123,7 +128,7 @@ class TestConverter:
             study_input=input_path,
             logger=logger,
             mode=mode,
-            output_folder=output_path,
+            output_path=output_path,
             lib_paths=lib_paths,
             models_to_convert=model_list,
         )
@@ -2116,3 +2121,46 @@ class TestConverter:
         operation = Operation()
         with pytest.raises(ValueError):
             operation.execute(10)
+
+
+def _hybrid_converter(
+    study_path: Path, output_path: Path, **kwargs
+) -> AntaresStudyConverter:
+    return AntaresStudyConverter(
+        study_input=study_path,
+        logger=Logger(__name__, str(study_path)),
+        mode="hybrid",
+        output_path=output_path,
+        lib_paths=MODEL_LIST_WITH_BASE,
+        models_to_convert=["battery"],
+        **kwargs,
+    )
+
+
+def test_hybrid_copy_minimal(tmp_path: Path):
+    source = tmp_path / "input" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    for folder in ["output/run", "logs", "user/foo"]:
+        (source / folder).mkdir(parents=True, exist_ok=True)
+    (source / "parameters.yml").touch()
+
+    copy = tmp_path / "output" / "x_hybrid"
+    converter = _hybrid_converter(source, copy, copy_all=False)
+    converter.process_all()
+
+    assert converter.output_folder == copy
+    assert (copy / "input" / "system.yml").is_file()
+    assert (copy / "parameters.yml").is_file()
+    for skipped in ["output", "logs", "user/foo"]:
+        assert not (copy / skipped).exists()
+    # user/expansion (Xpansion configuration) is kept
+    assert _minimal_study_ignore(
+        source, str(source / "user"), ["foo", "expansion"]
+    ) == {"foo"}
+
+
+def test_hybrid_copy_onto_source_raises(tmp_path: Path):
+    source = tmp_path / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    with pytest.raises(ValueError, match="onto or inside the source study"):
+        _hybrid_converter(source, source)
