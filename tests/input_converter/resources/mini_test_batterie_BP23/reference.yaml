@@ -64,7 +64,7 @@ system:
       model: antares_legacy_models.load
       parameters:
         - id: load
-          scenario-dependent: true
+          scenario-dependent: false
           time-dependent: true
           value: load_fr_load
       properties:

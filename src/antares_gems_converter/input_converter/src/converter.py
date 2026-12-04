@@ -11,6 +11,7 @@
 # This file is part of the Antares project.
 import logging
 import shutil
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Union
@@ -45,11 +46,11 @@ from antares_gems_converter.input_converter.src.parsing import (
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
     copy_scenario_builder_file,
-    get_legacy_sb,
     read_year_ts,
     write_scenario_builder_file,
 )
 from antares_gems_converter.input_converter.src.templates import (
+    check_include_matches_study,
     load_conversion_templates,
     study_objects,
 )
@@ -176,7 +177,7 @@ class AntaresStudyConverter:
     def _convert_instance(
         self,
         instance: TemplateInstance,
-        year_ts: dict[int, int],
+        year_ts: dict[int, int] | None,
         id_suffix: str,
         mp: ModelConversionPreprocessor,
         fragment: SystemFragment,
@@ -184,17 +185,37 @@ class AntaresStudyConverter:
         """Add to `fragment` what `instance` converts its study object to.
 
         Components get their scenario group only when the legacy SB has
-        entries for the object (`year_ts`: {year: ts index}). Components of
-        a matrix type whose time series are empty or all zeros are skipped,
-        with their connections.
+        entries for the object (`year_ts`: {year: ts index}, None when there
+        is no SB information). When it has none, Antares draws the series at
+        random: a ValueError is raised if the object has several series, else
+        its parameters are made scenario-independent. Components of a matrix
+        type whose time series are empty or all zeros are skipped, with their
+        connections.
         """
         skipped_components: set[str] = set()
         for comp in instance.components:
             scenario_group = None
+            scenario_independent = False
             if comp.scenario_group is not None and year_ts:
                 # " / " in group names comes from link IDs (e.g. "at / fr")
                 scenario_group = comp.scenario_group.replace(" / ", "_")
                 fragment.group_data[scenario_group] = year_ts
+            elif comp.scenario_group is not None and year_ts is not None:
+                num_series = max(
+                    (
+                        mp.num_series(param.value)
+                        for param in comp.parameters
+                        if param.scenario_dependent
+                    ),
+                    default=1,
+                )
+                if num_series > 1:
+                    raise ValueError(
+                        f"Legacy scenario builder of {comp.id} has no entry while "
+                        f"it has {num_series} time series: Antares draws them at "
+                        "random, which GEMS cannot reproduce. Set all MC years."
+                    )
+                scenario_independent = True
             if instance.name in MATRIX_TYPES and not all(
                 mp.check_timeseries_validity(param.value) for param in comp.parameters
             ):
@@ -202,7 +223,12 @@ class AntaresStudyConverter:
                 continue
             fragment.components.append(
                 self._component_schema(
-                    comp, instance.model, scenario_group, id_suffix, mp
+                    comp,
+                    instance.model,
+                    scenario_group,
+                    id_suffix,
+                    mp,
+                    scenario_independent,
                 )
             )
 
@@ -246,11 +272,13 @@ class AntaresStudyConverter:
         scenario_group: Optional[str],
         id_suffix: str,
         mp: ModelConversionPreprocessor,
+        scenario_independent: bool = False,
     ) -> ComponentSchema:
         """The GEMS component, its parameter and property values read from
         the study (time series are written to the data series folder).
         A parameter whose value is a number (e.g. a constant series written as
-        a scalar) depends on neither time nor scenario."""
+        a scalar) depends on neither time nor scenario.
+        `scenario_independent` makes all its parameters scenario-independent."""
         parameters = []
         for param in comp.parameters:
             value = mp.convert_param_value(param.id, param.value, comp.id)
@@ -259,7 +287,9 @@ class AntaresStudyConverter:
                 ComponentParameterSchema(
                     id=param.id,
                     time_dependent=param.time_dependent and is_series,
-                    scenario_dependent=param.scenario_dependent and is_series,
+                    scenario_dependent=param.scenario_dependent
+                    and is_series
+                    and not scenario_independent,
                     value=value,
                 )
             )
@@ -298,8 +328,9 @@ class AntaresStudyConverter:
         conversion_template: ConversionTemplate,
         legacy_sb: ScenarioBuilder | None = None,
     ) -> SystemFragment:
-        """Convert the study objects that `conversion_template` applies to,
-        except those it excludes; `legacy_sb` gives the scenario groups.
+        """Convert the study objects that `conversion_template` is
+        instantiated for (see `study_objects`); `legacy_sb` gives the scenario
+        groups.
 
         In hybrid mode, the fragment also lists the legacy objects to delete.
         """
@@ -343,9 +374,12 @@ class AntaresStudyConverter:
 
     def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
         """Load the templates of `models_to_convert` and check them against
-        the libraries."""
+        the libraries and the study: an entry of `include` that matches nothing
+        fails before anything is converted."""
         model_conversion_templates = load_conversion_templates(self.models_to_convert)
         check_converted_models_are_in_libs(model_conversion_templates, self.lib_paths)
+        for conversion_template in model_conversion_templates.values():
+            check_include_matches_study(conversion_template, self.study, self.areas)
         return model_conversion_templates
 
     def system_and_scenario_groups(
@@ -359,7 +393,7 @@ class AntaresStudyConverter:
         `self.legacy_objects`.
         """
         # Read the legacy SB once and pass it to every model conversion
-        legacy_sb = get_legacy_sb(self.study, self.logger)
+        legacy_sb = self.study.get_scenario_builder()
         converted = SystemFragment()
         for conversion_template in model_conversion_templates.values():
             self.logger.info(
@@ -369,6 +403,13 @@ class AntaresStudyConverter:
                 self.apply_conversion_template(conversion_template, legacy_sb)
             )
         self.legacy_objects = converted.legacy_objects
+        # Two templates, or two ids equal once " / " is replaced (links a / b_c
+        # and a_b / c), would give one component id twice
+        component_ids = Counter(component.id for component in converted.components)
+        if duplicates := sorted(id_ for id_, n in component_ids.items() if n > 1):
+            raise ValueError(
+                f"Duplicate component ids in the converted system: {duplicates}"
+            )
 
         if self.mode == ConversionMode.HYBRID:
             system = HybridSystemSchema(

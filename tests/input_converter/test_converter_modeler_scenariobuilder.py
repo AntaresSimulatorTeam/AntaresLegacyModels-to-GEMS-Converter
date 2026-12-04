@@ -9,6 +9,8 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
+import numpy as np
+import pandas as pd
 import pytest
 from antares.craft.model.area import AreaProperties
 from antares.craft.model.hydro import HydroProperties
@@ -58,6 +60,10 @@ class TestConverterScenarioBuilder:
         assert all(
             c.scenario_group is None for c in system.components
         ), "No component must have a scenario_group when the legacy SB is empty"
+        # A single series: no random draw, the parameters are scenario-independent
+        assert not any(
+            p.scenario_dependent for c in system.components for p in c.parameters
+        )
 
         sb_files = list(converter.output_folder.glob("**/modeler-scenariobuilder.dat"))
         assert (
@@ -104,6 +110,29 @@ class TestConverterScenarioBuilder:
         assert (
             "thermal_fr_gaz_group, 0 = 3" in content
         ), f"Expected 'thermal_fr_gaz_group, 0 = 3' in generated SB file, got:\n{content}"
+
+    # -------------------------------------------------------------------------
+    # Case 2b — legacy SB with years drawn at random by Antares (partially
+    # filled, or empty with several series): the conversion fails
+    # -------------------------------------------------------------------------
+
+    @pytest.mark.parametrize(
+        "scenario, message",
+        [([2, None, 3], r"MC years \[1\]"), ([None] * 3, "2 time series")],
+    )
+    def test_random_legacy_sb_raises(self, fr_wind: Study, scenario, message):
+        fr_wind.update_settings(
+            StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
+        )
+        gaz = fr_wind.get_areas()["fr"].get_thermals()["gaz"]
+        gaz.set_series(pd.DataFrame(np.ones((8760, 2))))
+        sb = fr_wind.get_scenario_builder()
+        sb.thermal.get_cluster("fr", "gaz").set_new_scenario(scenario)
+        fr_wind.set_scenario_builder(sb)
+
+        converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
+        with pytest.raises(ValueError, match=message):
+            converter.system_and_scenario_groups(converter.load_and_check_templates())
 
     # -------------------------------------------------------------------------
     # Case 3 — hybrid mode: legacy SB cleared for converted areas, modeler SB
@@ -231,6 +260,63 @@ class TestConverterScenarioBuilder:
         assert (
             "at_fr_ntc_group, 0 = 5" in content
         ), f"Expected 'at_fr_ntc_group, 0 = 5' in generated SB file, got:\n{content}"
+
+    # -------------------------------------------------------------------------
+    # Case 5b â€” short-term storage inflows SB: scenario group per storage
+    # -------------------------------------------------------------------------
+
+    def test_full_legacy_st_storage_inflows_sb(self, fr_wind: Study):
+        sb = fr_wind.get_scenario_builder()
+        sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([2])
+        fr_wind.set_scenario_builder(sb)
+
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["short-term-storage"]
+        )
+        system, _ = converter.system_and_scenario_groups(
+            converter.load_and_check_templates()
+        )
+        converter.process_all()
+
+        sts_components = [c for c in system.components if "storage_1" in c.id]
+        assert sts_components, "Expected the storage_1 component"
+        assert all(
+            c.scenario_group == "st_storage_fr_storage_1_group" for c in sts_components
+        )
+
+        sb_files = list(converter.output_folder.glob("**/modeler-scenariobuilder.dat"))
+        assert sb_files, "modeler-scenariobuilder.dat must be generated"
+        content = sb_files[0].read_text()
+        assert "st_storage_fr_storage_1_group, 0 = 2" in content, content
+
+    def test_st_storage_without_inflows_sb_has_no_scenario_group(self, fr_wind: Study):
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["short-term-storage"]
+        )
+        system, scenario_groups = converter.system_and_scenario_groups(
+            converter.load_and_check_templates()
+        )
+
+        sts_components = [c for c in system.components if "storage_1" in c.id]
+        assert sts_components, "Expected the storage_1 component"
+        assert all(c.scenario_group is None for c in sts_components)
+        assert not scenario_groups
+
+    def test_hybrid_st_storage_inflows_sb(self, fr_wind: Study):
+        sb = fr_wind.get_scenario_builder()
+        sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([2])
+        fr_wind.set_scenario_builder(sb)
+
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["short-term-storage"], mode="hybrid"
+        )
+        converter.process_all()
+
+        assert "storage_1" not in converter.study.get_areas()["fr"].get_st_storages()
+        content = next(
+            converter.output_folder.glob("**/modeler-scenariobuilder.dat")
+        ).read_text()
+        assert "st_storage_fr_storage_1_group, 0 = 2" in content, content
 
     # -------------------------------------------------------------------------
     # Case 6 — hydro inflows SB: entries produce a scenario group for hydro
@@ -454,7 +540,7 @@ class TestScenarioBuilderTwoAreas:
 
     def test_hydro_sb_one_area_only(self, two_area_study):
         sb = two_area_study.get_scenario_builder()
-        sb.hydro.get_area("ba00").set_new_scenario([1, 2])
+        sb.hydro.get_area("ba00").set_new_scenario([1, 2, 1])
         two_area_study.set_scenario_builder(sb)
 
         converter = self._init_converter(two_area_study, ["hydro"])
@@ -478,7 +564,7 @@ class TestScenarioBuilderTwoAreas:
 
     def test_hydro_sb_both_areas(self, two_area_study):
         sb = two_area_study.get_scenario_builder()
-        sb.hydro.get_area("ba00").set_new_scenario([1, 2])  # years 0→1, 1→2
+        sb.hydro.get_area("ba00").set_new_scenario([1, 2, 1])  # years 0→1, 1→2, 2→1
         sb.hydro.get_area("hr00").set_new_scenario([2, 1, 3])  # years 0→2, 1→1, 2→3
         two_area_study.set_scenario_builder(sb)
 
@@ -505,7 +591,7 @@ class TestScenarioBuilderTwoAreas:
 
     def test_ntc_sb_only(self, two_area_study):
         sb = two_area_study.get_scenario_builder()
-        sb.link.get_link("ba00 / hr00").set_new_scenario([1])
+        sb.link.get_link("ba00 / hr00").set_new_scenario([1, 1, 1])
         two_area_study.set_scenario_builder(sb)
 
         converter = self._init_converter(two_area_study, ["link"])
@@ -526,9 +612,9 @@ class TestScenarioBuilderTwoAreas:
 
     def test_all_combined(self, two_area_study):
         sb = two_area_study.get_scenario_builder()
-        sb.hydro.get_area("ba00").set_new_scenario([1, 2])
+        sb.hydro.get_area("ba00").set_new_scenario([1, 2, 1])
         sb.hydro.get_area("hr00").set_new_scenario([2, 1, 3])
-        sb.link.get_link("ba00 / hr00").set_new_scenario([1])
+        sb.link.get_link("ba00 / hr00").set_new_scenario([1, 1, 1])
         two_area_study.set_scenario_builder(sb)
 
         converter = self._init_converter(two_area_study, ["hydro", "link"])
