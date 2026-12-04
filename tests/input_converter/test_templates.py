@@ -19,7 +19,6 @@ import pytest
 from antares.craft.model.renewable import RenewableClusterProperties
 from antares.craft.model.study import Study
 
-from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.deletion import delete_legacy_objects
 from antares_gems_converter.input_converter.src.logger import Logger
@@ -34,7 +33,9 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     read_year_ts,
 )
 from antares_gems_converter.input_converter.src.templates import (
+    MODEL_TEMPLATE_FOLDER,
     StudyObject,
+    available_templates,
     is_excluded,
     load_conversion_template,
     study_objects,
@@ -65,18 +66,18 @@ EXPECTED_FOR_EACH = {
     "link": ObjectKind.LINK,
     "load": ObjectKind.AREA,
     "solar": ObjectKind.AREA,
-    "short-term-storage": ObjectKind.ST_STORAGE,
+    "st_storage": ObjectKind.ST_STORAGE,
     "thermal": ObjectKind.THERMAL,
     "renewable": ObjectKind.RENEWABLE,
     "wind": ObjectKind.AREA,
     "misc_gen": ObjectKind.AREA,
-    "hydro": ObjectKind.AREA,
+    "lt_storage": ObjectKind.AREA,
     "ror": ObjectKind.AREA,
 }
 
 
 def test_for_each_covers_every_template():
-    assert set(EXPECTED_FOR_EACH) == set(MODEL_NAME_TO_FILE_NAME)
+    assert set(EXPECTED_FOR_EACH) == set(available_templates())
 
 
 @pytest.mark.parametrize("model, kind", EXPECTED_FOR_EACH.items())
@@ -134,7 +135,7 @@ FR_Z_LINK_EXCLUSION = {"type": "link", "link": "fr / z_batteries"}
     "template_parameter, object_properties, error",
     [
         # A cluster or link exclusion in a template that does not iterate over
-        # its kind, e.g. the injection clusters in battery.yaml
+        # its kind, e.g. the injection clusters in battery.yml
         ({"name": "area"}, INJECTION_CLUSTER, "only area exclusions apply"),
         ({"name": "area"}, FR_Z_LINK_EXCLUSION, "only area exclusions apply"),
         ({"name": "link"}, INJECTION_CLUSTER, "only area and link exclusions"),
@@ -234,10 +235,10 @@ def test_read_year_ts(fr_wind: Study):
         ("thermal", FR_GAZ, {"type": "thermal", "area": "fr", "cluster": "gaz"}),
         ("wind", FR, {"type": "wind", "area": "fr"}),
         # Several fields of the same object
-        ("hydro", FR, {"type": "hydro", "area": "fr"}),
+        ("lt_storage", FR, {"type": "hydro", "area": "fr"}),
         ("link", AT_FR, {"type": "link", "link": "at / fr"}),
         # No object with a legacy SB entry
-        ("short-term-storage", StudyObject(ObjectKind.ST_STORAGE, "fr", "s"), None),
+        ("st_storage", StudyObject(ObjectKind.ST_STORAGE, "fr", "s"), None),
     ],
 )
 def test_legacy_sb_source(model: str, obj: StudyObject, source: Optional[dict]):
@@ -447,3 +448,38 @@ def test_study_objects_skip_excluded_and_disabled(
     link = with_exclude(load_conversion_template("link"), exclude_at)
     links = study_objects(link, study, areas, logger)
     assert [obj.link for obj in links] == ["fr / it"]
+
+
+def _user_template(folder: Path, name: str, file_name: str = "user.yml") -> None:
+    """Write to `folder` the built-in load template, renamed `name`."""
+    text = (MODEL_TEMPLATE_FOLDER / "load.yml").read_text(encoding="utf-8")
+    (folder / file_name).write_text(text.replace("name: load", f"name: {name}"))
+
+
+def test_user_template_converted(fr_load: Study, tmp_path: Path):
+    _user_template(tmp_path, "my_load")
+    converter = AntaresStudyConverter(
+        study_input=fr_load,
+        logger=Logger(__name__, fr_load.path),
+        lib_paths=LIB_PATHS,
+        models_to_convert=["my_load"],
+        output_folder=fr_load.path.parent / "converter_output",
+        template_folder=tmp_path,
+    )
+    system, _ = converter.system_and_scenario_groups(
+        converter.load_and_check_templates()
+    )
+    # Only fr has a load: the other areas are skipped, as with the built-in one
+    assert [c.id for c in system.components if c.id.endswith("_load")] == ["fr_load"]
+
+
+def test_user_template_with_built_in_name(tmp_path: Path):
+    _user_template(tmp_path, "load")
+    with pytest.raises(ValueError, match=r"\['load'\] .* name of a built-in"):
+        available_templates(tmp_path)
+
+
+def test_invalid_user_template(tmp_path: Path):
+    (tmp_path / "broken.yml").write_text("template:\n  name: broken\n")
+    with pytest.raises(ValueError, match="broken.yml"):
+        available_templates(tmp_path)

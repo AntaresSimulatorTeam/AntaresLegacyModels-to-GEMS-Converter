@@ -32,7 +32,6 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from antares_gems_converter.input_converter.src.checks import (
     check_converted_models_are_in_libs,
 )
-from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
@@ -40,7 +39,8 @@ from antares_gems_converter.input_converter.src.parsing import (
     parse_conversion_template,
 )
 from antares_gems_converter.input_converter.src.templates import (
-    load_conversion_templates,
+    available_templates,
+    select_templates,
 )
 from antares_gems_converter.input_converter.src.utils import (
     check_file_exists,
@@ -87,6 +87,7 @@ LIB_PATHS = [
     "src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml",
     "src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml",
 ]
+BUILT_IN_TEMPLATES = available_templates()
 MODEL_LIST_WITH_BASE = [str(Path(os.getcwd()) / suffix) for suffix in LIB_PATHS]
 DATAFRAME_MISC_GEN_CONFIG = pd.DataFrame(np.zeros((3, 8), dtype=int))
 DATAFRAME_MISC_GEN_CONFIG.iloc[:, 1] = 1
@@ -96,7 +97,7 @@ class TestConverter:
     def _init_converter_from_study(
         self,
         local_study,
-        model_list: list[str] = list(MODEL_NAME_TO_FILE_NAME.keys()),
+        model_list: list[str] = list(BUILT_IN_TEMPLATES),
         mode: str = "full",
     ):
         logger = Logger(__name__, local_study.path)
@@ -116,7 +117,7 @@ class TestConverter:
         output_path: Path,
         mode: str = "full",
         lib_paths: list = None,
-        model_list: list = list(MODEL_NAME_TO_FILE_NAME.keys()),
+        model_list: list = list(BUILT_IN_TEMPLATES),
     ):
         logger = Logger(__name__, str(input_path))
         converter: AntaresStudyConverter = AntaresStudyConverter(
@@ -192,7 +193,7 @@ class TestConverter:
 
     def test_convert_area_to_component(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(local_study_w_areas, model_list=[])
-        path_area = RESOURCES_FOLDER / "area.yaml"
+        path_area = RESOURCES_FOLDER / "area.yml"
         with path_area.open() as template:
             resource_content = parse_conversion_template(template)
         result = converter.apply_conversion_template(resource_content)
@@ -247,7 +248,7 @@ class TestConverter:
 
     def test_convert_area_to_yaml(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(local_study_w_areas, model_list=[])
-        path_area = RESOURCES_FOLDER / "area.yaml"
+        path_area = RESOURCES_FOLDER / "area.yml"
         with path_area.open() as template:
             resource_content = parse_conversion_template(template)
         result = converter.apply_conversion_template(resource_content)
@@ -324,7 +325,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_st_storage, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "st-storage.yaml"
+        path_load = RESOURCES_FOLDER / "st-storage.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -509,7 +510,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "thermal.yaml"
+        path_load = RESOURCES_FOLDER / "thermal.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -661,7 +662,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_renewable, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
+        path_load = RESOURCES_FOLDER / "renewable.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -738,7 +739,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
+        path_load = RESOURCES_FOLDER / "renewable.yml"
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
@@ -777,7 +778,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
+        path_load = RESOURCES_FOLDER / "renewable.yml"
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
@@ -805,7 +806,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "thermal.yaml"
+        path_load = RESOURCES_FOLDER / "thermal.yml"
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
@@ -835,7 +836,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_st_storage, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "st-storage.yaml"
+        path_load = RESOURCES_FOLDER / "st-storage.yml"
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
@@ -868,7 +869,7 @@ class TestConverter:
         )
         converter = self._init_converter_from_study(
             local_study_with_st_storage,
-            model_list=["thermal", "short-term-storage"],
+            model_list=["thermal", "st_storage"],
             mode="hybrid",
         )
         system, _ = converter.system_and_scenario_groups(
@@ -894,7 +895,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_hydro, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "hydro.yaml"
+        path_load = RESOURCES_FOLDER / "hydro.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1019,7 +1020,7 @@ class TestConverter:
         converter = self._init_converter_from_path(
             input_path, output_path, "full", model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "load.yaml"
+        path_load = RESOURCES_FOLDER / "load.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1045,7 +1046,7 @@ class TestConverter:
         # This test is on apply_conversion_template, no need to pass a model_list to the converter constructor
         converter = self._init_converter_from_study(fr_solar, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "solar.yaml"
+        path_load = RESOURCES_FOLDER / "solar.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1105,7 +1106,7 @@ class TestConverter:
 
     def test_convert_load_to_component_from_study(self, fr_load: None):
         converter = self._init_converter_from_study(fr_load)
-        path_load = RESOURCES_FOLDER / "load.yaml"
+        path_load = RESOURCES_FOLDER / "load.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1153,7 +1154,7 @@ class TestConverter:
     def test_convert_wind_to_component_from_study(self, fr_wind: Study):
         converter = self._init_converter_from_study(fr_wind, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "wind.yaml"
+        path_load = RESOURCES_FOLDER / "wind.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1220,7 +1221,7 @@ class TestConverter:
     ):
         converter = self._init_converter_from_study(fr_wind, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "wind.yaml"
+        path_load = RESOURCES_FOLDER / "wind.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1239,7 +1240,7 @@ class TestConverter:
     def test_convert_wind_to_component_zero_values(self, fr_wind: int):
         converter = self._init_converter_from_study(fr_wind, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "wind.yaml"
+        path_load = RESOURCES_FOLDER / "wind.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1256,7 +1257,7 @@ class TestConverter:
     def test_convert_misc_gen_to_components_from_study(self, fr_misc_gen: Study):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
+        path_load = RESOURCES_FOLDER / "misc_gen.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1333,7 +1334,7 @@ class TestConverter:
     ):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
+        path_load = RESOURCES_FOLDER / "misc_gen.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1352,7 +1353,7 @@ class TestConverter:
     def test_convert_misc_gen_to_components_zero_values(self, fr_misc_gen: int):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
+        path_load = RESOURCES_FOLDER / "misc_gen.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1399,7 +1400,7 @@ class TestConverter:
     def test_convert_ror_to_component_from_study(self, fr_ror: Study):
         converter = self._init_converter_from_study(fr_ror, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "ror.yaml"
+        path_load = RESOURCES_FOLDER / "ror.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1464,7 +1465,7 @@ class TestConverter:
     def test_convert_ror_to_component_empty_file(self, fr_ror: object):
         converter = self._init_converter_from_study(fr_ror, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "ror.yaml"
+        path_load = RESOURCES_FOLDER / "ror.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1483,7 +1484,7 @@ class TestConverter:
     def test_convert_ror_to_component_zero_values(self, fr_ror: object):
         converter = self._init_converter_from_study(fr_ror, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "ror.yaml"
+        path_load = RESOURCES_FOLDER / "ror.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1495,7 +1496,7 @@ class TestConverter:
     def test_convert_links_to_component(self, local_study_w_links: Study, lib_id: str):
         # This test is on apply_conversion_template, no need to pass a model_list to the converter constructor
         converter = self._init_converter_from_study(local_study_w_links, model_list=[])
-        path_load = RESOURCES_FOLDER / "link.yaml"
+        path_load = RESOURCES_FOLDER / "link.yml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -1734,7 +1735,7 @@ class TestConverter:
         converter = self._init_converter_from_path(
             input_path, output_path, "full", model_list=[]
         )
-        path_cc = RESOURCES_FOLDER / "battery.yaml"
+        path_cc = RESOURCES_FOLDER / "battery.yml"
 
         with path_cc.open() as template:
             bc_data = parse_conversion_template(template)
@@ -1771,7 +1772,7 @@ class TestConverter:
             / "input_converter"
             / "data"
             / "model_configuration"
-            / "battery.yaml"
+            / "battery.yml"
         )
 
         with path_cc.open() as template:
@@ -1898,18 +1899,16 @@ class TestConverter:
         ]
 
     @pytest.mark.parametrize("mode", ["full", "hybrid"])
-    @pytest.mark.parametrize("model_name", sorted(MODEL_NAME_TO_FILE_NAME))
+    @pytest.mark.parametrize("model_name", sorted(BUILT_IN_TEMPLATES))
     def test_component_id_suffix(
         self, local_study_w_areas: Study, mode: str, model_name: str
     ):
         # Only the area-level legacy objects are blanked, not deleted
-        blanked_models = {"load", "solar", "wind", "misc_gen", "ror", "hydro"}
+        blanked_models = {"load", "solar", "wind", "misc_gen", "ror", "lt_storage"}
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=[], mode=mode
         )
-        template_path = RESOURCES_FOLDER / MODEL_NAME_TO_FILE_NAME[model_name]
-        with template_path.open() as template:
-            conversion_template = parse_conversion_template(template)
+        conversion_template = BUILT_IN_TEMPLATES[model_name]
 
         expected = "_gems" if mode == "hybrid" and model_name in blanked_models else ""
         assert converter._component_id_suffix(conversion_template) == expected
@@ -1934,14 +1933,14 @@ class TestConverter:
     def test_templates_match_library_models(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(local_study_w_areas)
         check_converted_models_are_in_libs(
-            load_conversion_templates(converter.models_to_convert), converter.lib_paths
+            select_templates(converter.templates, converter.models_to_convert), converter.lib_paths
         )
 
     def test_template_with_unknown_parameter(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=["link"]
         )
-        templates = load_conversion_templates(converter.models_to_convert)
+        templates = select_templates(converter.templates, converter.models_to_convert)
         link_component = templates["link"].components[0]
         parameters = [
             param.model_copy(update={"id": "direct_capasity"})
@@ -1970,7 +1969,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=["thermal"]
         )
-        templates = load_conversion_templates(converter.models_to_convert)
+        templates = select_templates(converter.templates, converter.models_to_convert)
         thermal_component = templates["thermal"].components[0]
         properties = [
             prop for prop in thermal_component.properties if prop.id != "carrier"
@@ -2064,7 +2063,7 @@ class TestConverter:
             "full",
             MODEL_LIST_WITH_BASE,
             model_list=[
-                model for model in MODEL_NAME_TO_FILE_NAME.keys() if model != "hydro"
+                model for model in BUILT_IN_TEMPLATES if model != "lt_storage"
             ],
         )
         obtained_sys, _ = converter.system_and_scenario_groups(

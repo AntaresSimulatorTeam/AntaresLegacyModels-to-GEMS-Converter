@@ -45,14 +45,13 @@ study_path    = /path/to/your/antares-study
 output_folder = /path/to/output
 lib_paths     = /path/to/antares_legacy_models.yml
 mode          = FULL
+# Optional: the templates to convert, by name (default: all but area)
+model_list    = thermal, battery
+# Optional: a folder of your own conversion templates (*.yml)
+template_folder = /path/to/my_templates
 ```
 
-For **HYBRID** mode, also add:
-
-```ini
-[hybrid]
-model_list = thermal, battery
-```
+Templates are referred to by their `name` (e.g. `st_storage`, `lt_storage`). User templates cannot reuse a built-in name: to adapt one, copy it under a new name (e.g. `thermal_fr`). Their model libraries go in `lib_paths`.
 
 Then run the converter:
 

@@ -24,8 +24,7 @@ from antares_gems_converter.input_converter.src.checks import (
 )
 from antares_gems_converter.input_converter.src.config import (
     BLANKED_LEGACY_OBJECT_TYPES,
-    MATRIX_TYPES,
-    MODEL_NAME_TO_FILE_NAME,
+    MATRIX_SOURCES,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
@@ -53,7 +52,8 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     write_scenario_builder_file,
 )
 from antares_gems_converter.input_converter.src.templates import (
-    load_conversion_templates,
+    available_templates,
+    select_templates,
     study_objects,
 )
 from antares_gems_converter.input_converter.src.utils import (
@@ -132,11 +132,19 @@ class AntaresStudyConverter:
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
         modeler_scenario_builder_file: Optional[Path] = None,
+        template_folder: Optional[Path] = None,
     ):
         """
         Initialize processor
+
+        template_folder: folder of user conversion templates, added to the
+        built-in ones; `models_to_convert` names templates by their `name`
         """
         self.logger = logger
+        # Read now: an invalid user template fails before anything is copied
+        self.templates = available_templates(
+            resolve_path(template_folder) if template_folder else None
+        )
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
         self.modeler_scenario_builder_file = modeler_scenario_builder_file
@@ -155,7 +163,7 @@ class AntaresStudyConverter:
         self.models_to_convert = list(
             models_to_convert
             if models_to_convert is not None
-            else [m for m in MODEL_NAME_TO_FILE_NAME.keys() if m != "area"]
+            else [m for m in self.templates if m != "area"]
         )
         if self.mode == ConversionMode.FULL and "area" not in self.models_to_convert:
             self.logger.warning(
@@ -212,13 +220,13 @@ class AntaresStudyConverter:
         """Add to `fragment` what `instance` converts its study object to, and
         return the components whose scenario-group was dropped.
 
-        Components of a matrix type whose time series are empty or all zeros
-        are skipped, with their connections.
+        Components reading a series of MATRIX_SOURCES (load, solar...) whose
+        time series are empty or all zeros are skipped, with their connections.
         """
         skipped_components: set[str] = set()
         ungrouped: list[str] = []
         for comp in instance.components:
-            if instance.name in MATRIX_TYPES and not all(
+            if self._reads_matrix(comp) and not all(
                 mp.check_timeseries_validity(param.value) for param in comp.parameters
             ):
                 skipped_components.add(comp.id)
@@ -298,6 +306,18 @@ class AntaresStudyConverter:
         if not year_ts:
             return None, None
         return group, year_ts
+
+    @staticmethod
+    def _reads_matrix(comp: ComponentConversionConfig) -> bool:
+        """Whether a parameter of `comp` reads a series of MATRIX_SOURCES."""
+        for param in comp.parameters:
+            source = param.value.object_properties
+            if source is not None and (
+                (source.type, None) in MATRIX_SOURCES
+                or (source.type, source.field) in MATRIX_SOURCES
+            ):
+                return True
+        return False
 
     def _component_schema(
         self,
@@ -415,7 +435,9 @@ class AntaresStudyConverter:
     def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
         """Load the templates of `models_to_convert` and check them against
         the libraries."""
-        model_conversion_templates = load_conversion_templates(self.models_to_convert)
+        model_conversion_templates = select_templates(
+            self.templates, self.models_to_convert
+        )
         check_converted_models_are_in_libs(model_conversion_templates, self.lib_paths)
         return model_conversion_templates
 

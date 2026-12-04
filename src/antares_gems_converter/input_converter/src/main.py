@@ -150,6 +150,15 @@ def main() -> None:
                 PathType(exists=True, file_ok=True)(path)
         except ArgumentTypeError as e:
             sys.exit(f"Aborting: Invalid lib_paths in configuration file: {e}")
+        raw_template_folder = config_parser.get(
+            "study", "template_folder", fallback=""
+        ).strip()
+        try:
+            template_folder = (
+                path_validator(raw_template_folder) if raw_template_folder else None
+            )
+        except ArgumentTypeError as e:
+            sys.exit(f"Aborting: Invalid template_folder in configuration file: {e}")
     except ArgumentTypeError as e:
         sys.exit(f"Aborting: Invalid path in configuration file: {e}")
     except NoOptionError as e:
@@ -164,16 +173,17 @@ def main() -> None:
             f"{[conv_mode.value for conv_mode in ConversionMode]}"
         )
 
-    models_to_convert: Optional[list[str]] = None
-    if mode == ConversionMode.HYBRID:
-        raw_model_list = config_parser.get("hybrid", "model_list", fallback="")
-        models_to_convert = [
-            model.strip() for model in raw_model_list.split(",") if model.strip()
-        ]
-        if not models_to_convert:
-            sys.exit(
-                "Aborting: 'hybrid' mode set but no 'model_list' in 'hybrid' section"
-            )
+    raw_model_list = config_parser.get("study", "model_list", fallback="")
+    if not raw_model_list.strip() and config_parser.has_option("hybrid", "model_list"):
+        logger.warning(
+            "'model_list' in the 'hybrid' section is deprecated: move it to the "
+            "'study' section"
+        )
+        raw_model_list = config_parser.get("hybrid", "model_list")
+    # No model listed: every template but area (added back in full mode)
+    models_to_convert: Optional[list[str]] = [
+        model.strip() for model in raw_model_list.split(",") if model.strip()
+    ] or None
 
     converter = AntaresStudyConverter(
         study_input=study_path,
@@ -182,6 +192,7 @@ def main() -> None:
         output_folder=output_folder,
         lib_paths=lib_paths,
         models_to_convert=models_to_convert,
+        template_folder=template_folder,
     )
     converter.process_all()
 

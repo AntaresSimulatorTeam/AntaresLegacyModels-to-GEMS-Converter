@@ -67,7 +67,7 @@ def test_main_hybrid_mode_upper_case(
         tmp_path,
         monkeypatch,
         "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
-        "lib_paths = {libs}\nmode = HYBRID\n\n[hybrid]\nmodel_list = battery\n",
+        "lib_paths = {libs}\nmode = HYBRID\nmodel_list = battery\n",
     )
     system = (output / "input" / "system.yml").read_text()
     assert "fr_battery" in system
@@ -94,8 +94,8 @@ def test_main_full_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         ),
         (
             "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
-            "lib_paths = {libs}\nmode = hybrid\n",
-            "no 'model_list'",
+            "lib_paths = {libs}\ntemplate_folder = {output}/missing\n",
+            "Invalid template_folder",
         ),
         (
             "[study]\nstudy_path = {study}\noutput_folder = {output}\n",

@@ -81,7 +81,7 @@ def sts_test_procedure(
         sts_properties,
     )
     original_study_path, converted_study_path = convert_study(
-        study_path, study_name, ["short-term-storage"]
+        study_path, study_name, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -106,7 +106,7 @@ def sts_test_procedure_float_param(
         sts_properties,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -332,7 +332,7 @@ def sts_test_procedure_timeseries_param(
         sts_timeseries=base_sts_timeseries,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -546,7 +546,7 @@ def sts_test_procedure_bool_param(
         sts_timeseries=sts_timeseries,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -653,7 +653,7 @@ def test_disabled_sts(
         extra_sts_properties={"sts_disabled": disabled_sts_properties},
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
