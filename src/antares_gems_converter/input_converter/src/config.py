@@ -144,7 +144,6 @@ MODEL_NAME_TO_FILE_NAME = {
     "thermal": "thermal.yaml",
     "thermal_must_run": "thermal_must_run.yaml",
     "renewable": "renewable.yaml",
-    "renewable_production_factor": "renewable_production_factor.yaml",
     "wind": "wind.yaml",
     "misc_gen": "misc_gen.yaml",
     "hydro": "hydro.yaml",

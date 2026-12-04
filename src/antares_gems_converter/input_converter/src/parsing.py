@@ -73,29 +73,22 @@ class ObjectProperties(ModifiedBaseModel):
     properties: Optional[dict[str, Union[bool, float, str]]] = None
 
 
-Operand = Union[float, str, ObjectProperties]
-
-
 class Operation(ModifiedBaseModel):
-    """`multiply_by` / `divide_by`: an operand or a list of operands, applied
-    in turn. An operand is a constant, the id of another parameter, or a scalar
-    read from the study (resolved by the preprocessor)."""
+    """`multiply_by` / `divide_by`: a constant, the id of another parameter, or
+    a scalar read from the study (resolved by the preprocessor)."""
 
     type: Optional[str] = None
-    multiply_by: Optional[Union[Operand, list[Operand]]] = None
-    divide_by: Optional[Union[Operand, list[Operand]]] = None
+    multiply_by: Optional[Union[float, str, ObjectProperties]] = None
+    divide_by: Optional[Union[float, str, ObjectProperties]] = None
 
     @property
-    def operands(self) -> list[Operand]:
-        operand = self.multiply_by if self.multiply_by is not None else self.divide_by
-        if operand is None:
-            return []
-        return operand if isinstance(operand, list) else [operand]
+    def operand(self) -> Optional[Union[float, str, ObjectProperties]]:
+        return self.multiply_by if self.multiply_by is not None else self.divide_by
 
-    def with_operands(self, values: list[Operand]) -> "Operation":
-        """This operation, its operands replaced by `values`."""
+    def with_operand(self, value: float) -> "Operation":
+        """This operation, its operand replaced by `value`."""
         field = "multiply_by" if self.multiply_by is not None else "divide_by"
-        return self.model_copy(update={field: values})
+        return self.model_copy(update={field: value})
 
     def execute(
         self,
@@ -109,26 +102,24 @@ class Operation(ModifiedBaseModel):
             return float(max(initial_value))  # type: ignore
 
         multiply = self.multiply_by is not None
-        if not self.operands:
+        operand = self.operand
+        if operand is None:
             raise ValueError(
                 "Operation must have at least one of 'multiply_by', 'divide_by', or 'type'"
             )
-        result = initial_value
-        for operand in self.operands:
-            if isinstance(operand, ObjectProperties):
-                raise ValueError(f"Operand {operand} must be read from the study first")
-            if isinstance(operand, str):
-                # The id of another parameter, whose value is in preprocessed_values
-                if (
-                    not isinstance(preprocessed_values, dict)
-                    or operand not in preprocessed_values
-                ):
-                    raise ValueError(
-                        f"Missing value for key '{operand}' in preprocessed_values"
-                    )
-                operand = preprocessed_values[operand]
-            result = result * operand if multiply else result / operand
-        return result
+        if isinstance(operand, ObjectProperties):
+            raise ValueError(f"Operand {operand} must be read from the study first")
+        if isinstance(operand, str):
+            # The id of another parameter, whose value is in preprocessed_values
+            if (
+                not isinstance(preprocessed_values, dict)
+                or operand not in preprocessed_values
+            ):
+                raise ValueError(
+                    f"Missing value for key '{operand}' in preprocessed_values"
+                )
+            operand = preprocessed_values[operand]
+        return initial_value * operand if multiply else initial_value / operand
 
 
 ALLOWED_TYPES: list = [

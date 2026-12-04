@@ -71,7 +71,6 @@ EXPECTED_FOR_EACH = {
     "thermal": ObjectKind.THERMAL,
     "thermal_must_run": ObjectKind.THERMAL,
     "renewable": ObjectKind.RENEWABLE,
-    "renewable_production_factor": ObjectKind.RENEWABLE,
     "wind": ObjectKind.AREA,
     "misc_gen": ObjectKind.AREA,
     "hydro": ObjectKind.AREA,
