@@ -43,20 +43,20 @@ system:
           value: 0.0
         - id: upper_rule_curve
           scenario-dependent: false
-          time-dependent: true
-          value: upper_rule_curve_fr_battery
+          time-dependent: false
+          value: 1.0
         - id: p_max_injection_modulation
           scenario-dependent: false
-          time-dependent: true
-          value: p_max_injection_modulation_fr_battery
+          time-dependent: false
+          value: 1.0
         - id: p_max_withdrawal_modulation
           scenario-dependent: false
-          time-dependent: true
-          value: p_max_withdrawal_modulation_fr_battery
+          time-dependent: false
+          value: 1.0
         - id: marginal_cost
           scenario-dependent: false
-          time-dependent: true
-          value: marginal_cost_fr_battery
+          time-dependent: false
+          value: 0.02
       properties:
         - id: carrier
           value: electricity
@@ -75,12 +75,12 @@ system:
       parameters:
         - id: cluster_min_gen_modulation
           scenario-dependent: false
-          time-dependent: true
-          value: cluster_min_gen_modulation_fr_thermal_fr_nuclear_epr
+          time-dependent: false
+          value: 0.0
         - id: cluster_max_generation
           scenario-dependent: false
-          time-dependent: true
-          value: cluster_max_generation_fr_thermal_fr_nuclear_epr
+          time-dependent: false
+          value: 5000.0
         - id: min_power_per_unit
           scenario-dependent: false
           time-dependent: false

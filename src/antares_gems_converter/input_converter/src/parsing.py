@@ -67,6 +67,9 @@ class Operation(ModifiedBaseModel):
         preprocessed_values: Optional[Union[dict[str, float], float]] = None,
     ) -> Union[float, pd.Series, pd.DataFrame]:
         if self.type == "max":
+            # The maximum of all the values, for a series or a matrix
+            if isinstance(initial_value, pd.DataFrame):
+                return float(initial_value.max().max())
             return float(max(initial_value))  # type: ignore
 
         multiply = self.multiply_by is not None
