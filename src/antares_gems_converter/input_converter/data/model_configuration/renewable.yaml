@@ -9,7 +9,7 @@
 #
 # This file is part of the Antares project.
 
-# Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
+# Configuration file to convert the renewable clusters of an Antares study whose series are in MW (the production-factor ones: renewable_production_factor.yaml).
 
 template:
   name: renewable
@@ -18,7 +18,11 @@ template:
   template-parameters:
     - name: area
       cluster-type: renewable
-      # exclude:
+      exclude:
+        - id: production_factor
+          object-properties:
+            type: renewable
+            properties: {ts_interpretation: production-factor} # converted by renewable_production_factor.yaml
 
   components:
     - id: ${area}_renewable_${renewable}
