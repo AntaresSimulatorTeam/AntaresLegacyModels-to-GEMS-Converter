@@ -36,7 +36,7 @@ def convert_study(
         "study_input": study_path,
         "logger": logger,
         "mode": ConversionMode.HYBRID.value,
-        "output_folder": converter_output_folder,
+        "output_path": converter_output_folder / study_name,
         "lib_paths": ANTARES_LEGACY_MODELS_PATH,
         "models_to_convert": model_list,
     }

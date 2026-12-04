@@ -41,10 +41,11 @@ First, fill in a configuration file (INI format):
 
 ```ini
 [study]
-study_path    = /path/to/your/antares-study
-output_folder = /path/to/output
-lib_paths     = /path/to/antares_legacy_models.yml
-mode          = FULL
+study_path  = /path/to/your/antares-study
+# Folder of the converted study (in HYBRID mode, not the source study itself)
+output_path = /path/to/output/my_study_converted
+lib_paths   = /path/to/antares_legacy_models.yml
+mode        = FULL
 ```
 
 For **HYBRID** mode, also add:
@@ -52,6 +53,9 @@ For **HYBRID** mode, also add:
 ```ini
 [hybrid]
 model_list = thermal, battery
+# Optional, default true; false copies only study.antares, settings/, input/,
+# user/expansion/ and the root .yml files (skips output/, logs/...)
+copy_all   = true
 ```
 
 Then run the converter:

@@ -28,13 +28,11 @@ def test_default_models_on_study_without_battery(
     local_study_w_areas: Study, tmp_path: Path, mode: str
 ) -> None:
     # battery is converted by default, but the study has no battery artefact
-    output_folder = tmp_path / "output"
-    output_folder.mkdir()
     converter = AntaresStudyConverter(
         study_input=local_study_w_areas,
         logger=logging.getLogger(__name__),
         mode=mode,
-        output_folder=output_folder,
+        output_path=tmp_path / "output" / local_study_w_areas.name,
         lib_paths=LIB_PATHS,
     )
     converter.process_all()

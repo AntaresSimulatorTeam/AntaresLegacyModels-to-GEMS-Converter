@@ -42,7 +42,9 @@ class TestConverterScenarioBuilder:
             mode=mode,
             lib_paths=LIB_PATHS,
             models_to_convert=model_list,
-            output_folder=local_study.path.parent / "converter_output",
+            output_path=local_study.path.parent
+            / "converter_output"
+            / local_study.path.name,
         )
 
     # -------------------------------------------------------------------------
@@ -522,7 +524,7 @@ class TestScenarioBuilderTwoAreas:
             mode="full",
             lib_paths=LIB_PATHS,
             models_to_convert=models,
-            output_folder=study.path.parent / "converter_output",
+            output_path=study.path.parent / "converter_output" / study.path.name,
         )
 
     def _sb_content(self, converter: AntaresStudyConverter) -> str:
