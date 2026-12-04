@@ -35,7 +35,15 @@ from antares_gems_converter.input_converter.src.checks import (
 from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.logger import Logger
+from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
+    ConversionMode,
+)
+from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
+    ModelConversionPreprocessor,
+)
 from antares_gems_converter.input_converter.src.parsing import (
+    ConversionValue,
+    ObjectProperties,
     Operation,
     parse_conversion_template,
 )
@@ -2038,3 +2046,23 @@ class TestConverter:
         operation = Operation()
         with pytest.raises(ValueError):
             operation.execute(10)
+
+    def test_series_operand_rejected(
+        self, local_study_w_thermal: Study, tmp_path: Path
+    ):
+        # An operand read from the study must be a scalar, not a time series
+        cluster = {"type": "thermal", "area": "fr", "cluster": "gaz"}
+        value = ConversionValue(
+            object_properties=ObjectProperties(
+                **cluster, field="prepro_modulation_matrix"
+            ),
+            column=0,
+            operation=Operation(
+                multiply_by=ObjectProperties(**cluster, field="thermal_series")
+            ),
+        )
+        mp = ModelConversionPreprocessor(
+            local_study_w_thermal, ConversionMode.FULL, tmp_path
+        )
+        with pytest.raises(ValueError, match="must be a scalar"):
+            mp.convert_param_value("generation_cost", value, "c")

@@ -15,7 +15,11 @@ from antares_gems_converter.input_converter.src.config import (
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
 )
-from antares_gems_converter.input_converter.src.parsing import ConversionValue
+from antares_gems_converter.input_converter.src.parsing import (
+    ConversionValue,
+    ObjectProperties,
+    Operation,
+)
 from antares_gems_converter.input_converter.src.utils import (
     check_dataframe_validity,
     save_to_file,
@@ -244,7 +248,9 @@ class ModelConversionPreprocessor:
         if obj.column is not None or data.shape[1] == 1:
             values = data.iloc[:, obj.column or 0]
         if obj.operation is not None:
-            values = obj.operation.execute(values, self.preprocessed_values)
+            values = self._resolved(obj.operation).execute(
+                values, self.preprocessed_values
+            )
         if isinstance(values, pd.Series) and values.nunique() == 1:
             # A constant series is written as a scalar
             values = float(values.iloc[0])
@@ -253,6 +259,19 @@ class ModelConversionPreprocessor:
             return float(values)
         save_to_file(values, self.output_file)
         return str(self.file_path).removesuffix(".tsv")
+
+    def _resolved(self, operation: Operation) -> Operation:
+        """`operation`, its operand read from the study when it is an object."""
+        operand = operation.operand
+        if not isinstance(operand, ObjectProperties):
+            return operation
+        param_id = self.param_id
+        value = self._raw_value(ConversionValue(object_properties=operand))
+        # The read may record the operand under the current parameter id
+        self.preprocessed_values.pop(param_id, None)
+        if isinstance(value, (pd.DataFrame, pd.Series)):
+            raise ValueError(f"Operand {operand} must be a scalar, not a time series")
+        return operation.with_operand(float(value))
 
     def convert_param_value(
         self, id: str, value_content: ConversionValue, component_id: str

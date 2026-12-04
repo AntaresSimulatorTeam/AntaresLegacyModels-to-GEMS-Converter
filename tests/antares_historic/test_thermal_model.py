@@ -37,7 +37,7 @@ LOAD_TIME_SERIE_FILES = [
 ## enabled: [OK : test_disabled_cluster]
 ## group: [TODO]
 ## gen_ts: [TODO]
-## must_run: [TODO]
+## must_run: [OK : test_must_run]
 ## law_forced: [TODO]
 ## law_planned: [TODO]
 ## cost_generation: [TODO]
@@ -63,7 +63,7 @@ LOAD_TIME_SERIE_FILES = [
 
 # Testing Timeseries parameters
 ## series (availability) : [OK : test_availability_series]
-## modulations : [TODO]
+## modulations : [OK : test_cost_modulation]
 ## min_gen_modulation : [OK : test_min_gen_modulation]
 ## co2_cost_matrix : [TODO]
 ## fuel_cost_matrix : [TODO]
@@ -77,6 +77,7 @@ def thermal_test_procedure(
     exec_folder: Path,
     cluster_data_frame: Optional[pd.DataFrame] = None,
     modulation_data_frame: Optional[pd.DataFrame] = None,
+    models: tuple[str, ...] = ("thermal",),
 ) -> None:
     if type(cluster_data_frame) == NoneType:
         cluster_data_frame = pd.DataFrame(
@@ -94,7 +95,7 @@ def thermal_test_procedure(
         modulation_data_frame=modulation_data_frame,
     )
     original_study_path, converted_study_path = convert_study(
-        study_path, study_name, ["thermal"]
+        study_path, study_name, list(models)
     )
     rel_gap = first_optim_relgap(
         exec_folder, original_study_path, converted_study_path, THERMAL_TEST_SOLVER
@@ -870,6 +871,58 @@ def test_min_gen_modulation(
             cluster_data_frame=df,
             modulation_data_frame=pd.DataFrame(modulation),
         )
+
+
+@pytest.mark.parametrize("load_time_serie_file", LOAD_TIME_SERIE_FILES)
+def test_must_run(
+    load_time_serie_file: str,
+    auto_generated_studies_path: Path,
+    antares_exec_folder: Path,
+) -> None:
+    # More expensive than the other clusters: generates only because it is must-run
+    marg_cluster_properties = ThermalClusterProperties(
+        nominal_capacity=100,
+        unit_count=2,
+        marginal_cost=50,
+        market_bid_cost=50,
+        must_run=True,
+        group=ThermalClusterGroup.NUCLEAR,
+    )
+    thermal_test_procedure(
+        f"e2e_must_run_{str(int(100*time()))}",
+        auto_generated_studies_path,
+        marg_cluster_properties,
+        LOAD_FILES_DIR / load_time_serie_file,
+        antares_exec_folder,
+        cluster_data_frame=pd.DataFrame(200 * random_availability_ratio(seed=1000)),
+        models=("thermal", "thermal_must_run"),
+    )
+
+
+@pytest.mark.parametrize("load_time_serie_file", LOAD_TIME_SERIE_FILES)
+def test_cost_modulation(
+    load_time_serie_file: str,
+    auto_generated_studies_path: Path,
+    antares_exec_folder: Path,
+) -> None:
+    # Marginal cost (column 0) and market bid (column 1) modulations
+    marg_cluster_properties = ThermalClusterProperties(
+        nominal_capacity=100,
+        marginal_cost=15,
+        market_bid_cost=15,
+        group=ThermalClusterGroup.NUCLEAR,
+    )
+    modulation = np.ones((8760, 4), dtype=np.float64)
+    modulation[:, 0] = 2 * random_availability_ratio(seed=2000)[:, 0]
+    modulation[:, 1] = 2 * random_availability_ratio(seed=3000)[:, 0]
+    thermal_test_procedure(
+        f"e2e_cost_modulation_{str(int(100*time()))}",
+        auto_generated_studies_path,
+        marg_cluster_properties,
+        LOAD_FILES_DIR / load_time_serie_file,
+        antares_exec_folder,
+        modulation_data_frame=pd.DataFrame(modulation),
+    )
 
 
 @pytest.mark.parametrize("load_time_serie_file", LOAD_TIME_SERIE_FILES)

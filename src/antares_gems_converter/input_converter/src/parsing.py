@@ -12,6 +12,7 @@
 
 import json
 import re
+from dataclasses import fields as dataclass_fields
 from enum import StrEnum
 from pathlib import Path
 from typing import Mapping, Optional, TextIO, Union
@@ -20,6 +21,10 @@ import pandas as pd
 from gems_craft.model.parsing import LibrarySchema, parse_yaml_library
 from pydantic import BaseModel, Field, model_validator
 from yaml import safe_load
+
+from antares_gems_converter.input_converter.src.config import (
+    OBJECT_KIND_TO_PROPERTIES_CLASS,
+)
 
 
 class ObjectKind(StrEnum):
@@ -37,8 +42,8 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
-# Fields an entry of include or exclude must set, by type (area and cluster for
-# a cluster type)
+# Fields an entry of include or exclude can set besides properties, by type
+# (area and cluster for a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
@@ -56,10 +61,34 @@ class ModifiedBaseModel(BaseModel):
         populate_by_name = True
 
 
+class ObjectProperties(ModifiedBaseModel):
+    type: str
+    area: Optional[str] = None
+    link: Optional[str] = None
+    cluster: Optional[str] = None
+    binding_constraint_id: Optional[str] = None
+    field: Optional[str] = None
+    # include and exclude entries only: the values of the antares-craft
+    # properties of the objects matched, e.g. {must_run: true}
+    properties: Optional[dict[str, Union[bool, float, str]]] = None
+
+
 class Operation(ModifiedBaseModel):
+    """`multiply_by` / `divide_by`: a constant, the id of another parameter, or
+    a scalar read from the study (resolved by the preprocessor)."""
+
     type: Optional[str] = None
-    multiply_by: Optional[Union[float, str]] = None
-    divide_by: Optional[Union[float, str]] = None
+    multiply_by: Optional[Union[float, str, ObjectProperties]] = None
+    divide_by: Optional[Union[float, str, ObjectProperties]] = None
+
+    @property
+    def operand(self) -> Optional[Union[float, str, ObjectProperties]]:
+        return self.multiply_by if self.multiply_by is not None else self.divide_by
+
+    def with_operand(self, value: float) -> "Operation":
+        """This operation, its operand replaced by `value`."""
+        field = "multiply_by" if self.multiply_by is not None else "divide_by"
+        return self.model_copy(update={field: value})
 
     def execute(
         self,
@@ -73,11 +102,13 @@ class Operation(ModifiedBaseModel):
             return float(max(initial_value))  # type: ignore
 
         multiply = self.multiply_by is not None
-        operand = self.multiply_by if multiply else self.divide_by
+        operand = self.operand
         if operand is None:
             raise ValueError(
                 "Operation must have at least one of 'multiply_by', 'divide_by', or 'type'"
             )
+        if isinstance(operand, ObjectProperties):
+            raise ValueError(f"Operand {operand} must be read from the study first")
         if isinstance(operand, str):
             # The id of another parameter, whose value is in preprocessed_values
             if (
@@ -89,15 +120,6 @@ class Operation(ModifiedBaseModel):
                 )
             operand = preprocessed_values[operand]
         return initial_value * operand if multiply else initial_value / operand
-
-
-class ObjectProperties(ModifiedBaseModel):
-    type: str
-    area: Optional[str] = None
-    link: Optional[str] = None
-    cluster: Optional[str] = None
-    binding_constraint_id: Optional[str] = None
-    field: Optional[str] = None
 
 
 ALLOWED_TYPES: list = [
@@ -275,13 +297,28 @@ class ConversionTemplate(TemplateBody):
             label = f"{key} entry '{entry.id}' {set_fields}"
             # An ill-formed entry would silently match nothing, or more than
             # meant: {type: area, area: fr, cluster: c} matches the whole area fr
-            fields = ENTRY_FIELDS.get(properties.type, ("area", "cluster"))
-            expected = {"type", *fields}
-            if properties.type not in list(ObjectKind) or set(set_fields) != expected:
+            fields = (
+                *ENTRY_FIELDS.get(properties.type, ("area", "cluster")),
+                "properties",
+            )
+            given = set(set_fields) - {"type"}
+            if (
+                properties.type not in list(ObjectKind)
+                or not given
+                or given - {*fields}
+            ):
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, its type must be "
                     f"one of {', '.join(ObjectKind)} and it must set only "
-                    f"{', '.join(fields)}"
+                    f"some of {', '.join(fields)}"
+                )
+            # A misspelt property name would match nothing
+            properties_class = OBJECT_KIND_TO_PROPERTIES_CLASS[properties.type]
+            known = {f.name for f in dataclass_fields(properties_class)}
+            if unknown := sorted(set(properties.properties or {}) - known):
+                raise ValueError(
+                    f"Template '{self.name}': invalid {label}, unknown "
+                    f"{properties.type} properties {unknown}"
                 )
             # Only an area entry or one of the kind the template is
             # instantiated for can match
@@ -291,6 +328,14 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': {label} never matches, the "
                     f"template is instantiated for each {self.for_each}: only "
                     f"{' and '.join(allowed)} entries apply"
+                )
+            # properties are those of the objects the template is instantiated
+            # for: an area entry cannot filter clusters or links on its area's
+            if properties.properties is not None and properties.type != self.for_each:
+                raise ValueError(
+                    f"Template '{self.name}': {label} never matches, the "
+                    f"template is instantiated for each {self.for_each}: only "
+                    f"{self.for_each} entries can set properties"
                 )
             # ${area} is the only placeholder, substituted in a cluster entry
             # only: {type: area, area: ${area}} matches no area
