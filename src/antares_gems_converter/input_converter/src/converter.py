@@ -11,6 +11,7 @@
 # This file is part of the Antares project.
 import logging
 import shutil
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Union
@@ -49,6 +50,7 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     write_scenario_builder_file,
 )
 from antares_gems_converter.input_converter.src.templates import (
+    check_include_matches_study,
     load_conversion_templates,
     study_objects,
 )
@@ -319,8 +321,9 @@ class AntaresStudyConverter:
         conversion_template: ConversionTemplate,
         legacy_sb: ScenarioBuilder | None = None,
     ) -> SystemFragment:
-        """Convert the study objects that `conversion_template` applies to,
-        except those it excludes; `legacy_sb` gives the scenario groups.
+        """Convert the study objects that `conversion_template` is
+        instantiated for (see `study_objects`); `legacy_sb` gives the scenario
+        groups.
 
         In hybrid mode, the fragment also lists the legacy objects to delete.
         """
@@ -364,9 +367,12 @@ class AntaresStudyConverter:
 
     def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
         """Load the templates of `models_to_convert` and check them against
-        the libraries."""
+        the libraries and the study: an entry of `include` that matches nothing
+        fails before anything is converted."""
         model_conversion_templates = load_conversion_templates(self.models_to_convert)
         check_converted_models_are_in_libs(model_conversion_templates, self.lib_paths)
+        for conversion_template in model_conversion_templates.values():
+            check_include_matches_study(conversion_template, self.study, self.areas)
         return model_conversion_templates
 
     def system_and_scenario_groups(
@@ -390,6 +396,13 @@ class AntaresStudyConverter:
                 self.apply_conversion_template(conversion_template, legacy_sb)
             )
         self.legacy_objects = converted.legacy_objects
+        # Two templates, or two ids equal once " / " is replaced (links a / b_c
+        # and a_b / c), would give one component id twice
+        component_ids = Counter(component.id for component in converted.components)
+        if duplicates := sorted(id_ for id_, n in component_ids.items() if n > 1):
+            raise ValueError(
+                f"Duplicate component ids in the converted system: {duplicates}"
+            )
 
         if self.mode == ConversionMode.HYBRID:
             system = HybridSystemSchema(

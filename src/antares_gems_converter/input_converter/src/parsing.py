@@ -37,8 +37,9 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
-# Fields an exclusion must set, by type (area and cluster for a cluster type)
-EXCLUSION_FIELDS: dict[str, tuple[str, ...]] = {
+# Fields an entry of include or exclude must set, by type (area and cluster for
+# a cluster type)
+ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
 }
@@ -170,6 +171,7 @@ class TemplateParameter(ModifiedBaseModel):
     name: str
     description: Optional[str] = None
     cluster_type: Optional[str] = None
+    include: Optional[list[ReferencedLegacyObjects]] = None
     exclude: Optional[list[ReferencedLegacyObjects]] = None
 
 
@@ -203,8 +205,8 @@ class TemplateInstance(TemplateBody):
 class ConversionTemplate(TemplateBody):
     """A conversion template as read from YAML: the body, with placeholders
     such as ${area}, and the template parameter, which says what the template
-    is instantiated for (`for_each`) and which objects it skips
-    (`excluded_objects`). Instantiated once per study object."""
+    is instantiated for (`for_each`), which objects it keeps (`include`) and
+    which it skips (`exclude`). Instantiated once per study object."""
 
     generator_version_compatibility: Optional[str] = None
     template_parameters: list[TemplateParameter] = Field(default_factory=list)
@@ -218,7 +220,7 @@ class ConversionTemplate(TemplateBody):
                 f"Template '{self.name}' must have exactly one template "
                 f"parameter, got {len(self.template_parameters)}"
             )
-        parameter = self.template_parameters[0]
+        parameter = self.parameter
         if parameter.name not in (ObjectKind.AREA, ObjectKind.LINK):
             raise ValueError(
                 f"Template '{self.name}': the template parameter must be named "
@@ -241,50 +243,89 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': unknown link attribute "
                     f"'{match.group()}', expected one of {list(LINK_ATTRIBUTES)}"
                 )
-        # An ill-formed exclusion would silently exclude nothing, or more than
-        # meant: {type: area, area: fr, cluster: c} excludes the whole area fr
-        for excluded in self.excluded_objects:
-            fields = EXCLUSION_FIELDS.get(excluded.type, ("area", "cluster"))
-            set_fields = {name for name, value in excluded if value is not None}
-            if excluded.type not in list(ObjectKind) or set_fields != {"type", *fields}:
+        # A placeholder no parameter gives, e.g. ${thermal} in a renewable
+        # template, would only fail when the template is instantiated
+        placeholders = self._placeholders()
+        for match in PLACEHOLDER_PATTERN.finditer(self._body_json()):
+            if match.group() not in placeholders:
                 raise ValueError(
-                    f"Template '{self.name}': invalid exclusion {excluded!r}, its "
-                    f"type must be one of {', '.join(ObjectKind)} and it must set "
-                    f"only {', '.join(fields)}"
+                    f"Template '{self.name}': unknown placeholder "
+                    f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
-            # Only an area exclusion or one of the kind the template is
-            # instantiated for can match (see `templates.is_excluded`)
-            allowed = dict.fromkeys((ObjectKind.AREA, self.for_each))
-            if excluded.type not in allowed:
-                raise ValueError(
-                    f"Template '{self.name}': exclusion {excluded!r} never "
-                    f"matches, the template is instantiated for each "
-                    f"{self.for_each}: only {' and '.join(allowed)} exclusions apply"
-                )
-            # ${area} is the only placeholder, substituted in a cluster
-            # exclusion only: {type: area, area: ${area}} matches no area
-            values = " ".join(
-                v for v in (excluded.area, excluded.link, excluded.cluster) if v
+        # `include:` with its entries commented out would convert every object
+        if "include" in parameter.model_fields_set and not parameter.include:
+            raise ValueError(
+                f"Template '{self.name}': include must not be empty: remove it "
+                f"to convert every object"
             )
-            if excluded.type in CLUSTER_KINDS:
-                values = values.replace("${area}", "")
-            if leftover := PLACEHOLDER_PATTERN.search(values):
-                raise ValueError(
-                    f"Template '{self.name}': exclusion {excluded!r} never "
-                    f"matches, '{leftover.group()}' is not substituted in an "
-                    f"exclusion of type {excluded.type}"
-                )
+        self._check_entries("include", parameter.include or [])
+        self._check_entries("exclude", parameter.exclude or [])
         return self
+
+    def _check_entries(self, key: str, entries: list[ReferencedLegacyObjects]) -> None:
+        """Check the entries of `include` or `exclude` (`key`): each must be
+        able to match an object the template is instantiated for (see
+        `templates.matches`)."""
+        for entry in entries:
+            properties = entry.object_properties
+            set_fields = {name: v for name, v in properties if v is not None}
+            label = f"{key} entry '{entry.id}' {set_fields}"
+            # An ill-formed entry would silently match nothing, or more than
+            # meant: {type: area, area: fr, cluster: c} matches the whole area fr
+            fields = ENTRY_FIELDS.get(properties.type, ("area", "cluster"))
+            expected = {"type", *fields}
+            if properties.type not in list(ObjectKind) or set(set_fields) != expected:
+                raise ValueError(
+                    f"Template '{self.name}': invalid {label}, its type must be "
+                    f"one of {', '.join(ObjectKind)} and it must set only "
+                    f"{', '.join(fields)}"
+                )
+            # Only an area entry or one of the kind the template is
+            # instantiated for can match
+            allowed = dict.fromkeys((ObjectKind.AREA, self.for_each))
+            if properties.type not in allowed:
+                raise ValueError(
+                    f"Template '{self.name}': {label} never matches, the "
+                    f"template is instantiated for each {self.for_each}: only "
+                    f"{' and '.join(allowed)} entries apply"
+                )
+            # ${area} is the only placeholder, substituted in a cluster entry
+            # only: {type: area, area: ${area}} matches no area
+            ids = " ".join(
+                v for v in (properties.area, properties.link, properties.cluster) if v
+            )
+            if properties.type in CLUSTER_KINDS:
+                ids = ids.replace("${area}", "")
+            if leftover := PLACEHOLDER_PATTERN.search(ids):
+                raise ValueError(
+                    f"Template '{self.name}': {label} never matches, "
+                    f"'{leftover.group()}' is not substituted in an entry of "
+                    f"type {properties.type}"
+                )
+
+    def _placeholders(self) -> set[str]:
+        """The placeholders the template parameter gives (link attributes are
+        checked apart: `${link}.area_from_id` contains `${link}`)."""
+        parameter = self.parameter
+        if parameter.name == ObjectKind.LINK:
+            return {"${link}"}
+        if parameter.cluster_type is not None:
+            return {"${area}", f"${{{parameter.cluster_type}}}"}
+        return {"${area}"}
 
     def _body_json(self) -> str:
         # json.dumps, unlike model_dump_json, keeps inf and nan constants
         return json.dumps(self.model_dump(include=set(TemplateBody.model_fields)))
 
     @property
+    def parameter(self) -> TemplateParameter:
+        """The template parameter, the only one (checked at load)."""
+        return self.template_parameters[0]
+
+    @property
     def for_each(self) -> ObjectKind:
         """The type of the study objects this template is instantiated for."""
-        parameter = self.template_parameters[0]
-        return ObjectKind(parameter.cluster_type or parameter.name)
+        return ObjectKind(self.parameter.cluster_type or self.parameter.name)
 
     def instantiate(self, substitutions: Mapping[str, str]) -> TemplateInstance:
         """Return the template for one study object: each placeholder of
@@ -299,18 +340,10 @@ class ConversionTemplate(TemplateBody):
             lambda match: json.dumps(substitutions[match.group()])[1:-1],
             self._body_json(),
         )
-        if leftover := PLACEHOLDER_PATTERN.search(text):
-            raise ValueError(
-                f"Template '{self.name}': unresolved placeholder '{leftover.group()}'"
-            )
+        # Unknown placeholders are rejected at load, and `substitutions` gives
+        # every placeholder of the parameter
+        assert not PLACEHOLDER_PATTERN.search(text), text
         return TemplateInstance.model_validate_json(text)
-
-    @property
-    def excluded_objects(self) -> list[ObjectProperties]:
-        """The objects this template is not instantiated for (see
-        `templates.is_excluded`)."""
-        exclude = self.template_parameters[0].exclude or []
-        return [excluded.object_properties for excluded in exclude]
 
 
 def parse_conversion_template(input_template: TextIO) -> ConversionTemplate:
