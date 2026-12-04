@@ -722,7 +722,7 @@ class TestConverter:
         self, local_study_w_thermal: Study
     ):
         # A "production-factor" cluster's series is a [0, 1] availability factor,
-        # not a power value: the converter must scale it by nominal_capacity * unit_count.
+        # not a power value: its template scales it by nominal_capacity * unit_count.
         local_study_w_thermal.get_areas()["fr"].create_renewable_cluster(
             "wind_pf",
             RenewableClusterProperties(
@@ -739,7 +739,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
+        path_load = RESOURCES_FOLDER / "renewable_production_factor.yaml"
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
