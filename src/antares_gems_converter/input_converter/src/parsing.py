@@ -12,6 +12,7 @@
 
 import json
 import re
+from dataclasses import fields as dataclass_fields
 from enum import StrEnum
 from pathlib import Path
 from typing import Mapping, Optional, TextIO, Union
@@ -20,6 +21,10 @@ import pandas as pd
 from gems_craft.model.parsing import LibrarySchema, parse_yaml_library
 from pydantic import BaseModel, Field, model_validator
 from yaml import safe_load
+
+from antares_gems_converter.input_converter.src.config import (
+    OBJECT_KIND_TO_PROPERTIES_CLASS,
+)
 
 
 class ObjectKind(StrEnum):
@@ -37,8 +42,8 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
-# Fields an entry of include or exclude must set, by type (area and cluster for
-# a cluster type)
+# Fields an entry of include or exclude can set besides properties, by type
+# (area and cluster for a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
@@ -63,6 +68,9 @@ class ObjectProperties(ModifiedBaseModel):
     cluster: Optional[str] = None
     binding_constraint_id: Optional[str] = None
     field: Optional[str] = None
+    # include and exclude entries only: the values of the antares-craft
+    # properties of the objects matched, e.g. {must_run: true}
+    properties: Optional[dict[str, Union[bool, float, str]]] = None
 
 
 class Operation(ModifiedBaseModel):
@@ -188,9 +196,6 @@ class TemplateParameter(ModifiedBaseModel):
     name: str
     description: Optional[str] = None
     cluster_type: Optional[str] = None
-    # Cluster templates only: instantiated for the clusters whose properties
-    # have these values, e.g. {must_run: true}
-    cluster_properties: Optional[dict[str, Union[bool, float, str]]] = None
     include: Optional[list[ReferencedLegacyObjects]] = None
     exclude: Optional[list[ReferencedLegacyObjects]] = None
 
@@ -255,10 +260,6 @@ class ConversionTemplate(TemplateBody):
                 f"{', '.join(CLUSTER_KINDS)} on an 'area' parameter, "
                 f"got '{parameter.cluster_type}'"
             )
-        if parameter.cluster_properties is not None and parameter.cluster_type is None:
-            raise ValueError(
-                f"Template '{self.name}': cluster-properties requires a cluster-type"
-            )
         # A typo such as ${link}.area_frm_id would be substituted as ${link}
         # and leave no placeholder for `instantiate` to report
         for match in LINK_ATTRIBUTE_PATTERN.finditer(self._body_json()):
@@ -296,13 +297,28 @@ class ConversionTemplate(TemplateBody):
             label = f"{key} entry '{entry.id}' {set_fields}"
             # An ill-formed entry would silently match nothing, or more than
             # meant: {type: area, area: fr, cluster: c} matches the whole area fr
-            fields = ENTRY_FIELDS.get(properties.type, ("area", "cluster"))
-            expected = {"type", *fields}
-            if properties.type not in list(ObjectKind) or set(set_fields) != expected:
+            fields = (
+                *ENTRY_FIELDS.get(properties.type, ("area", "cluster")),
+                "properties",
+            )
+            given = set(set_fields) - {"type"}
+            if (
+                properties.type not in list(ObjectKind)
+                or not given
+                or given - {*fields}
+            ):
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, its type must be "
                     f"one of {', '.join(ObjectKind)} and it must set only "
-                    f"{', '.join(fields)}"
+                    f"some of {', '.join(fields)}"
+                )
+            # A misspelt property name would match nothing
+            properties_class = OBJECT_KIND_TO_PROPERTIES_CLASS[properties.type]
+            known = {f.name for f in dataclass_fields(properties_class)}
+            if unknown := sorted(set(properties.properties or {}) - known):
+                raise ValueError(
+                    f"Template '{self.name}': invalid {label}, unknown "
+                    f"{properties.type} properties {unknown}"
                 )
             # Only an area entry or one of the kind the template is
             # instantiated for can match
@@ -312,6 +328,14 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': {label} never matches, the "
                     f"template is instantiated for each {self.for_each}: only "
                     f"{' and '.join(allowed)} entries apply"
+                )
+            # properties are those of the objects the template is instantiated
+            # for: an area entry cannot filter clusters or links on its area's
+            if properties.properties is not None and properties.type != self.for_each:
+                raise ValueError(
+                    f"Template '{self.name}': {label} never matches, the "
+                    f"template is instantiated for each {self.for_each}: only "
+                    f"{self.for_each} entries can set properties"
                 )
             # ${area} is the only placeholder, substituted in a cluster entry
             # only: {type: area, area: ${area}} matches no area

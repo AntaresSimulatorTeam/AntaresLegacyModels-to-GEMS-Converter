@@ -18,9 +18,11 @@ template:
   template-parameters:
     - name: area
       cluster-type: thermal
-      cluster-properties:
-        must_run: false # must-run clusters: see thermal_must_run.yaml
-      # exclude:
+      exclude:
+        - id: must_run
+          object-properties:
+            type: thermal
+            properties: {must_run: true} # converted by thermal_must_run.yaml
 
   components:
     - id: ${area}_thermal_${thermal}

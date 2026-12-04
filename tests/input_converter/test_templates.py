@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 import pytest
+from antares.craft.model.area import AdequacyPatchMode, AreaPropertiesUpdate
+from antares.craft.model.link import AssetType, LinkPropertiesUpdate
 from antares.craft.model.renewable import RenewableClusterProperties
-from antares.craft.model.thermal import ThermalClusterProperties
 from antares.craft.model.study import Study
 from antares.craft.model.thermal import ThermalClusterProperties
 
@@ -106,10 +107,6 @@ def _template(template_parameters: list[dict], **body: list) -> ConversionTempla
         ([{"name": "zone"}], "named 'area' or 'link'"),
         ([{"name": "area", "cluster-type": "hydro"}], "cluster-type must be one of"),
         ([{"name": "link", "cluster-type": "thermal"}], "cluster-type must be one of"),
-        (
-            [{"name": "area", "cluster-properties": {"must_run": True}}],
-            "cluster-properties requires a cluster-type",
-        ),
     ],
 )
 def test_invalid_template_parameters(template_parameters: list[dict], error: str):
@@ -122,10 +119,12 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
     [
         ("exclude", {"type": "areas", "area": "z_batteries"}),
         ("exclude", {"type": "link", "area": "z_batteries"}),
-        ("exclude", {"type": "thermal", "cluster": "inj"}),
+        ("exclude", {"type": "area"}),
         ("exclude", {"type": "area", "area": "fr", "cluster": "fr_batteries_inj"}),
         # include is checked the same way
         ("include", {"type": "area", "area": "fr", "cluster": "fr_batteries_inj"}),
+        # Misspelt property
+        ("exclude", {"type": "thermal", "properties": {"mustrun": True}}),
     ],
 )
 def test_invalid_entry(key: str, object_properties: dict):
@@ -184,6 +183,13 @@ FR_Z_LINK_EXCLUSION = {"type": "link", "link": "fr / z_batteries"}
             {"type": "area", "area": "${area}"},
             "'\\${area}' is not substituted in an entry of type area",
         ),
+        # Properties filter the objects the template is instantiated for only
+        (
+            "exclude",
+            {"name": "area", "cluster-type": "thermal"},
+            {"type": "area", "properties": {"adequacy_patch_mode": "inside"}},
+            "only thermal entries can set properties",
+        ),
     ],
 )
 def test_entry_that_never_matches(
@@ -204,6 +210,11 @@ def test_entry_that_never_matches(
         (
             {"name": "area", "cluster-type": "thermal"},
             {"type": "area", "area": "z_batteries"},
+        ),
+        # Some of the fields of the type: the clusters c of every area
+        (
+            {"name": "area", "cluster-type": "thermal"},
+            {"type": "thermal", "cluster": "c"},
         ),
     ],
 )
@@ -533,6 +544,55 @@ def test_exclude_applies_after_include(study_w_clusters: Study):
         ],
     )
     assert _selected(thermal, study_w_clusters) == [("fr", "gaz"), ("fr", "it_gaz")]
+
+
+def _properties_entry(type_: str, properties: dict, **fields: str) -> dict:
+    """An entry of `include` or `exclude` filtering on `properties`."""
+    filtered = entry(type_, **fields)
+    filtered["id"] += "_" + "_".join(properties)
+    filtered["object-properties"]["properties"] = properties
+    return filtered
+
+
+def test_selection_by_cluster_properties(study_w_clusters: Study):
+    areas = study_w_clusters.get_areas()
+    areas["fr"].create_thermal_cluster("epr", ThermalClusterProperties(group="Nuclear"))
+    areas["it"].create_thermal_cluster(
+        "nuke", ThermalClusterProperties(group="nuclear")
+    )
+    # Strings compared case-insensitively
+    nuclear = _properties_entry("thermal", {"group": "NUCLEAR"})
+    thermal = _with_include("thermal", nuclear)
+    assert _selected(thermal, study_w_clusters) == [("fr", "epr"), ("it", "nuke")]
+    # Narrowed down to an area
+    fr_nuclear = _properties_entry("thermal", {"group": "nuclear"}, area="fr")
+    thermal = _with_include("thermal", fr_nuclear)
+    assert _selected(thermal, study_w_clusters) == [("fr", "epr")]
+
+
+def test_selection_by_area_and_link_properties(study_w_clusters: Study):
+    study_w_clusters.get_areas()["it"].update_properties(
+        AreaPropertiesUpdate(adequacy_patch_mode=AdequacyPatchMode.INSIDE)
+    )
+    study_w_clusters.get_links()["at / fr"].update_properties(
+        LinkPropertiesUpdate(asset_type=AssetType.DC)
+    )
+    # Enums compared by value
+    inside = _properties_entry("area", {"adequacy_patch_mode": "inside"})
+    assert _selected(_with_include("load", inside), study_w_clusters) == ["it"]
+    dc = _properties_entry("link", {"asset_type": "dc"})
+    assert _selected(_with_include("link", dc), study_w_clusters) == ["at / fr"]
+
+
+def test_user_include_keeps_the_must_run_split(study_w_clusters: Study):
+    areas = study_w_clusters.get_areas()
+    areas["fr"].create_thermal_cluster("nuke", ThermalClusterProperties(must_run=True))
+    areas["it"].create_thermal_cluster("nuke", ThermalClusterProperties(must_run=True))
+    # The reference exclusion on must_run applies after the user's include
+    fr = entry("area", area="fr")
+    assert _selected(_with_include("thermal_must_run", fr), study_w_clusters) == [
+        ("fr", "nuke")
+    ]
 
 
 @pytest.mark.parametrize(
