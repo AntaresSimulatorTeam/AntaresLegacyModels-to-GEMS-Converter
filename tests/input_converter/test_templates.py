@@ -212,6 +212,7 @@ def test_read_year_ts_by_kind(fr_wind: Study):
     sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
     sb.renewable.get_cluster("fr", "generation").set_new_scenario([4])
     sb.link.get_link("at / fr").set_new_scenario([5])
+    sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([6])
 
     assert read_year_ts(sb, "wind", FR) == {0: 2}
     # Templates without a legacy SB attribute
@@ -222,7 +223,7 @@ def test_read_year_ts_by_kind(fr_wind: Study):
     generation = StudyObject(ObjectKind.RENEWABLE, area="fr", cluster="generation")
     assert read_year_ts(sb, "renewable", generation) == {0: 4}
     storage = StudyObject(ObjectKind.ST_STORAGE, area="fr", cluster="storage_1")
-    assert read_year_ts(sb, "st_storage", storage) is None
+    assert read_year_ts(sb, "st_storage", storage) == {0: 6}
     assert read_year_ts(sb, "link", AT_FR) == {0: 5}
     assert read_year_ts(None, "wind", FR) is None
 
