@@ -14,7 +14,7 @@ instantiated for."""
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Mapping, Optional, Sequence
+from typing import Iterator, Mapping, Optional, Sequence, Union
 
 from antares.craft.model.area import Area
 from antares.craft.model.study import Study
@@ -27,7 +27,7 @@ from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
-    ObjectProperties,
+    ReferencedLegacyObjects,
     parse_conversion_template,
 )
 
@@ -44,6 +44,8 @@ class StudyObject:
     link: Optional[str] = None
     area_from: Optional[str] = None
     area_to: Optional[str] = None
+    # Only a cluster can be disabled
+    enabled: bool = True
 
     def substitutions(self) -> dict[str, str]:
         """{placeholder: value} to instantiate a template for this object."""
@@ -83,27 +85,64 @@ def load_conversion_templates(models: list[str]) -> dict[str, ConversionTemplate
     return {model: load_conversion_template(model) for model in models}
 
 
-def is_excluded(obj: StudyObject, exclusions: Sequence[ObjectProperties]) -> bool:
-    """Whether the study object `obj` matches one of `exclusions`.
+def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> bool:
+    """Whether the study object `obj` matches one of `entries`, the entries
+    of the `include` or `exclude` of a template.
 
-    An excluded area also excludes its clusters and the links it is an end
-    of. In a cluster exclusion, ${area} stands for the area of the cluster.
+    An area entry also matches its clusters and the links it is an end of. In
+    a cluster entry, ${area} stands for the area of the cluster.
     """
-    for excluded in exclusions:
-        if excluded.type == ObjectKind.AREA:
-            matches = excluded.area in (obj.area, obj.area_from, obj.area_to)
-        elif excluded.type == ObjectKind.LINK:
-            matches = excluded.link == obj.link
+    for entry in entries:
+        properties = entry.object_properties
+        if properties.type == ObjectKind.AREA:
+            matched = properties.area in (obj.area, obj.area_from, obj.area_to)
+        elif properties.type == ObjectKind.LINK:
+            matched = properties.link == obj.link
         else:
             area = obj.area or ""
-            matches = (
-                excluded.type == obj.kind
-                and (excluded.area or "").replace("${area}", area) == obj.area
-                and (excluded.cluster or "").replace("${area}", area) == obj.cluster
+            matched = (
+                properties.type == obj.kind
+                and (properties.area or "").replace("${area}", area) == obj.area
+                and (properties.cluster or "").replace("${area}", area) == obj.cluster
             )
-        if matches:
+        if matched:
             return True
     return False
+
+
+def _all_study_objects(
+    kind: ObjectKind,
+    study: Study,
+    areas: Mapping[str, Area],
+    cluster_properties: Optional[Mapping[str, Union[bool, float, str]]] = None,
+) -> Iterator[StudyObject]:
+    """Yield, in study order, every link, area or cluster of `kind` of the
+    study, disabled clusters included; only the clusters whose properties have
+    the `cluster_properties` values, if given."""
+    if kind == ObjectKind.LINK:
+        for link in study.get_links().values():
+            yield StudyObject(
+                kind, link=link.id, area_from=link.area_from_id, area_to=link.area_to_id
+            )
+        return
+    for area in areas.values():
+        if kind == ObjectKind.AREA:
+            yield StudyObject(kind, area=area.id)
+            continue
+        clusters = getattr(area, TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD[kind])()
+        for cluster_id, cluster in clusters.items():
+            # Another template converts it, e.g. thermal_must_run the must-run clusters
+            if any(
+                getattr(cluster.properties, name) != value
+                for name, value in (cluster_properties or {}).items()
+            ):
+                continue
+            yield StudyObject(
+                kind,
+                area=area.id,
+                cluster=cluster_id,
+                enabled=cluster.properties.enabled,
+            )
 
 
 def study_objects(
@@ -113,49 +152,48 @@ def study_objects(
     logger: logging.Logger,
 ) -> Iterator[StudyObject]:
     """Yield, in study order, the links, areas or clusters that
-    `conversion_template` is instantiated for, except those it excludes, the
-    clusters without its `cluster-properties` values and the disabled clusters."""
-    kind = conversion_template.for_each
-    exclusions = conversion_template.excluded_objects
-    cluster_properties = conversion_template.cluster_properties
-    if kind == ObjectKind.LINK:
-        for link in study.get_links().values():
-            link_object = StudyObject(
-                kind,
-                link=link.id,
-                area_from=link.area_from_id,
-                area_to=link.area_to_id,
+    `conversion_template` is instantiated for: those matching its `include`, if
+    given, except those matching its `exclude`, the clusters without its
+    `cluster-properties` values and the disabled clusters."""
+    parameter = conversion_template.parameter
+    include = parameter.include
+    exclude = parameter.exclude or []
+    for obj in _all_study_objects(
+        conversion_template.for_each, study, areas, parameter.cluster_properties
+    ):
+        if include is not None and not matches(obj, include):
+            continue
+        if matches(obj, exclude):
+            continue
+        # A disabled cluster contributes nothing in Antares: no component, and
+        # in hybrid mode it is not deleted, so it stays, disabled, in the study
+        if not obj.enabled:
+            logger.warning(
+                f"{obj.kind} cluster '{obj.cluster}' in area "
+                f"'{obj.area}' is disabled; skipping conversion."
             )
-            if not is_excluded(link_object, exclusions):
-                yield link_object
+            continue
+        yield obj
+
+
+def check_include_matches_study(
+    conversion_template: ConversionTemplate, study: Study, areas: Mapping[str, Area]
+) -> None:
+    """Raise a ValueError if an entry of the `include` of `conversion_template`
+    matches none of the study's objects of the template's kind, ignoring
+    `exclude` and whether clusters are enabled: a misspelt id, or an area with
+    no cluster of the template's type."""
+    include = conversion_template.parameter.include
+    if include is None:
         return
-
-    for area in areas.values():
-        area_object = StudyObject(ObjectKind.AREA, area=area.id)
-        # Its clusters are excluded too (see is_excluded): skip without listing them
-        if is_excluded(area_object, exclusions):
-            continue
-        if kind == ObjectKind.AREA:
-            yield area_object
-            continue
-
-        clusters = getattr(area, TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD[kind])()
-        for cluster_id, cluster in clusters.items():
-            cluster_object = StudyObject(kind, area=area.id, cluster=cluster_id)
-            if is_excluded(cluster_object, exclusions):
-                continue
-            # Another template converts it, e.g. thermal_must_run the must-run clusters
-            if any(
-                getattr(cluster.properties, name) != value
-                for name, value in cluster_properties.items()
-            ):
-                continue
-            # A disabled cluster contributes nothing in Antares: no component, and
-            # in hybrid mode it is not deleted, so it stays, disabled, in the study
-            if not cluster.properties.enabled:
-                logger.warning(
-                    f"{kind} cluster '{cluster_id}' in area "
-                    f"'{area.id}' is disabled; skipping conversion."
-                )
-                continue
-            yield cluster_object
+    objects = list(_all_study_objects(conversion_template.for_each, study, areas))
+    unmatched = [
+        entry.id
+        for entry in include
+        if not any(matches(obj, [entry]) for obj in objects)
+    ]
+    if unmatched:
+        raise ValueError(
+            f"Template '{conversion_template.name}': the include entries "
+            f"{unmatched} match no {conversion_template.for_each} of the study"
+        )

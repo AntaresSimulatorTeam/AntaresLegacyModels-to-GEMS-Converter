@@ -10,7 +10,7 @@
 #
 # This file is part of the Antares project.
 from pathlib import Path
-from typing import Union
+from typing import Optional, Sequence, Union
 
 import pandas as pd
 import pytest
@@ -74,13 +74,27 @@ INJECTION_CLUSTERS_EXCLUDE = safe_load(
 )
 
 
-def with_exclude(
-    template: ConversionTemplate, entries: list[dict]
+def entry(type_: str, **fields: str) -> dict:
+    """An entry of `include` or `exclude`, its id made of its fields."""
+    return {
+        "id": "_".join([type_, *fields.values()]),
+        "object-properties": {"type": type_, **fields},
+    }
+
+
+def with_entries(
+    template: ConversionTemplate,
+    include: Optional[list[dict]] = None,
+    exclude: Sequence[dict] = (),
 ) -> ConversionTemplate:
-    """Return a copy of `template` whose `exclude` also has `entries`."""
-    data = template.model_dump()
+    """A copy of `template` with `include`, if given, and `exclude` added to
+    its own exclusions."""
+    # exclude_unset: a dumped `include: None` would read as `include:` left empty
+    data = template.model_dump(exclude_unset=True)
     parameter = data["template_parameters"][0]
-    parameter["exclude"] = (parameter["exclude"] or []) + entries
+    if include is not None:
+        parameter["include"] = include
+    parameter["exclude"] = (parameter.get("exclude") or []) + list(exclude)
     return ConversionTemplate.model_validate(data)
 
 
@@ -93,9 +107,9 @@ def exclude_battery_artefacts(
         model: (
             template
             if model == "battery"
-            else with_exclude(
+            else with_entries(
                 template,
-                BATTERY_AREAS_EXCLUDE
+                exclude=BATTERY_AREAS_EXCLUDE
                 + (
                     INJECTION_CLUSTERS_EXCLUDE
                     if model in ("thermal", "thermal_must_run")

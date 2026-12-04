@@ -225,6 +225,15 @@ class ModelConversionPreprocessor:
             return self.calculate_hydro_data_values(obj)
         return pd.DataFrame()
 
+    def num_series(self, value_content: ConversionValue) -> int:
+        """Number of time series (columns) that `value_content` reads: 1 for a
+        constant, a scalar or a single column."""
+        if value_content.constant is not None or value_content.column is not None:
+            return 1
+        value_content.check_validity()
+        data = self._raw_value(value_content)
+        return data.shape[1] if isinstance(data, pd.DataFrame) else 1
+
     def calculate_value(
         self, obj: ConversionValue, component_id: str
     ) -> Union[float, str]:

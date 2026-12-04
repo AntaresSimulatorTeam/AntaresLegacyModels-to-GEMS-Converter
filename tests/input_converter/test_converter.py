@@ -480,6 +480,10 @@ class TestConverter:
                         id="overflow_cost",
                         value=2,
                     ),
+                    ComponentParameterSchema(
+                        id="is_initial_level_optimized",
+                        value=0,
+                    ),
                 ],
                 properties=[
                     ComponentPropertySchema(id="carrier", value="electricity"),
@@ -1021,7 +1025,9 @@ class TestConverter:
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
-        result = converter.apply_conversion_template(resource_content)
+        result = converter.apply_conversion_template(
+            resource_content, converter.study.get_scenario_builder()
+        )
         load_components = result.components
         load_connections = result.connections
 
