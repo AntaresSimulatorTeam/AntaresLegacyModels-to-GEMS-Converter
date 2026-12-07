@@ -223,6 +223,14 @@ class ModelConversionPreprocessor:
         values: Union[pd.DataFrame, pd.Series, float, int] = data
         # A single series: the column read, or the only column of the matrix
         if obj.column is not None or data.shape[1] == 1:
+            # An absent column must be excluded by the template's filter
+            if obj.column is not None and obj.column >= data.shape[1]:
+                props = obj.object_properties
+                raise ValueError(
+                    f"Area '{props and props.area}': its {props and props.type} "
+                    f"matrix has no column {obj.column}; exclude this area with "
+                    f"a filter in the template"
+                )
             values = data.iloc[:, obj.column or 0]
         if obj.operation is not None:
             values = self._resolved(obj.operation).execute(

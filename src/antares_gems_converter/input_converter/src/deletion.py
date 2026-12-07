@@ -91,8 +91,15 @@ def delete_legacy_objects(
                     matrix = getattr(
                         legacy_area, MATRIX_TYPES_TO_GET_METHOD[legacy_component.type]
                     )().copy()
-                    if not matrix.empty:
-                        matrix.iloc[:, legacy_component.column] = 0
+                    # An absent column must be excluded by the template's filter
+                    if legacy_component.column >= matrix.shape[1]:
+                        raise ValueError(
+                            f"Area '{legacy_component.area}': its "
+                            f"{legacy_component.type} matrix has no column "
+                            f"{legacy_component.column}; exclude this area with a "
+                            f"filter in the template"
+                        )
+                    matrix.iloc[:, legacy_component.column] = 0
                 getattr(legacy_area, MATRIX_TYPES_TO_SET_METHOD[legacy_component.type])(
                     matrix
                 )

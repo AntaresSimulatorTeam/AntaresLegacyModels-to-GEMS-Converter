@@ -140,6 +140,18 @@ TEMPLATE_TO_TIMESERIES_FILE_TYPE = {
     "renewable_series": "RENEWABLE_SERIES",
 }
 
+# One misc_gen template per technology, in the order of the misc_gen matrix columns
+MISC_GEN_TECHNOLOGIES = (
+    "combined_heat_power",
+    "biomass",
+    "biogas",
+    "waste",
+    "geothermal",
+    "other",
+    "pumped_storage_power",
+    "rest_world",
+)
+
 MODEL_NAME_TO_FILE_NAME = {
     "area": "area.yaml",
     "battery": "battery.yaml",
@@ -152,14 +164,7 @@ MODEL_NAME_TO_FILE_NAME = {
     "renewable": "renewable.yaml",
     "renewable_production_factor": "renewable_production_factor.yaml",
     "wind": "wind.yaml",
-    "misc_gen_combined_heat_power": "misc_gen_combined_heat_power.yaml",
-    "misc_gen_biomass": "misc_gen_biomass.yaml",
-    "misc_gen_biogas": "misc_gen_biogas.yaml",
-    "misc_gen_waste": "misc_gen_waste.yaml",
-    "misc_gen_geothermal": "misc_gen_geothermal.yaml",
-    "misc_gen_other": "misc_gen_other.yaml",
-    "misc_gen_pumped_storage_power": "misc_gen_pumped_storage_power.yaml",
-    "misc_gen_rest_world": "misc_gen_rest_world.yaml",
+    **{f"misc_gen_{t}": f"misc_gen_{t}.yaml" for t in MISC_GEN_TECHNOLOGIES},
     "hydro": "hydro.yaml",
     "ror": "ror.yaml",
 }
@@ -190,6 +195,16 @@ ENTRY_FILTER_KEYS: dict[str, set[str]] = {
     "hydro": _filter_keys(HydroProperties, Hydro),
     **{matrix_type: {"value"} for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
+
+
+# The data of an area an include or exclude entry can filter it on
+AREA_DATA_TYPES = ("hydro", *MATRIX_TYPES_TO_GET_METHOD)
+
+
+def is_area_datum(entry_type: str) -> bool:
+    """Whether an entry of type `entry_type` names a datum of an area (load,
+    hydro...), not an object."""
+    return entry_type in AREA_DATA_TYPES
 
 
 def is_series_key(key: str) -> bool:

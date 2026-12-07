@@ -49,8 +49,9 @@ src/antares_gems_converter/
 - `HYDRO_TYPE_TO_SET_METHOD` - maps hydro field names → antares-craft hydro setter methods
 - `BLANKED_LEGACY_OBJECT_TYPES` - legacy object types that hybrid mode blanks instead of deleting; GEMS components replacing them get the `_gems` suffix
 - `TIMESERIES_NAME_TO_METHOD` - maps template timeseries keys → antares-craft getter methods
-- `MODEL_NAME_TO_FILE_NAME` - maps model names → their YAML template filenames
+- `MODEL_NAME_TO_FILE_NAME` - maps model names → their YAML template filenames; the misc_gen ones are built from `MISC_GEN_TECHNOLOGIES` (in the order of the misc_gen matrix columns)
 - `ENTRY_FILTER_KEYS` - the keys an `include`/`exclude` entry's `filter` can set, by entry type: properties and series of the object, `hydro` properties and series, `value` for a matrix
+- `AREA_DATA_TYPES` / `is_area_datum()` - the area datum entry types (`hydro`, `load`, `solar`, `wind`, `misc_gen`)
       utils.py - small I/O helpers
 - `resolve_path` - resolves a `Path` to absolute, raises if it doesn't exist
 - `check_file_exists` - returns `True` only if file exists and is non-empty
@@ -171,7 +172,7 @@ Reading the legacy SB, the template loop and the merge run in `system_and_scenar
 
   `${area}` is the only placeholder in an entry, and only in a cluster or area datum entry (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected, and so is an empty `include` (`[]`, or `include:` with its entries commented out).
 - **Checked against the study** (`check_include_matches_study()`, called by `load_and_check_templates()`, before anything is converted): an `include` entry matching no object of the study, before `exclude`, is a `ValueError`; an `${area}` entry fails only if no area has such a cluster. An unmatched `exclude` entry is allowed: it excludes nothing.
-- **Empty series:** `load`, `solar`, `wind` and `ror` exclude the areas whose series is empty or all zeros (`{type: load, area: ${area}, filter: {value: null}}`), and each `misc_gen_<technology>` template its column (`{type: misc_gen, area: ${area}, column: n, filter: {value: null}}`): no component is generated for them. Keep these entries when editing their `exclude`.
+- **Empty series:** `load`, `solar`, `wind` and `ror` exclude the areas whose series is empty or all zeros (`{type: load, area: ${area}, filter: {value: null}}`), and each `misc_gen_<technology>` template its column (`{type: misc_gen, area: ${area}, column: n, filter: {value: null}}`; a column absent from the matrix counts as empty): no component is generated for them. Keep these entries when editing their `exclude`.
 - **Must-run split:** `thermal` excludes `{type: thermal, filter: {must_run: true}}`, `thermal_must_run` `{must_run: false}`: convert both to convert every thermal cluster. Both use `exclude`, not `include`: an `include` entry must match the study, and a user `include` keeps the split. Keep these entries when editing their `exclude`.
 - **Production-factor split:** likewise, `renewable` excludes `{type: renewable, filter: {ts_interpretation: production-factor}}` and `renewable_production_factor` `{ts_interpretation: power-generation}`; the latter multiplies the series (in [0, 1]) by `nominal_capacity` and `unit_count`.
 - **Objects not converted** stay legacy in hybrid mode (not converted, hence not deleted). In full mode they are absent from the system, but the other templates are not restricted with them: leaving an area out of one template leaves the components of the others connected to its missing node, and nothing checks it. Restrict the templates consistently.
@@ -522,7 +523,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 5. **Exclusions are local to their template** (see "Template loop"). Do not add study-specific exclusions to the reference templates.
 
-6. **Empty series are excluded by the templates.** The `exclude` entries of `load`, `solar`, `wind`, `ror` and `misc_gen_<technology>` skip the areas (columns for misc_gen) whose series is empty or all zeros: no component is generated for them. This is intentional — do not remove these entries. In hybrid mode an excluded series stays legacy; a `misc_gen_<technology>` template blanks only its `column` (`legacy-objects-to-delete`).
+6. **Empty series are excluded by the templates** (see "Empty series" in "Template loop"): do not remove these `exclude` entries. In hybrid mode a `misc_gen_<technology>` template blanks only its `column`.
 
 7. **Link ids in component ids.** The `" / "` of link ids (e.g. `at / fr`) is replaced with `_` in component ids (`_output_component_id`) and scenario groups, not in templates.
 

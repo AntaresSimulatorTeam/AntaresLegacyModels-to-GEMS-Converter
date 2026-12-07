@@ -27,6 +27,7 @@ from antares_gems_converter.input_converter.src.config import (
     MODEL_NAME_TO_FILE_NAME,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
     TIMESERIES_NAME_TO_METHOD,
+    is_area_datum,
 )
 from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
@@ -108,10 +109,15 @@ def expand_models(patterns: Sequence[str], names: Sequence[str]) -> list[str]:
 def _read(source: Any, entry: ObjectProperties, key: str) -> Any:
     """The value of the `filter` key of `entry` on the antares-craft `source`:
     a property or a series of the object, or a datum of the area (the series
-    of a matrix type for "value", a hydro property or series)."""
+    of a matrix type for "value", a hydro property or series). A column absent
+    from the matrix is an empty series."""
     if entry.type in MATRIX_TYPES_TO_GET_METHOD:
         series = getattr(source, MATRIX_TYPES_TO_GET_METHOD[entry.type])()
-        return series if entry.column is None else series.iloc[:, [entry.column]]
+        if entry.column is None:
+            return series
+        if entry.column < series.shape[1]:
+            return series.iloc[:, [entry.column]]
+        return pd.DataFrame()
     if entry.type == "hydro":
         source = source.hydro
     if key in TIMESERIES_NAME_TO_METHOD:
@@ -152,13 +158,11 @@ def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> boo
     """
     for entry in entries:
         properties = entry.object_properties
-        if properties.type not in list(ObjectKind):
+        if is_area_datum(properties.type):
             # An area datum, read on the area its `area` names (${area}: the
-            # area of the object), as in a parameter value
-            ids_match = (
-                properties.area is not None
-                and properties.area.replace("${area}", obj.area or "") == obj.area
-            )
+            # area of the object), as in a parameter value; area set at load
+            assert properties.area is not None
+            ids_match = properties.area.replace("${area}", obj.area or "") == obj.area
         elif properties.type == ObjectKind.AREA:
             ids_match = properties.area is None or properties.area in (
                 obj.area,

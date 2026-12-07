@@ -32,7 +32,10 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from antares_gems_converter.input_converter.src.checks import (
     check_converted_models_are_in_libs,
 )
-from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
+from antares_gems_converter.input_converter.src.config import (
+    MISC_GEN_TECHNOLOGIES,
+    MODEL_NAME_TO_FILE_NAME,
+)
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
@@ -48,7 +51,6 @@ from antares_gems_converter.input_converter.src.parsing import (
     parse_conversion_template,
 )
 from antares_gems_converter.input_converter.src.templates import (
-    expand_models,
     load_conversion_template,
     load_conversion_templates,
 )
@@ -101,7 +103,7 @@ DATAFRAME_MISC_GEN_CONFIG = pd.DataFrame(np.zeros((3, 8), dtype=int))
 DATAFRAME_MISC_GEN_CONFIG.iloc[:, 1] = 1
 
 
-MISC_GEN_MODELS = expand_models(["misc_gen_*"], list(MODEL_NAME_TO_FILE_NAME))
+MISC_GEN_MODELS = [f"misc_gen_{t}" for t in MISC_GEN_TECHNOLOGIES]
 
 
 def _apply_misc_gen(

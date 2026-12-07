@@ -25,7 +25,10 @@ from antares.craft.model.renewable import RenewableClusterProperties
 from antares.craft.model.study import Study
 from antares.craft.model.thermal import ThermalClusterProperties
 
-from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
+from antares_gems_converter.input_converter.src.config import (
+    MISC_GEN_TECHNOLOGIES,
+    MODEL_NAME_TO_FILE_NAME,
+)
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.deletion import delete_legacy_objects
 from antares_gems_converter.input_converter.src.logger import Logger
@@ -77,14 +80,7 @@ EXPECTED_FOR_EACH = {
     "renewable": ObjectKind.RENEWABLE,
     "renewable_production_factor": ObjectKind.RENEWABLE,
     "wind": ObjectKind.AREA,
-    "misc_gen_combined_heat_power": ObjectKind.AREA,
-    "misc_gen_biomass": ObjectKind.AREA,
-    "misc_gen_biogas": ObjectKind.AREA,
-    "misc_gen_waste": ObjectKind.AREA,
-    "misc_gen_geothermal": ObjectKind.AREA,
-    "misc_gen_other": ObjectKind.AREA,
-    "misc_gen_pumped_storage_power": ObjectKind.AREA,
-    "misc_gen_rest_world": ObjectKind.AREA,
+    **{f"misc_gen_{t}": ObjectKind.AREA for t in MISC_GEN_TECHNOLOGIES},
     "hydro": ObjectKind.AREA,
     "ror": ObjectKind.AREA,
 }

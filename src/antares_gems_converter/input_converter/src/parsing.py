@@ -24,6 +24,7 @@ from yaml import safe_load
 from antares_gems_converter.input_converter.src.config import (
     ENTRY_FILTER_KEYS,
     MATRIX_TYPES_TO_GET_METHOD,
+    is_area_datum,
     is_series_key,
 )
 
@@ -44,8 +45,7 @@ LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
 # Fields an entry of include or exclude can set besides filter, by type (area
-# and cluster for a cluster type). The area data types (load, hydro...) are
-# read on the area of the object, or on `area` if given.
+# and cluster for a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
@@ -304,13 +304,18 @@ class ConversionTemplate(TemplateBody):
         self._check_entries("exclude", parameter.exclude or [])
         for item in self.legacy_objects_to_delete:
             deleted = item.object_properties
-            if deleted.filter is not None or (
+            if deleted.filter is not None:
+                raise ValueError(
+                    f"Template '{self.name}': legacy object '{item.id}' cannot "
+                    f"set filter"
+                )
+            if (
                 deleted.column is not None
                 and deleted.type not in MATRIX_TYPES_TO_GET_METHOD
             ):
                 raise ValueError(
-                    f"Template '{self.name}': legacy object '{item.id}' cannot "
-                    f"set filter, nor column but on {', '.join(MATRIX_TYPES_TO_GET_METHOD)}"
+                    f"Template '{self.name}': legacy object '{item.id}' can set "
+                    f"column only on {', '.join(MATRIX_TYPES_TO_GET_METHOD)}"
                 )
         return self
 
@@ -347,17 +352,17 @@ class ConversionTemplate(TemplateBody):
                     f"{properties.type} filter keys {unknown}"
                 )
             # A series is only filtered on being empty or all zeros (null)
-            for key, value in (properties.filter or {}).items():
-                if is_series_key(key) and value is not None:
+            for filter_key, value in (properties.filter or {}).items():
+                if is_series_key(filter_key) and value is not None:
                     raise ValueError(
                         f"Template '{self.name}': invalid {label}, a series key "
                         f"of filter only takes null (empty or all zeros): "
-                        f"'{key}' got {value!r}"
+                        f"'{filter_key}' got {value!r}"
                     )
             # An area datum (load, hydro...) is not an object: it is read, as
             # in a parameter value, on its area (${area}: the object's), and
             # only filters it
-            is_datum = properties.type not in list(ObjectKind)
+            is_datum = is_area_datum(properties.type)
             if is_datum and (properties.filter is None or properties.area is None):
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, an entry of type "
