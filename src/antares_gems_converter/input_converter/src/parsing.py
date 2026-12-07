@@ -342,7 +342,9 @@ class ConversionTemplate(TemplateBody):
         )
         # Unknown placeholders are rejected at load, and `substitutions` gives
         # every placeholder of the parameter
-        assert not PLACEHOLDER_PATTERN.search(text), text
+        assert not PLACEHOLDER_PATTERN.search(
+            text
+        ), f"Template '{self.name}': placeholder left after substitution"
         return TemplateInstance.model_validate_json(text)
 
 
