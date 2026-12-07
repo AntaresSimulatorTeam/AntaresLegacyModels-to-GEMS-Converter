@@ -18,7 +18,12 @@ template:
   template-parameters:
     - name: area
       description: "Area identifier for the solar component"
-      # exclude:
+      exclude:
+        - id: no_solar
+          object-properties:
+            type: solar
+            area: ${area}
+            filter: {value: null} # empty or all zeros
 
   components:
     - id: ${area}_solar

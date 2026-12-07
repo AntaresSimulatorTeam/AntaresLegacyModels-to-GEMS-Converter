@@ -10,11 +10,17 @@
 #
 # This file is part of the Antares project.
 
+from dataclasses import fields
+
 from antares.craft.model.area import AreaProperties
-from antares.craft.model.link import LinkProperties
-from antares.craft.model.renewable import RenewableClusterProperties
-from antares.craft.model.st_storage import STStorageProperties
-from antares.craft.model.thermal import ThermalClusterProperties
+from antares.craft.model.hydro import Hydro, HydroProperties
+from antares.craft.model.link import Link, LinkProperties
+from antares.craft.model.renewable import (
+    RenewableCluster,
+    RenewableClusterProperties,
+)
+from antares.craft.model.st_storage import STStorage, STStorageProperties
+from antares.craft.model.thermal import ThermalCluster, ThermalClusterProperties
 
 TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD = {
     "thermal": "get_thermals",
@@ -146,18 +152,46 @@ MODEL_NAME_TO_FILE_NAME = {
     "renewable": "renewable.yaml",
     "renewable_production_factor": "renewable_production_factor.yaml",
     "wind": "wind.yaml",
-    "misc_gen": "misc_gen.yaml",
+    "misc_gen_combined_heat_power": "misc_gen_combined_heat_power.yaml",
+    "misc_gen_biomass": "misc_gen_biomass.yaml",
+    "misc_gen_biogas": "misc_gen_biogas.yaml",
+    "misc_gen_waste": "misc_gen_waste.yaml",
+    "misc_gen_geothermal": "misc_gen_geothermal.yaml",
+    "misc_gen_other": "misc_gen_other.yaml",
+    "misc_gen_pumped_storage_power": "misc_gen_pumped_storage_power.yaml",
+    "misc_gen_rest_world": "misc_gen_rest_world.yaml",
     "hydro": "hydro.yaml",
     "ror": "ror.yaml",
 }
 
-MATRIX_TYPES = ["load", "solar", "wind", "misc_gen", "ror"]
 
-# Properties an include or exclude entry can filter on, by entry type
-OBJECT_KIND_TO_PROPERTIES_CLASS: dict[str, type] = {
-    "area": AreaProperties,
-    "link": LinkProperties,
-    "thermal": ThermalClusterProperties,
-    "renewable": RenewableClusterProperties,
-    "st_storage": STStorageProperties,
+def _filter_keys(properties: type, data: type | None = None) -> set[str]:
+    """The antares-craft property names, and the series names of
+    TIMESERIES_NAME_TO_METHOD that the `data` class can read."""
+    keys = {field.name for field in fields(properties)}
+    if data is not None:
+        keys |= {
+            name
+            for name, method in TIMESERIES_NAME_TO_METHOD.items()
+            if hasattr(data, method)
+        }
+    return keys
+
+
+# The keys the `filter` of an include or exclude entry can set, by entry type:
+# the properties and series of an object, or "value" for an area matrix (the
+# series itself, or its `column`)
+ENTRY_FILTER_KEYS: dict[str, set[str]] = {
+    "area": _filter_keys(AreaProperties),
+    "link": _filter_keys(LinkProperties, Link),
+    "thermal": _filter_keys(ThermalClusterProperties, ThermalCluster),
+    "renewable": _filter_keys(RenewableClusterProperties, RenewableCluster),
+    "st_storage": _filter_keys(STStorageProperties, STStorage),
+    "hydro": _filter_keys(HydroProperties, Hydro),
+    **{matrix_type: {"value"} for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
+
+
+def is_series_key(key: str) -> bool:
+    """Whether the `filter` key `key` names a series, not a property."""
+    return key == "value" or key in TIMESERIES_NAME_TO_METHOD

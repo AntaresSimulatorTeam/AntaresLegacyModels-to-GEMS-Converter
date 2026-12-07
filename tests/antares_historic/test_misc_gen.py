@@ -42,7 +42,7 @@ def test_misc_gen(
         misc_gen_timeseries,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name, ["misc_gen"]
+        auto_generated_studies_path, study_name, ["misc_gen_*"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
@@ -63,3 +63,29 @@ def test_misc_gen(
             antares_exec_folder, perturbed_study_path, converted_study_path, TEST_SOLVER
         )
         assert rel_gap > 10 * TEST_REL_ACCURACY
+
+
+def test_misc_gen_some_columns(
+    auto_generated_studies_path: Path, antares_exec_folder: Path
+) -> None:
+    # combined_heat_power converted, biomass excluded (all zeros), the other
+    # columns left legacy: hybrid mode blanks the converted column only
+    study_name = f"misc_gen_columns_test_study_{str(int(100*time()))}"
+    np.random.seed(1)
+    misc_gen_timeseries = pd.DataFrame(100 * np.random.random((8760, 8)))
+    misc_gen_timeseries[1] = 0.0
+    createMiscGenTestAntaresStudy(
+        study_name,
+        auto_generated_studies_path,
+        LOAD_FILES_DIR / "load_matrix_1.txt",
+        misc_gen_timeseries,
+    )
+    original_study_path, converted_study_path = convert_study(
+        auto_generated_studies_path,
+        study_name,
+        ["misc_gen_combined_heat_power", "misc_gen_biomass"],
+    )
+    rel_gap = first_optim_relgap(
+        antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
+    )
+    assert rel_gap < TEST_REL_ACCURACY

@@ -22,7 +22,7 @@ template:
         - id: production_factor
           object-properties:
             type: renewable
-            properties: {ts_interpretation: production-factor} # converted by renewable_production_factor.yaml
+            filter: {ts_interpretation: production-factor} # converted by renewable_production_factor.yaml
 
   components:
     - id: ${area}_renewable_${renewable}

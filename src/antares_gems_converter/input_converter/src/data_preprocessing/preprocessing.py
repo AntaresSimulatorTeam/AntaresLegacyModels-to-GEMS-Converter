@@ -21,7 +21,6 @@ from antares_gems_converter.input_converter.src.parsing import (
     Operation,
 )
 from antares_gems_converter.input_converter.src.utils import (
-    check_dataframe_validity,
     save_to_file,
 )
 
@@ -264,37 +263,3 @@ class ModelConversionPreprocessor:
             return value_content.constant
         value_content.check_validity()
         return self.calculate_value(value_content, component_id)
-
-    def check_timeseries_validity(self, value_content: ConversionValue) -> bool:
-        if value_content.constant is not None:
-            return True
-        value_content.check_validity()
-        if value_content.object_properties.type in [  # type: ignore
-            "load",
-            "wind",
-            "solar",
-            "misc_gen",
-        ]:
-            time_series: pd.DataFrame = getattr(
-                self.study.get_areas()[value_content.object_properties.area],  # type: ignore
-                MATRIX_TYPES_TO_GET_METHOD[value_content.object_properties.type],  # type: ignore
-            )()
-        elif value_content.object_properties.type in ["hydro"]:  # type: ignore
-            if value_content.object_properties.field is not None and value_content.object_properties.field in TIMESERIES_NAME_TO_METHOD:  # type: ignore
-                hydro = getattr(
-                    self.study.get_areas()[value_content.object_properties.area],  # type: ignore
-                    "hydro",
-                )
-                time_series = getattr(
-                    hydro,
-                    TIMESERIES_NAME_TO_METHOD[value_content.object_properties.field],  # type: ignore
-                )()
-            else:
-                # Scalar hydro field: no time series to check.
-                return True
-        else:
-            # Not a time series type: nothing to check.
-            return True
-        if getattr(value_content, "column", None) is not None:
-            time_series: pd.Series = time_series.iloc[:, value_content.column]  # type: ignore
-        return check_dataframe_validity(time_series)

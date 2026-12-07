@@ -51,6 +51,8 @@ For **HYBRID** mode, also add:
 
 ```ini
 [hybrid]
+# Template names or patterns: misc_gen_* (one template per misc-gen column),
+# thermal* (thermal and thermal_must_run)
 model_list = thermal, battery
 ```
 

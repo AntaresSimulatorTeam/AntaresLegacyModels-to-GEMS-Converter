@@ -1,0 +1,68 @@
+#
+# See AUTHORS.txt
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# This file is part of the Antares project.
+
+# Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
+
+template:
+  name: misc_gen_pumped_storage_power
+  generator-version-compatibility: X.Y #TODO: find this information
+  model: antares_legacy_models.miscellaneous_generation
+  template-parameters:
+    - name: area
+      exclude:
+        - id: no_pumped_storage_power
+          object-properties:
+            type: misc_gen
+            area: ${area}
+            column: 6
+            filter: {value: null} # column 6 empty or all zeros
+
+  components:
+    - id: ${area}_pumped_storage_power
+      parameters:
+        - id: available_power
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: misc_gen
+              area: ${area}
+            column: 6
+      properties:
+        - id: carrier
+          value:
+            constant: electricity
+        - id: technology
+          value:
+            constant: pumped_storage_power
+        - id: miscellaneous_type
+          value:
+            constant: pumped_storage_power
+
+  # For full modeler mode
+  connections:
+    - component1: ${area}_pumped_storage_power
+      port1: balance_port
+      component2: ${area}_node
+      port2: balance_port
+
+  # For hybrid mode
+  area-connections:
+    - component: ${area}_pumped_storage_power
+      port: balance_port
+      area: ${area}
+
+  legacy-objects-to-delete:
+    - id: legacy_misc_gen_pumped_storage_power
+      object-properties:
+        type: misc_gen
+        area: ${area}
+        column: 6

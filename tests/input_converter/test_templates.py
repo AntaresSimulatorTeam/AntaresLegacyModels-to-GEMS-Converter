@@ -15,8 +15,11 @@ import shutil
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
+import numpy as np
+import pandas as pd
 import pytest
 from antares.craft.model.area import AdequacyPatchMode, AreaPropertiesUpdate
+from antares.craft.model.hydro import HydroPropertiesUpdate
 from antares.craft.model.link import AssetType, LinkPropertiesUpdate
 from antares.craft.model.renewable import RenewableClusterProperties
 from antares.craft.model.study import Study
@@ -35,6 +38,7 @@ from antares_gems_converter.input_converter.src.scenario_builder import read_yea
 from antares_gems_converter.input_converter.src.templates import (
     StudyObject,
     check_include_matches_study,
+    expand_models,
     load_conversion_template,
     matches,
     study_objects,
@@ -73,7 +77,14 @@ EXPECTED_FOR_EACH = {
     "renewable": ObjectKind.RENEWABLE,
     "renewable_production_factor": ObjectKind.RENEWABLE,
     "wind": ObjectKind.AREA,
-    "misc_gen": ObjectKind.AREA,
+    "misc_gen_combined_heat_power": ObjectKind.AREA,
+    "misc_gen_biomass": ObjectKind.AREA,
+    "misc_gen_biogas": ObjectKind.AREA,
+    "misc_gen_waste": ObjectKind.AREA,
+    "misc_gen_geothermal": ObjectKind.AREA,
+    "misc_gen_other": ObjectKind.AREA,
+    "misc_gen_pumped_storage_power": ObjectKind.AREA,
+    "misc_gen_rest_world": ObjectKind.AREA,
     "hydro": ObjectKind.AREA,
     "ror": ObjectKind.AREA,
 }
@@ -125,7 +136,13 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
         # include is checked the same way
         ("include", {"type": "area", "area": "fr", "cluster": "fr_batteries_inj"}),
         # Misspelt property
-        ("exclude", {"type": "thermal", "properties": {"mustrun": True}}),
+        ("exclude", {"type": "thermal", "filter": {"mustrun": True}}),
+        ("exclude", {"type": "hydro", "area": "${area}", "filter": {"typo": None}}),
+        # An area datum entry must set area and filter
+        ("exclude", {"type": "load", "area": "${area}"}),
+        ("exclude", {"type": "load", "filter": {"value": None}}),
+        # A series is only filtered on null (empty or all zeros)
+        ("exclude", {"type": "load", "area": "${area}", "filter": {"value": 0}}),
     ],
 )
 def test_invalid_entry(key: str, object_properties: dict):
@@ -188,8 +205,8 @@ FR_Z_LINK_EXCLUSION = {"type": "link", "link": "fr / z_batteries"}
         (
             "exclude",
             {"name": "area", "cluster-type": "thermal"},
-            {"type": "area", "properties": {"adequacy_patch_mode": "inside"}},
-            "only thermal entries can set properties",
+            {"type": "area", "filter": {"adequacy_patch_mode": "inside"}},
+            "only thermal entries can set filter",
         ),
     ],
 )
@@ -515,8 +532,8 @@ def _selected(template: ConversionTemplate, study: Study) -> list:
 
 def test_include_selects(study_w_clusters: Study):
     # In study order, whatever the order of the entries
-    load = _with_include("load", entry("area", area="it"), entry("area", area="fr"))
-    assert _selected(load, study_w_clusters) == ["fr", "it"]
+    area = _with_include("area", entry("area", area="it"), entry("area", area="fr"))
+    assert _selected(area, study_w_clusters) == ["fr", "it"]
     # A named cluster
     thermal = _with_include("thermal", entry("thermal", area="fr", cluster="coal"))
     assert _selected(thermal, study_w_clusters) == [("fr", "coal")]
@@ -547,11 +564,11 @@ def test_exclude_applies_after_include(study_w_clusters: Study):
     assert _selected(thermal, study_w_clusters) == [("fr", "gaz"), ("fr", "it_gaz")]
 
 
-def _properties_entry(type_: str, properties: dict, **fields: str) -> dict:
-    """An entry of `include` or `exclude` filtering on `properties`."""
+def _filter_entry(type_: str, filter_: dict, **fields: str) -> dict:
+    """An entry of `include` or `exclude` with `filter_`."""
     filtered = entry(type_, **fields)
-    filtered["id"] += "_" + "_".join(properties)
-    filtered["object-properties"]["properties"] = properties
+    filtered["id"] += "_" + "_".join(filter_)
+    filtered["object-properties"]["filter"] = filter_
     return filtered
 
 
@@ -562,11 +579,11 @@ def test_selection_by_cluster_properties(study_w_clusters: Study):
         "nuke", ThermalClusterProperties(group="nuclear")
     )
     # Strings compared case-insensitively
-    nuclear = _properties_entry("thermal", {"group": "NUCLEAR"})
+    nuclear = _filter_entry("thermal", {"group": "NUCLEAR"})
     thermal = _with_include("thermal", nuclear)
     assert _selected(thermal, study_w_clusters) == [("fr", "epr"), ("it", "nuke")]
     # Narrowed down to an area
-    fr_nuclear = _properties_entry("thermal", {"group": "nuclear"}, area="fr")
+    fr_nuclear = _filter_entry("thermal", {"group": "nuclear"}, area="fr")
     thermal = _with_include("thermal", fr_nuclear)
     assert _selected(thermal, study_w_clusters) == [("fr", "epr")]
 
@@ -579,10 +596,40 @@ def test_selection_by_area_and_link_properties(study_w_clusters: Study):
         LinkPropertiesUpdate(asset_type=AssetType.DC)
     )
     # Enums compared by value
-    inside = _properties_entry("area", {"adequacy_patch_mode": "inside"})
-    assert _selected(_with_include("load", inside), study_w_clusters) == ["it"]
-    dc = _properties_entry("link", {"asset_type": "dc"})
+    inside = _filter_entry("area", {"adequacy_patch_mode": "inside"})
+    assert _selected(_with_include("area", inside), study_w_clusters) == ["it"]
+    dc = _filter_entry("link", {"asset_type": "dc"})
     assert _selected(_with_include("link", dc), study_w_clusters) == ["at / fr"]
+
+
+def test_selection_by_area_data(study_w_clusters: Study):
+    areas = study_w_clusters.get_areas()
+    areas["it"].hydro.update_properties(HydroPropertiesUpdate(reservoir=True))
+    areas["at"].hydro.set_mod_series(pd.DataFrame(np.ones((365, 1))))
+    areas["fr"].set_misc_gen(pd.DataFrame(np.ones((8760, 8))))
+    # The conditions of a filter all apply: only fr has no inflows and no
+    # reservoir (series empty or all zeros, as in the reference templates)
+    no_hydro = _filter_entry(
+        "hydro", {"mod_inflows": None, "reservoir": False}, area="${area}"
+    )
+    hydro = with_entries(load_conversion_template("hydro"), exclude=[no_hydro])
+    assert _selected(hydro, study_w_clusters) == ["at", "it"]
+    # A column of a matrix: only fr has misc-gen
+    no_biomass = _filter_entry("misc_gen", {"value": None}, area="${area}")
+    no_biomass["object-properties"]["column"] = 1
+    area = with_entries(load_conversion_template("area"), exclude=[no_biomass])
+    assert _selected(area, study_w_clusters) == ["fr"]
+
+
+def test_expand_models():
+    names = list(MODEL_NAME_TO_FILE_NAME)
+    assert expand_models(["thermal"], names) == ["thermal"]
+    assert expand_models(["thermal*"], names) == ["thermal", "thermal_must_run"]
+    assert expand_models(["misc_gen_*", "misc_gen_biomass"], names) == [
+        name for name in names if name.startswith("misc_gen_")
+    ]
+    with pytest.raises(ValueError, match=r"Unknown models \['typo\*'\]"):
+        expand_models(["typo*"], names)
 
 
 def test_user_include_keeps_the_must_run_split(study_w_clusters: Study):

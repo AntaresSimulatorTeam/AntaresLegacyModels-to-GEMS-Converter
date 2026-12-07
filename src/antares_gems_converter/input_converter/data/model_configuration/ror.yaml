@@ -18,7 +18,12 @@ template:
   template-parameters:
     - name: area
       description: "Area identifier for the solar component"
-      # exclude:
+      exclude:
+        - id: no_ror
+          object-properties:
+            type: hydro
+            area: ${area}
+            filter: {ror: null} # empty or all zeros
 
   components:
     - id: ${area}_run_of_river

@@ -22,7 +22,7 @@ template:
         - id: must_run
           object-properties:
             type: thermal
-            properties: {must_run: true} # converted by thermal_must_run.yaml
+            filter: {must_run: true} # converted by thermal_must_run.yaml
 
   components:
     - id: ${area}_thermal_${thermal}

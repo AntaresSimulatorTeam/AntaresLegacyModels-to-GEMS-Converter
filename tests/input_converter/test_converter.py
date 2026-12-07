@@ -48,6 +48,8 @@ from antares_gems_converter.input_converter.src.parsing import (
     parse_conversion_template,
 )
 from antares_gems_converter.input_converter.src.templates import (
+    expand_models,
+    load_conversion_template,
     load_conversion_templates,
 )
 from antares_gems_converter.input_converter.src.utils import (
@@ -97,6 +99,22 @@ LIB_PATHS = [
 MODEL_LIST_WITH_BASE = [str(Path(os.getcwd()) / suffix) for suffix in LIB_PATHS]
 DATAFRAME_MISC_GEN_CONFIG = pd.DataFrame(np.zeros((3, 8), dtype=int))
 DATAFRAME_MISC_GEN_CONFIG.iloc[:, 1] = 1
+
+
+MISC_GEN_MODELS = expand_models(["misc_gen_*"], list(MODEL_NAME_TO_FILE_NAME))
+
+
+def _apply_misc_gen(
+    converter: AntaresStudyConverter,
+) -> tuple[list, list]:
+    """The components and connections of the misc_gen templates, one per
+    column of the misc_gen matrix."""
+    components, connections = [], []
+    for model in MISC_GEN_MODELS:
+        fragment = converter.apply_conversion_template(load_conversion_template(model))
+        components += fragment.components
+        connections += fragment.connections
+    return components, connections
 
 
 class TestConverter:
@@ -1257,14 +1275,7 @@ class TestConverter:
     def test_convert_misc_gen_to_components_from_study(self, fr_misc_gen: Study):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
-        result = converter.apply_conversion_template(resource_content)
-        misc_gen_components = result.components
-        misc_gen_connections = result.connections
+        misc_gen_components, misc_gen_connections = _apply_misc_gen(converter)
 
         expected_misc_gen_connections = [
             PortConnectionsSchema(
@@ -1334,14 +1345,7 @@ class TestConverter:
     ):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
-        result = converter.apply_conversion_template(resource_content)
-        misc_gen_components = result.components
-        misc_gen_connections = result.connections
+        misc_gen_components, misc_gen_connections = _apply_misc_gen(converter)
         assert misc_gen_components == []
         assert misc_gen_connections == []
 
@@ -1353,14 +1357,7 @@ class TestConverter:
     def test_convert_misc_gen_to_components_zero_values(self, fr_misc_gen: int):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
-        result = converter.apply_conversion_template(resource_content)
-        misc_gen_components = result.components
-        misc_gen_connections = result.connections
+        misc_gen_components, misc_gen_connections = _apply_misc_gen(converter)
 
         expected_misc_gen_connections = [
             PortConnectionsSchema(
@@ -1832,7 +1829,7 @@ class TestConverter:
         self, local_study_w_areas: Study, mode: str, model_name: str
     ):
         # Only the area-level legacy objects are blanked, not deleted
-        blanked_models = {"load", "solar", "wind", "misc_gen", "ror", "hydro"}
+        blanked_models = {"load", "solar", "wind", *MISC_GEN_MODELS, "ror", "hydro"}
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=[], mode=mode
         )
