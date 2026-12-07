@@ -41,8 +41,6 @@ taxonomy:
         - id: prop_cost
         - id: non_prop_cost
         - id: actual_num_units_on
-        - id: cluster_availability
-        - id: min_gen_power
         - id: co2_emissions
         - id: nh3_emissions
         - id: so2_emissions
@@ -136,8 +134,6 @@ taxonomy:
         - id: non_prop_cost
         - id: actual_num_units_on
         - id: profit
-        - id: cluster_availability
-        - id: min_gen_power
         - id: co2_emissions
         - id: nh3_emissions
         - id: so2_emissions
