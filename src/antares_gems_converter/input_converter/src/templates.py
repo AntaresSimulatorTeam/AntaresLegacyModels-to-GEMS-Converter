@@ -28,7 +28,7 @@ from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
-    ReferencedLegacyObjects,
+    SelectionEntry,
     parse_conversion_template,
 )
 
@@ -104,13 +104,13 @@ def _has_properties(
     return True
 
 
-def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> bool:
+def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
     of the `include` or `exclude` of a template: it has each of the ids and
     property values an entry gives.
 
     An area entry also matches its clusters and the links it is an end of (its
-    properties are checked at load to be only in area templates). In a cluster
+    filter is checked at load to be only in area templates). In a cluster
     entry, ${area} stands for the area of the cluster.
     """
     for entry in entries:
@@ -136,7 +136,7 @@ def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> boo
                     or properties.cluster.replace("${area}", area) == obj.cluster
                 )
             )
-        if ids_match and _has_properties(obj.properties, properties.properties):
+        if ids_match and _has_properties(obj.properties, properties.filter):
             return True
     return False
 

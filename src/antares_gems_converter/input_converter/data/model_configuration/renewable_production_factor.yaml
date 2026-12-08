@@ -22,7 +22,7 @@ template:
         - id: power_generation
           object-properties:
             type: renewable
-            properties: {ts_interpretation: power-generation} # converted by renewable.yaml
+            filter: {ts_interpretation: power-generation} # converted by renewable.yaml
 
   components:
     - id: ${area}_renewable_${renewable}
