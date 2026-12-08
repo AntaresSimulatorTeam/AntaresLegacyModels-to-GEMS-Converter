@@ -328,7 +328,7 @@ catalog:
           output-id: cluster_availability
           location-port: balance_port
         - taxonomy-category: must_run_generation
-          output-id: cluster_availability
+          output-id: generation_power
           location-port: balance_port
       terms-operator: sum
       time-operator: sum

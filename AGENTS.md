@@ -160,8 +160,8 @@ Reading the legacy SB, the template loop and the merge run in `system_and_scenar
 - **`for_each`** is derived from the single template parameter: `name: link` → links (`${link}`, `${link}.area_from_id`, `${link}.area_to_id`); `name: area` with `cluster-type: <type>` → the clusters of that type in each area (`${area}` and `${<type>}`, e.g. `${thermal}`); `name: area` alone → areas (`${area}`). A validator rejects any other shape at load.
 - **Substitution** replaces the placeholders in every string of the template (values, not keys), in one pass, the longest placeholder first. A placeholder the parameter does not give (`${aera}`, `${thermal}` in a renewable template) is rejected at load (`_placeholders()`), so `instantiate()` only asserts that none is left.
 - **`include` and `exclude`** (under the template parameter) take the same entries, matched by `templates.matches()`. An entry sets `type` (an `ObjectKind`, or an area datum: `load`, `solar`, `wind`, `misc_gen`, `hydro`) and at least one of the fields of its type, nothing else: `area` for an area, `link` for a link, `area` and `cluster` for a cluster type, `area` and `column` for a matrix, and `filter` for all. It matches the objects with each value it gives (`{type: thermal, cluster: c}`: the clusters `c` of every area). An area entry also matches its clusters and the links it is an end of; in a cluster or area datum entry, `${area}` stands for the area of the object.
-- **`filter`** (in an entry's `object-properties`): the entry matches only the objects with these values, read on the antares-craft object (`ENTRY_FILTER_KEYS` in `config.py`): a property (`{group: nuclear}`), a series named as a parameter `field` (`{thermal_series: null}`). An area datum entry names its data as a parameter value does, and requires `area` and `filter`: `{type: hydro, area: ${area}, filter: {ror: null}}` (a `Hydro` property or series), `{type: load, area: ${area}, filter: {value: null}}` (`value`: the matrix, or its `column`). A series key only takes `null`, which a series empty or all zeros matches; a property key takes a value (`null`: the property is unset): enums are compared by value, strings case-insensitively. The keys of a `filter` all apply (AND); the entries of an `include` or `exclude`, any of them (OR). An unknown key is rejected at load. `filter` reads the objects the template is instantiated for, not their area: only an entry of the template's `for_each` type can set it (an area or area datum entry with `filter` only in an area template). Ids are the antares-craft ones: links are `<area 1> / <area 2>` with the areas in alphabetical order (`de / fr`, not `fr / de`).
-- **Selection:** `study_objects()` keeps the objects matching an `include` entry (all without `include`), minus those matching an `exclude` entry, minus the disabled clusters. Both keys only apply to their own template.
+- **`filter`** (in an entry's `object-properties`): the entry matches only the objects with these values, read on the antares-craft object (`ENTRY_FILTER_KEYS` in `config.py`): a property (`{group: nuclear}`), a series named as a parameter `field` (`{thermal_series: null}`). An area datum entry names its data as a parameter value does, and requires `area` and `filter`: `{type: hydro, area: ${area}, filter: {ror: null}}` (a `Hydro` property or series), `{type: load, area: ${area}, filter: {value: null}}` (`value`: the matrix, or its `column`). A series key only takes `null`, which a series empty or all zeros matches; a property key takes a value (`null`: the property is unset): enums are compared by value, strings case-insensitively. The keys of a `filter` all apply (AND); the entries of an `include` or `exclude`, any of them (OR). An unknown key, or an empty `filter`, is rejected at load. `filter` reads the objects the template is instantiated for, not their area: only an entry of the template's `for_each` type can set it (an area or area datum entry with `filter` only in an area template). Ids are the antares-craft ones: links are `<area 1> / <area 2>` with the areas in alphabetical order (`de / fr`, not `fr / de`).
+- **Selection:** `study_objects()` keeps the objects matching an `include` entry, minus those matching an `exclude` entry, minus the disabled clusters. Both keys only apply to their own template. Without `include`, every object the template iterates over is kept, as in the reference templates, which declare none. An empty `include` (`[]`, or `include:` with its entries commented out) is rejected at load, so that commenting out all its entries cannot silently convert every object.
 - **Checked at load** (`ConversionTemplate._check_entries()`): an entry must be able to match an object the template iterates over, so its `type` is `area` or the template's `for_each`:
 
   | template iterates over (`for_each`) | `type: area` | `type: link` | `type: <cluster type>` |
@@ -170,7 +170,7 @@ Reading the legacy SB, the template loop and the merge run in `system_and_scenar
   | links | the links it is an end of | that link | rejected |
   | clusters of a type | its clusters of that type | rejected | that cluster, if of the template's type, else rejected |
 
-  `${area}` is the only placeholder in an entry, and only in a cluster or area datum entry (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected, and so is an empty `include` (`[]`, or `include:` with its entries commented out).
+  `${area}` is the only placeholder in an entry, and only in a cluster or area datum entry (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected.
 - **Checked against the study** (`check_include_matches_study()`, called by `load_and_check_templates()`, before anything is converted): an `include` entry matching no object of the study, before `exclude`, is a `ValueError`; an `${area}` entry fails only if no area has such a cluster. An unmatched `exclude` entry is allowed: it excludes nothing.
 - **Empty series:** `load`, `solar`, `wind` and `ror` exclude the areas whose series is empty or all zeros (`{type: load, area: ${area}, filter: {value: null}}`), and each `misc_gen_<technology>` template its column (`{type: misc_gen, area: ${area}, column: n, filter: {value: null}}`; a column absent from the matrix counts as empty): no component is generated for them. Keep these entries when editing their `exclude`.
 - **Must-run split:** `thermal` excludes `{type: thermal, filter: {must_run: true}}`, `thermal_must_run` `{must_run: false}`: convert both to convert every thermal cluster. Both use `exclude`, not `include`: an `include` entry must match the study, and a user `include` keeps the split. Keep these entries when editing their `exclude`.
@@ -201,7 +201,7 @@ template:
   template-parameters:
     - name: <variable>                  # e.g., area
       cluster-type: <type>              # optional: thermal, renewable, st_storage
-      include:                          # optional: only the objects matching an entry (see "Template loop")
+      include:                          # optional: only the objects matching an entry; without it, every object (see "Template loop")
         - id: <identifier>
           object-properties: { type: ..., area: ... }
       exclude:                          # optional: not the objects matching an entry, applied after include
@@ -351,7 +351,7 @@ The rules are in "Template loop" above; these examples go from simple to complex
              object-properties: {type: thermal, area: fr, cluster: coal}
    ```
 
-8. **By properties**: the nuclear clusters of every area, those of `de` excepted, and the DC links. `filter` alone matches every object of the type; ids narrow it down.
+8. **By properties** (`filter`): the nuclear clusters of every area, those of `de` excepted, and the DC links. `filter` alone matches every object of the type; ids narrow it down.
 
    ```yaml
        - name: area
@@ -393,6 +393,7 @@ The rules are in "Template loop" above; these examples go from simple to complex
 {type: thermal, filter: {mustrun: true}}  # not a ThermalClusterProperties field
 {type: load, filter: {value: null}}       # an area datum entry must set area and filter
 {type: hydro, area: "${area}", filter: {ror: 0}}  # a series key only takes null
+{type: thermal, filter: {}}               # empty filter: it would match every cluster
 {type: area, filter: {adequacy_patch_mode: inside}}  # in a thermal template: area properties do not filter clusters
 ```
 

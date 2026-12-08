@@ -12,7 +12,7 @@
 library:
   id: antares_legacy_models
   description: Antares historic model library
-  version: "2.5.0"
+  version: "2.6.0"
   taxonomy: antares_legacy_taxonomy
 
   port-types:
@@ -374,10 +374,10 @@ library:
         - id: cluster_min_gen_modulation
           scenario-dependent: true
           time-dependent: true
-        - id: available_power
+        - id: available_power # Timeseries that takes outages into account, before spinning. Generation is max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)), as legacy Antares does with spinning then min stable power.
           scenario-dependent: true
           time-dependent: true
-        - id: min_power_per_unit
+        - id: min_power_per_unit # Assumed <= max_power_per_unit*(1-spinning/100): otherwise legacy Antares uses max_power_per_unit*(1-spinning/100) in its place.
         - id: max_power_per_unit
         - id: generation_cost
         - id: market_bid_cost
@@ -390,7 +390,7 @@ library:
           time-dependent: false
           scenario-dependent: false
         - id: num_units
-        - id: spinning
+        - id: spinning # in percentage
         - id: co2_emissions_rate
         - id: nh3_emissions_rate
         - id: so2_emissions_rate
@@ -426,15 +426,11 @@ library:
           expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
         - id: minus_generation
           expression: -max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
-        - id: cluster_availability
-          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
-        - id: min_gen_power
-          expression: min(max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)), cluster_min_gen_modulation * num_units * max_power_per_unit)
         - id: prop_cost
           expression: generation_cost * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
         - id: actual_num_units_on
           expression: ceil(available_power / max_power_per_unit)
-        - id: non_prop_cost
+        - id: non_prop_cost # At t=0, [t-1] is the last hour of the same week, while legacy Antares uses the previous hour of the year: only the reported startup cost differs.
           expression: startup_cost * max(0, ceil(available_power / max_power_per_unit) - (ceil(available_power / max_power_per_unit))[t-1]) + fixed_cost * ceil(available_power / max_power_per_unit)
         - id: profit
           expression: (sum_connections(balance_port.price) - generation_cost) * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))

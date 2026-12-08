@@ -44,8 +44,8 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
-# Fields an entry of include or exclude can set besides filter, by type (area
-# and cluster for a cluster type)
+# Fields an entry of include or exclude can set besides filter, by type
+# (area and cluster for a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
@@ -75,9 +75,14 @@ class ObjectProperties(ModifiedBaseModel):
     # A column of a matrix: in include, exclude and legacy-objects-to-delete
     # entries (a parameter value gives it beside its object-properties)
     column: Optional[int] = None
-    # include and exclude entries only: the values of the properties of the
-    # objects matched, e.g. {must_run: true} (null: unset), or null for a
-    # series empty or all zeros, e.g. {ror: null} (see ENTRY_FILTER_KEYS)
+
+
+class ObjectSelector(ObjectProperties):
+    """The objects an include or exclude entry matches."""
+
+    # The values of the properties of the objects matched, e.g. {must_run: true}
+    # (null: unset), or null for a series empty or all zeros, e.g. {ror: null}
+    # (see ENTRY_FILTER_KEYS)
     filter: Optional[dict[str, Union[bool, float, str, None]]] = None
 
 
@@ -196,6 +201,13 @@ class ReferencedLegacyObjects(ModifiedBaseModel):
     object_properties: ObjectProperties
 
 
+class SelectionEntry(ModifiedBaseModel):
+    """An entry of include or exclude."""
+
+    id: str
+    object_properties: ObjectSelector
+
+
 class AreaConnectionConversionConfig(ModifiedBaseModel):
     component: str
     port: str
@@ -213,8 +225,8 @@ class TemplateParameter(ModifiedBaseModel):
     name: str
     description: Optional[str] = None
     cluster_type: Optional[str] = None
-    include: Optional[list[ReferencedLegacyObjects]] = None
-    exclude: Optional[list[ReferencedLegacyObjects]] = None
+    include: Optional[list[SelectionEntry]] = None
+    exclude: Optional[list[SelectionEntry]] = None
 
 
 class TemplateBody(ModifiedBaseModel):
@@ -304,11 +316,6 @@ class ConversionTemplate(TemplateBody):
         self._check_entries("exclude", parameter.exclude or [])
         for item in self.legacy_objects_to_delete:
             deleted = item.object_properties
-            if deleted.filter is not None:
-                raise ValueError(
-                    f"Template '{self.name}': legacy object '{item.id}' cannot "
-                    f"set filter"
-                )
             if (
                 deleted.column is not None
                 and deleted.type not in MATRIX_TYPES_TO_GET_METHOD
@@ -319,7 +326,7 @@ class ConversionTemplate(TemplateBody):
                 )
         return self
 
-    def _check_entries(self, key: str, entries: list[ReferencedLegacyObjects]) -> None:
+    def _check_entries(self, key: str, entries: list[SelectionEntry]) -> None:
         """Check the entries of `include` or `exclude` (`key`): each must be
         able to match an object the template is instantiated for (see
         `templates.matches`)."""
@@ -343,6 +350,12 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': invalid {label}, its type must be "
                     f"one of {', '.join(ENTRY_FILTER_KEYS)} and it must set only "
                     f"some of {', '.join(fields)}"
+                )
+            # filter: {} would match every object of the type
+            if properties.filter == {}:
+                raise ValueError(
+                    f"Template '{self.name}': invalid {label}, filter must not "
+                    f"be empty"
                 )
             # A misspelt key would match nothing
             known = ENTRY_FILTER_KEYS[properties.type]
@@ -439,7 +452,9 @@ class ConversionTemplate(TemplateBody):
         )
         # Unknown placeholders are rejected at load, and `substitutions` gives
         # every placeholder of the parameter
-        assert not PLACEHOLDER_PATTERN.search(text), text
+        assert not PLACEHOLDER_PATTERN.search(
+            text
+        ), f"Template '{self.name}': placeholder left after substitution"
         return TemplateInstance.model_validate_json(text)
 
 

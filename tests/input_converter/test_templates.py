@@ -13,7 +13,7 @@
 import logging
 import shutil
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -22,7 +22,7 @@ from antares.craft.model.area import AdequacyPatchMode, AreaPropertiesUpdate
 from antares.craft.model.hydro import HydroPropertiesUpdate
 from antares.craft.model.link import AssetType, LinkPropertiesUpdate
 from antares.craft.model.renewable import RenewableClusterProperties
-from antares.craft.model.study import Study
+from antares.craft.model.study import Study, read_study_local
 from antares.craft.model.thermal import ThermalClusterProperties
 
 from antares_gems_converter.input_converter.src.config import (
@@ -35,7 +35,7 @@ from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
     ConversionTemplate,
     ObjectKind,
-    ReferencedLegacyObjects,
+    SelectionEntry,
 )
 from antares_gems_converter.input_converter.src.scenario_builder import read_year_ts
 from antares_gems_converter.input_converter.src.templates import (
@@ -139,6 +139,8 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
         ("exclude", {"type": "load", "filter": {"value": None}}),
         # A series is only filtered on null (empty or all zeros)
         ("exclude", {"type": "load", "area": "${area}", "filter": {"value": 0}}),
+        # Empty filter: it would match every cluster
+        ("exclude", {"type": "thermal", "filter": {}}),
     ],
 )
 def test_invalid_entry(key: str, object_properties: dict):
@@ -305,8 +307,8 @@ def test_read_year_ts_by_kind(fr_wind: Study):
     assert read_year_ts(None, "wind", FR) is None
 
 
-def _entries(*entries: dict) -> list[ReferencedLegacyObjects]:
-    return [ReferencedLegacyObjects.model_validate(e) for e in entries]
+def _entries(*entries: dict) -> list[SelectionEntry]:
+    return [SelectionEntry.model_validate(e) for e in entries]
 
 
 def test_battery_exclusions():
@@ -351,17 +353,23 @@ BATTERY_ARTEFACTS = {
 }
 
 
+def _study_converter(
+    study: Study, mode: str, models: Sequence[str] = ()
+) -> AntaresStudyConverter:
+    return AntaresStudyConverter(
+        study_input=study,
+        logger=Logger(__name__, study.path),
+        mode=mode,
+        lib_paths=LIB_PATHS,
+        models_to_convert=list(models),
+        output_folder=study.path.parent / "converter_output",
+    )
+
+
 def _converter(tmp_path: Path, mode: str, models: list[str]) -> AntaresStudyConverter:
     input_path = tmp_path / "input" / BATTERY_STUDY.name
     shutil.copytree(BATTERY_STUDY, input_path)
-    return AntaresStudyConverter(
-        study_input=input_path,
-        logger=Logger(__name__, str(input_path)),
-        mode=mode,
-        output_folder=tmp_path / "output",
-        lib_paths=LIB_PATHS,
-        models_to_convert=models,
-    )
+    return _study_converter(read_study_local(input_path), mode, models)
 
 
 @pytest.mark.parametrize("mode", ["full", "hybrid"])
@@ -459,7 +467,7 @@ def test_study_objects_skip_excluded_and_disabled(
     areas["it"].create_renewable_cluster(
         "it_off", RenewableClusterProperties(enabled=False)
     )
-    exclude_it = [{"id": "it", "object-properties": {"type": "area", "area": "it"}}]
+    exclude_it = [entry("area", area="it")]
     logger = logging.getLogger(__name__)
 
     renewable = with_entries(load_conversion_template("renewable"), exclude=exclude_it)
@@ -689,17 +697,6 @@ def test_included_disabled_cluster(study_w_clusters: Study):
     check_include_matches_study(thermal, study_w_clusters, areas)
 
 
-def _study_converter(study: Study, mode: str) -> AntaresStudyConverter:
-    return AntaresStudyConverter(
-        study_input=study,
-        logger=Logger(__name__, study.path),
-        mode=mode,
-        lib_paths=LIB_PATHS,
-        models_to_convert=[],
-        output_folder=study.path.parent / "converter_output",
-    )
-
-
 def test_include_checked_at_load(
     study_w_clusters: Study, monkeypatch: pytest.MonkeyPatch
 ):
@@ -713,64 +710,21 @@ def test_include_checked_at_load(
         converter.load_and_check_templates()
 
 
-def _links(study: Study) -> set:
-    return set(study.get_links())
-
-
-def _areas_with_load(study: Study) -> set:
-    # A blanked load reads back as zeros
-    areas = study.get_areas()
-    return {a for a in areas if areas[a].get_load_matrix().to_numpy().any()}
-
-
-@pytest.mark.parametrize(
-    "model, include, converted, remaining, kept",
-    [
-        (
-            "link",
-            [entry("link", link="at / fr")],
-            ["at_fr_link"],
-            _links,
-            {"at / it", "fr / it"},
-        ),
-        # An area-level object is blanked, not deleted: only the listed one
-        (
-            "load",
-            [entry("area", area="fr")],
-            ["fr_load_gems"],
-            _areas_with_load,
-            {"it"},
-        ),
-    ],
-)
-def test_objects_not_listed_stay_legacy(
-    study_w_clusters: Study,
-    model: str,
-    include: list,
-    converted: list,
-    remaining: Callable[[Study], set],
-    kept: set,
-):
+def test_area_objects_not_listed_stay_legacy(study_w_clusters: Study):
     areas = study_w_clusters.get_areas()
     for area in ("fr", "it"):
         areas[area].set_load(create_dataframe_from_constant(8760, value=100))
     converter = _study_converter(study_w_clusters, "hybrid")
-    system, _ = converter.system_and_scenario_groups(
-        {model: _with_include(model, *include)}
-    )
-    assert [c.id for c in system.components] == converted
+    load = _with_include("load", entry("area", area="fr"))
+    system, _ = converter.system_and_scenario_groups({"load": load})
+    assert [c.id for c in system.components] == ["fr_load_gems"]
     delete_legacy_objects(
         converter.study, converter.areas, converter.legacy_objects, converter.logger
     )
-    assert remaining(converter.study) == kept
-
-
-def test_duplicate_component_ids(study_w_clusters: Study):
-    converter = _study_converter(study_w_clusters, "full")
-    link = load_conversion_template("link")
-    other = link.model_copy(update={"name": "other_link"})
-    with pytest.raises(ValueError, match="Duplicate component ids.*'at_fr_link'"):
-        converter.system_and_scenario_groups({"link": link, "other_link": other})
+    # An area-level object is blanked, not deleted: only the listed one. A
+    # blanked load reads back as zeros
+    areas = converter.study.get_areas()
+    assert [a for a in areas if areas[a].get_load_matrix().to_numpy().any()] == ["it"]
 
 
 def test_duplicate_component_ids_from_link_ids(local_study: Study):

@@ -236,8 +236,8 @@ class ModelConversionPreprocessor:
             values = self._resolved(obj.operation).execute(
                 values, self.preprocessed_values
             )
-        if isinstance(values, pd.Series) and values.nunique() == 1:
-            # A constant series is written as a scalar
+        if isinstance(values, pd.Series) and values.nunique(dropna=False) == 1:
+            # A constant series is written as a scalar (NaN counts as a value)
             values = float(values.iloc[0])
         if isinstance(values, (int, float)):
             self.preprocessed_values[self.param_id] = float(values)

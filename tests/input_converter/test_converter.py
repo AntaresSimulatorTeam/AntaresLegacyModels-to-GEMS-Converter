@@ -37,6 +37,12 @@ from antares_gems_converter.input_converter.src.config import (
     MODEL_NAME_TO_FILE_NAME,
 )
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
+from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
+    ConversionMode,
+)
+from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
+    ModelConversionPreprocessor,
+)
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
@@ -57,7 +63,6 @@ from antares_gems_converter.input_converter.src.templates import (
 from antares_gems_converter.input_converter.src.utils import (
     dump_to_yaml,
 )
-from gems_craft.model.resolve_library import resolve_library
 from gems_craft.study.parsing import (
     ComponentParameterSchema,
     ComponentSchema,
@@ -66,7 +71,6 @@ from gems_craft.study.parsing import (
     SystemSchema,
     parse_yaml_system,
 )
-from gems_craft.study.resolve_components import resolve_system
 from gems_craft_hybrid.study.parsing import HybridSystemSchema
 from tests.input_converter.conftest import (
     create_dataframe_from_constant,
@@ -425,10 +429,10 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="max_injection_modulation",
-                        time_dependent=False,
+                        time_dependent=True,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=1.0,
+                        value="max_injection_modulation_fr_short_term_storage_storage_1",
                     ),
                     ComponentParameterSchema(
                         id="max_withdrawal_modulation",
@@ -1512,17 +1516,17 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="direct_capacity",
-                        time_dependent=False,
-                        scenario_dependent=False,
+                        time_dependent=True,
+                        scenario_dependent=True,
                         scenario_group=None,
-                        value=1.0,
+                        value="direct_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
-                        time_dependent=False,
-                        scenario_dependent=False,
+                        time_dependent=True,
+                        scenario_dependent=True,
                         scenario_group=None,
-                        value=1.0,
+                        value="indirect_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
@@ -1557,17 +1561,17 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="direct_capacity",
-                        time_dependent=False,
-                        scenario_dependent=False,
+                        time_dependent=True,
+                        scenario_dependent=True,
                         scenario_group=None,
-                        value=1.0,
+                        value="direct_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
-                        time_dependent=False,
-                        scenario_dependent=False,
+                        time_dependent=True,
+                        scenario_dependent=True,
                         scenario_group=None,
-                        value=1.0,
+                        value="indirect_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
@@ -1602,17 +1606,17 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="direct_capacity",
-                        time_dependent=False,
-                        scenario_dependent=False,
+                        time_dependent=True,
+                        scenario_dependent=True,
                         scenario_group=None,
-                        value=1.0,
+                        value="direct_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
-                        time_dependent=False,
-                        scenario_dependent=False,
+                        time_dependent=True,
+                        scenario_dependent=True,
                         scenario_group=None,
-                        value=1.0,
+                        value="indirect_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
@@ -2035,6 +2039,30 @@ class TestConverter:
 
         # The maximum over all the columns of a matrix
         assert operation.execute(pd.DataFrame([[1, 7], [3, 4]])) == 7.0
+
+    def test_calculate_value_series_with_nan_is_not_constant(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # NaN counts as a value: [nan, 5, 5] is written as a series, not a scalar
+        series = [np.nan, 5.0, 5.0]
+        preprocessor = ModelConversionPreprocessor(
+            study=None, mode=ConversionMode.FULL, output_folder=tmp_path  # type: ignore[arg-type]
+        )
+        preprocessor.param_id = "load"
+        monkeypatch.setattr(
+            preprocessor, "_raw_value", lambda obj: pd.DataFrame(series)
+        )
+        value = ConversionValue(
+            object_properties=ObjectProperties(type="load", area="fr")
+        )
+
+        assert preprocessor.calculate_value(value, "fr_load") == "load_fr_load"
+        written = pd.read_csv(
+            tmp_path / "input" / "data-series" / "load_fr_load.tsv",
+            sep="\t",
+            header=None,
+        )
+        assert written[0].to_numpy() == pytest.approx(series, nan_ok=True)
 
     def test_missing_preprocessed_value(self):
         operation = Operation(multiply_by="missing_key")

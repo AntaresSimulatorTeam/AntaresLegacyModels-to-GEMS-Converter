@@ -33,8 +33,8 @@ from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
-    ObjectProperties,
-    ReferencedLegacyObjects,
+    ObjectSelector,
+    SelectionEntry,
     parse_conversion_template,
 )
 
@@ -106,7 +106,7 @@ def expand_models(patterns: Sequence[str], names: Sequence[str]) -> list[str]:
     return [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
 
 
-def _read(source: Any, entry: ObjectProperties, key: str) -> Any:
+def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
     """The value of the `filter` key of `entry` on the antares-craft `source`:
     a property or a series of the object, or a datum of the area (the series
     of a matrix type for "value", a hydro property or series). A column absent
@@ -138,7 +138,7 @@ def _equals(actual: Any, value: Union[bool, float, str, None]) -> bool:
     return bool(actual == value)
 
 
-def _passes_filter(source: Any, entry: ObjectProperties) -> bool:
+def _passes_filter(source: Any, entry: ObjectSelector) -> bool:
     """Whether `source` has each of the values of the `filter` of `entry`."""
     return all(
         _equals(_read(source, entry, key), value)
@@ -146,7 +146,7 @@ def _passes_filter(source: Any, entry: ObjectProperties) -> bool:
     )
 
 
-def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> bool:
+def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
     of the `include` or `exclude` of a template: it has each of the ids and
     `filter` values an entry gives.
