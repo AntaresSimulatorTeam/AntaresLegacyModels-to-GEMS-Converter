@@ -44,13 +44,8 @@ from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing
     ModelConversionPreprocessor,
 )
 from antares_gems_converter.input_converter.src.logger import Logger
-from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
-    ConversionMode,
-)
-from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
-    ModelConversionPreprocessor,
-)
 from antares_gems_converter.input_converter.src.parsing import (
+    ConversionTemplate,
     ConversionValue,
     ObjectProperties,
     Operation,
@@ -1828,6 +1823,59 @@ class TestConverter:
             "fr_load_gems",
             "fr_thermal_gaz",
         ]
+
+    @staticmethod
+    def _connection_template(connection_to_node_modes: list[str]) -> ConversionTemplate:
+        return ConversionTemplate.model_validate(
+            {
+                "name": "test",
+                "model": "lib.model",
+                "template-parameters": [{"name": "area"}],
+                "components": [
+                    {"id": "${area}_a", "parameters": []},
+                    {"id": "${area}_b", "parameters": []},
+                ],
+                "connections": [
+                    {
+                        "component1": "${area}_a",
+                        "port1": "p",
+                        "component2": "${area}_b",
+                        "port2": "p",
+                        "modes": ["full", "hybrid"],
+                    },
+                    {
+                        "component1": "${area}_a",
+                        "port1": "p",
+                        "component2": "${area}_node",
+                        "port2": "balance_port",
+                        "modes": connection_to_node_modes,
+                    },
+                ],
+            }
+        )
+
+    def test_hybrid_connections_between_components(self, local_study_w_areas: Study):
+        converter = self._init_converter_from_study(
+            local_study_w_areas, model_list=[], mode="hybrid"
+        )
+        system, _ = converter.system_and_scenario_groups(
+            {"test": self._connection_template(["full"])}
+        )
+
+        assert [(c.component1, c.component2) for c in system.connections] == [
+            ("fr_a", "fr_b"),
+            ("it_a", "it_b"),
+        ]
+
+    def test_hybrid_connection_to_missing_component(self, local_study_w_areas: Study):
+        converter = self._init_converter_from_study(
+            local_study_w_areas, model_list=[], mode="hybrid"
+        )
+
+        with pytest.raises(ValueError, match=r"system: \['fr_node', 'it_node'\]"):
+            converter.system_and_scenario_groups(
+                {"test": self._connection_template(["hybrid"])}
+            )
 
     @pytest.mark.parametrize("mode", ["full", "hybrid"])
     @pytest.mark.parametrize("model_name", sorted(MODEL_NAME_TO_FILE_NAME))

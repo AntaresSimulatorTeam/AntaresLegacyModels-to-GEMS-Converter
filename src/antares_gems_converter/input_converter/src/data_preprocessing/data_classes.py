@@ -1,6 +1,6 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class ConversionMode(Enum):
+class ConversionMode(StrEnum):
     HYBRID = "hybrid"
     FULL = "full"
