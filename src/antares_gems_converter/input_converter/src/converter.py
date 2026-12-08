@@ -52,7 +52,9 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     write_scenario_builder_file,
 )
 from antares_gems_converter.input_converter.src.templates import (
+    AREA_TEMPLATE,
     available_templates,
+    is_area_template,
     select_templates,
     study_objects,
 )
@@ -143,7 +145,7 @@ class AntaresStudyConverter:
         self.logger = logger
         # Read now: an invalid user template fails before anything is copied
         self.templates = available_templates(
-            resolve_path(template_folder) if template_folder else None
+            resolve_path(template_folder) if template_folder else None, logger
         )
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
@@ -160,21 +162,39 @@ class AntaresStudyConverter:
                 f"Invalid conversion mode: {mode}, possible values are {[conv_mode.value for conv_mode in ConversionMode]}"
             )
 
-        self.models_to_convert = list(
-            models_to_convert
-            if models_to_convert is not None
-            else [m for m in self.templates if m != "area"]
+        # Selected now: an unknown model name fails before anything is copied
+        self.selected_templates = select_templates(
+            self.templates,
+            (
+                models_to_convert
+                if models_to_convert is not None
+                else [
+                    name
+                    for name, template in self.templates.items()
+                    if not is_area_template(template, self.templates)
+                ]
+            ),
         )
-        if self.mode == ConversionMode.FULL and "area" not in self.models_to_convert:
+        # Area templates are recognised by their model, not their name
+        area_templates = [
+            name
+            for name, template in self.selected_templates.items()
+            if is_area_template(template, self.templates)
+        ]
+        if self.mode == ConversionMode.FULL and not area_templates:
             self.logger.warning(
-                "'area' is not in models_to_convert but conversion mode is 'full': adding it automatically."
+                f"No area template in models_to_convert but conversion mode is "
+                f"'full': adding '{AREA_TEMPLATE}' automatically."
             )
-            self.models_to_convert.append("area")
-        if self.mode == ConversionMode.HYBRID and "area" in self.models_to_convert:
+            self.selected_templates[AREA_TEMPLATE] = self.templates[AREA_TEMPLATE]
+        if self.mode == ConversionMode.HYBRID and area_templates:
             self.logger.warning(
-                "'area' is in models_to_convert but conversion mode is 'hybrid': removing it automatically."
+                f"Area templates {area_templates} are in models_to_convert but "
+                f"conversion mode is 'hybrid': removing them automatically."
             )
-            self.models_to_convert.remove("area")
+            for name in area_templates:
+                del self.selected_templates[name]
+        self.models_to_convert = list(self.selected_templates)
 
         # TODO: The logic is still too complicated, needs more refacto / to understand why thermal preprocessing sometimes needs different paths
         study_input_path = (
@@ -435,11 +455,8 @@ class AntaresStudyConverter:
     def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
         """Load the templates of `models_to_convert` and check them against
         the libraries."""
-        model_conversion_templates = select_templates(
-            self.templates, self.models_to_convert
-        )
-        check_converted_models_are_in_libs(model_conversion_templates, self.lib_paths)
-        return model_conversion_templates
+        check_converted_models_are_in_libs(self.selected_templates, self.lib_paths)
+        return self.selected_templates
 
     def system_and_scenario_groups(
         self,

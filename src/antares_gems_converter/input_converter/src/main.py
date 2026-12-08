@@ -174,12 +174,12 @@ def main() -> None:
         )
 
     raw_model_list = config_parser.get("study", "model_list", fallback="")
-    if not raw_model_list.strip() and config_parser.has_option("hybrid", "model_list"):
-        logger.warning(
-            "'model_list' in the 'hybrid' section is deprecated: move it to the "
+    # Former location: ignoring it would convert every template
+    if config_parser.get("hybrid", "model_list", fallback="").strip():
+        sys.exit(
+            "Aborting: 'model_list' moved from the 'hybrid' section to the "
             "'study' section"
         )
-        raw_model_list = config_parser.get("hybrid", "model_list")
     # No model listed: every template but area (added back in full mode)
     models_to_convert: Optional[list[str]] = [
         model.strip() for model in raw_model_list.split(",") if model.strip()

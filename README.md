@@ -51,7 +51,7 @@ model_list    = thermal, battery
 template_folder = /path/to/my_templates
 ```
 
-Templates are referred to by their `name` (e.g. `st_storage`, `lt_storage`). User templates cannot reuse a built-in name: to adapt one, copy it under a new name (e.g. `thermal_fr`). Their model libraries go in `lib_paths`.
+Templates are referred to by their `name` (e.g. `st_storage`, `lt_storage`). User templates cannot reuse a built-in name: to adapt one, copy it under a new name (e.g. `thermal_fr`). Their model libraries go in `lib_paths`. A template with the model of the built-in `area` template is an area template: in full mode, listing one replaces the built-in `area`; in hybrid mode, area templates are dropped.
 
 Then run the converter:
 

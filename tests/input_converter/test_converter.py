@@ -1756,7 +1756,7 @@ class TestConverter:
     def test_hybrid_data_series_presence(self, tmp_path: Path):
         local_path = Path(__file__).parent / "resources" / LOCAL_PATH
         lib_paths: list = LIB_PATHS
-        model_list: list = "battery"
+        model_list: list = ["battery"]
 
         input_path = tmp_path / "input" / LOCAL_PATH
         output_path = tmp_path / "output" / LOCAL_PATH

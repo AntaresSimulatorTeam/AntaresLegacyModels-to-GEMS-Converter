@@ -316,7 +316,12 @@ BATTERY_ARTEFACTS = {
 }
 
 
-def _converter(tmp_path: Path, mode: str, models: list[str]) -> AntaresStudyConverter:
+def _converter(
+    tmp_path: Path,
+    mode: str,
+    models: list[str],
+    template_folder: Optional[Path] = None,
+) -> AntaresStudyConverter:
     input_path = tmp_path / "input" / BATTERY_STUDY.name
     shutil.copytree(BATTERY_STUDY, input_path)
     return AntaresStudyConverter(
@@ -326,6 +331,7 @@ def _converter(tmp_path: Path, mode: str, models: list[str]) -> AntaresStudyConv
         output_folder=tmp_path / "output",
         lib_paths=LIB_PATHS,
         models_to_convert=models,
+        template_folder=template_folder,
     )
 
 
@@ -450,10 +456,15 @@ def test_study_objects_skip_excluded_and_disabled(
     assert [obj.link for obj in links] == ["fr / it"]
 
 
-def _user_template(folder: Path, name: str, file_name: str = "user.yml") -> None:
-    """Write to `folder` the built-in load template, renamed `name`."""
-    text = (MODEL_TEMPLATE_FOLDER / "load.yml").read_text(encoding="utf-8")
-    (folder / file_name).write_text(text.replace("name: load", f"name: {name}"))
+def _user_template(
+    folder: Path, name: str, file_name: str = "user.yml", built_in: str = "load"
+) -> None:
+    """Write to `folder` the built-in template `built_in`, renamed `name`."""
+    text = (MODEL_TEMPLATE_FOLDER / f"{built_in}.yml").read_text(encoding="utf-8")
+    (folder / file_name).write_text(
+        # The first one only: the template parameter of area.yml is also "area"
+        text.replace(f"name: {built_in}", f"name: {name}", 1)
+    )
 
 
 def test_user_template_converted(fr_load: Study, tmp_path: Path):
@@ -483,3 +494,35 @@ def test_invalid_user_template(tmp_path: Path):
     (tmp_path / "broken.yml").write_text("template:\n  name: broken\n")
     with pytest.raises(ValueError, match="broken.yml"):
         available_templates(tmp_path)
+
+
+def test_user_templates_with_same_name(tmp_path: Path):
+    _user_template(tmp_path, "my_load", "a.yml")
+    _user_template(tmp_path, "my_load", "b.yml")
+    with pytest.raises(ValueError, match=r"a\.yml and .*b\.yml .* 'my_load'"):
+        available_templates(tmp_path)
+
+
+def test_template_folder_warnings(tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    # A .yaml file is not read: the folder has no template
+    _user_template(tmp_path, "my_load", "old.yaml")
+    with caplog.at_level(logging.WARNING):
+        assert "my_load" not in available_templates(tmp_path)
+    assert "['old.yaml']" in caplog.text and "has no conversion template" in caplog.text
+
+
+def test_renamed_model_fails_before_copy(tmp_path: Path):
+    with pytest.raises(ValueError, match="'hydro' is now 'lt_storage'"):
+        _converter(tmp_path, "hybrid", ["hydro"])
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_area_template_recognised_by_model(tmp_path: Path, mode: str):
+    folder = tmp_path / "templates"
+    folder.mkdir()
+    _user_template(folder, "my_area", built_in="area")
+    converter = _converter(tmp_path, mode, ["my_area", "load"], folder)
+    # Full: replaces the built-in area; hybrid: dropped like it
+    expected = ["my_area", "load"] if mode == "full" else ["load"]
+    assert list(converter.load_and_check_templates()) == expected
