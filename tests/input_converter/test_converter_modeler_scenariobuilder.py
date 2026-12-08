@@ -250,7 +250,7 @@ class TestConverterScenarioBuilder:
         sb.hydro.get_area("fr").set_new_scenario([7])
         fr_wind.set_scenario_builder(sb)
 
-        converter = self._init_converter_from_study(fr_wind, model_list=["hydro"])
+        converter = self._init_converter_from_study(fr_wind, model_list=["lt_storage"])
         system, _ = converter.system_and_scenario_groups(
             converter.load_and_check_templates()
         )
@@ -363,7 +363,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["hydro"], mode="hybrid"
+            fr_wind, model_list=["lt_storage"], mode="hybrid"
         )
         converter.process_all()
 
@@ -388,7 +388,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["ror", "hydro"], mode="hybrid"
+            fr_wind, model_list=["ror", "lt_storage"], mode="hybrid"
         )
         converter.process_all()
 
@@ -466,7 +466,7 @@ class TestScenarioBuilderTwoAreas:
         sb.hydro.get_area("ba00").set_new_scenario([1, 2])
         two_area_study.set_scenario_builder(sb)
 
-        converter = self._init_converter(two_area_study, ["hydro"])
+        converter = self._init_converter(two_area_study, ["lt_storage"])
         system, _ = converter.system_and_scenario_groups(
             converter.load_and_check_templates()
         )
@@ -491,7 +491,7 @@ class TestScenarioBuilderTwoAreas:
         sb.hydro.get_area("hr00").set_new_scenario([2, 1, 3])  # years 0→2, 1→1, 2→3
         two_area_study.set_scenario_builder(sb)
 
-        converter = self._init_converter(two_area_study, ["hydro"])
+        converter = self._init_converter(two_area_study, ["lt_storage"])
         system, _ = converter.system_and_scenario_groups(
             converter.load_and_check_templates()
         )
@@ -540,7 +540,7 @@ class TestScenarioBuilderTwoAreas:
         sb.link.get_link("ba00 / hr00").set_new_scenario([1])
         two_area_study.set_scenario_builder(sb)
 
-        converter = self._init_converter(two_area_study, ["hydro", "link"])
+        converter = self._init_converter(two_area_study, ["lt_storage", "link"])
         system, _ = converter.system_and_scenario_groups(
             converter.load_and_check_templates()
         )
@@ -567,7 +567,7 @@ class TestScenarioBuilderTwoAreas:
     # -------------------------------------------------------------------------
 
     def test_no_sb(self, two_area_study):
-        converter = self._init_converter(two_area_study, ["hydro", "link"])
+        converter = self._init_converter(two_area_study, ["lt_storage", "link"])
         system, _ = converter.system_and_scenario_groups(
             converter.load_and_check_templates()
         )
@@ -712,7 +712,7 @@ class TestScenarioGroupRules:
         )
         templates = {
             "thermal": self._template("thermal"),
-            "short-term-storage": self._template("short-term-storage", "sts_group"),
+            "st_storage": self._template("st_storage", "sts_group"),
         }
         converter = self._converter(fr_wind)
         with caplog.at_level(logging.WARNING):

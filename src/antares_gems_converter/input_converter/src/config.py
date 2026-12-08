@@ -9,6 +9,7 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
+from typing import Optional
 
 TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD = {
     "thermal": "get_thermals",
@@ -111,19 +112,10 @@ TEMPLATE_TO_TIMESERIES_FILE_TYPE = {
     "renewable_series": "RENEWABLE_SERIES",
 }
 
-MODEL_NAME_TO_FILE_NAME = {
-    "area": "area.yaml",
-    "battery": "battery.yaml",
-    "link": "link.yaml",
-    "load": "load.yaml",
-    "solar": "solar.yaml",
-    "short-term-storage": "st-storage.yaml",
-    "thermal": "thermal.yaml",
-    "renewable": "renewable.yaml",
-    "wind": "wind.yaml",
-    "misc_gen": "misc_gen.yaml",
-    "hydro": "hydro.yaml",
-    "ror": "ror.yaml",
+# The legacy series (object-properties type, field; None: any field) whose
+# components are skipped when the series are empty or all zeros (e.g. an area
+# with no load). Hydro inflows are not: all-zero inflows are a valid reservoir.
+MATRIX_SOURCES: set[tuple[str, Optional[str]]] = {
+    *((matrix_type, None) for matrix_type in MATRIX_TYPES_TO_GET_METHOD),
+    ("hydro", "ror"),
 }
-
-MATRIX_TYPES = ["load", "solar", "wind", "misc_gen", "ror"]

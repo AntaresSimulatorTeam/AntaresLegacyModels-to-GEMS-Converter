@@ -22,12 +22,12 @@ src/antares_gems_converter/
       converter.py             # AntaresStudyConverter orchestrator:
 - Reads an Antares study (full or hybrid mode)
 - `apply_conversion_template()` applies one template to the study and returns a `SystemFragment` (see "Template loop")
-- `load_and_check_templates()` loads the templates of `models_to_convert` and checks them against the lib files
+- `__init__` selects the templates of `models_to_convert` (template names) among the built-in and user ones (`template_folder`), before copying the study, so an unknown name fails first; `load_and_check_templates()` checks them against the lib files
 - `system_and_scenario_groups(templates)` converts the templates and returns the GEMS system with its scenario groups; it writes no output file other than the data series
 - Full: also converts areas themselves into GEMS components
 - `process_all()` copies the libraries, writes modeler-scenariobuilder.dat, deletes the converted legacy objects (hybrid), dumps output/input/system.yml and writes optim-config.yml
 
-      templates.py - loads the YAML templates; `StudyObject` (a link, area or cluster, with its placeholder substitutions); `study_objects()` yields the objects a template is instantiated for, skipping those it excludes (`is_excluded()`) and the disabled clusters
+      templates.py - finds the YAML templates by their `name` (`available_templates()`: the built-in ones of `model_configuration/`, then those of the user `template_folder`; a user template cannot have the name of a built-in one); `StudyObject` (a link, area or cluster, with its placeholder substitutions); `study_objects()` yields the objects a template is instantiated for, skipping those it excludes (`is_excluded()`) and the disabled clusters
       checks.py - checks the templates against the provided lib files (model ids, and parameter/property ids in both directions)
       scenario_builder.py - reads the legacy scenario builder: `legacy_sb_source()` gives the legacy object a component reads, `read_year_ts()` its entries; reads a user modeler-scenariobuilder.dat (`read_user_scenario_builder()`, `groups_defined_in()`), clears the legacy entries of deleted objects, writes modeler-scenariobuilder.dat (user lines + generated lines)
       deletion.py - hybrid mode: deletes (or blanks) the converted Antares objects from the study copy in-place
@@ -49,8 +49,7 @@ src/antares_gems_converter/
 - `HYDRO_TYPE_TO_SET_METHOD` - maps hydro field names → antares-craft hydro setter methods
 - `BLANKED_LEGACY_OBJECT_TYPES` - legacy object types that hybrid mode blanks instead of deleting; GEMS components replacing them get the `_gems` suffix
 - `TIMESERIES_NAME_TO_METHOD` - maps template timeseries keys → antares-craft getter methods
-- `MODEL_NAME_TO_FILE_NAME` - maps model names → their YAML template filenames
-- `MATRIX_TYPES` - templates whose components are skipped when their time series are empty or all zeros
+- `MATRIX_SOURCES` - legacy series (object type, field) whose components are skipped when they are empty or all zeros
       utils.py - small I/O helpers
 - `resolve_path` - resolves a `Path` to absolute, raises if it doesn't exist
 - `check_file_exists` - returns `True` only if file exists and is non-empty
@@ -73,7 +72,7 @@ src/antares_gems_converter/
         data_classes.py        # ConversionMode enum (FULL, HYBRID)
     data/
       config.ini               # Default INI config template
-      model_configuration/     # YAML conversion templates (one per model type)
+      model_configuration/     # Built-in YAML conversion templates, found by their `name`
   libs/
     antares_historic/
       antares_legacy_models.yml   # GEMS model definitions for Antares legacy components
@@ -103,7 +102,7 @@ dependencies.json                # Antares Simulator version for CI
 
 ### Overview
 
-1. **CLI** (`main.py`) reads an INI config specifying study path, output folder, library paths, and conversion mode.
+1. **CLI** (`main.py`) reads an INI config specifying study path, output folder, library paths, conversion mode and, optionally, the models to convert (`model_list`) and a user template folder (`template_folder`). A non-empty `model_list` in the former `[hybrid]` section aborts the conversion: it would otherwise convert every template.
 2. **AntaresStudyConverter** (`converter.py`) loads the Antares study via `antares-craft`, loads YAML conversion templates, and iterates through each model type.
 3. **Template loop** (`templates.py`, `parsing.py`): each template is instantiated for each link, area or cluster it applies to, its `${area}`, `${thermal}`, `${link}`, etc. placeholders replaced with the object IDs (see below).
 4. **Data extraction** (`preprocessing.py`) reads timeseries and scalar parameters from the study, writes timeseries to TSV files in `data-series/`.
@@ -174,18 +173,18 @@ flowchart TD
 
 ### Two Conversion Modes
 
-- **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections. The `area` model is required and is added automatically to `models_to_convert` if absent (with a warning).
-- **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). The `area` model is incompatible with this mode and is removed automatically from `models_to_convert` if present (with a warning).
+- **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections. An area template is required: the built-in `area` is added automatically to `models_to_convert` if none is listed (with a warning). An area template is one with the model of the built-in `area` template (`is_area_template()`), whatever its name.
+- **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). Area templates are incompatible with this mode and are removed automatically from `models_to_convert` if present (with a warning).
 
 ### Config Registry (`config.py`)
 
-This module is a central lookup table that maps component types to `antares-craft` API methods. All dictionaries (`TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD`, `MATRIX_TYPES_TO_SET_METHOD`, `TIMESERIES_NAME_TO_METHOD`, `MODEL_NAME_TO_FILE_NAME`, etc.) are authoritative — adding a new model type requires entries here.
+This module is a central lookup table that maps component types to `antares-craft` API methods. All dictionaries (`TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD`, `MATRIX_TYPES_TO_SET_METHOD`, `TIMESERIES_NAME_TO_METHOD`, etc.) are authoritative — reading a new kind of legacy object requires entries here. Templates are not registered: they are found by their `name`.
 
 ---
 
 ## YAML Conversion Templates
 
-Templates in `input_converter/data/model_configuration/` define how each Antares component type maps to a GEMS model. Every template follows this structure:
+Templates in `input_converter/data/model_configuration/` (built-in) and in the user `template_folder` define how each Antares component type maps to a GEMS model. `models_to_convert` / `model_list` names them by their `name` (e.g. `st_storage`, `lt_storage`), which must be unique: to adapt a built-in template to a study, copy it to the user folder under another name. Every template follows this structure:
 
 ```yaml
 template:
@@ -453,13 +452,13 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 1. **Template ↔ model parameter and property ids must match, both ways.** Each component of a conversion template declares exactly the parameters and properties of the referenced GEMS model: no unknown id, none missing. `check_converted_models_are_in_libs` (`checks.py`) checks this for the templates in `models_to_convert` and raises a `ValueError` naming the template, component, model and ids. `test_templates_match_library_models` runs it on all templates.
 
-2. **`config.py` is the single source of truth for mappings.** Adding a new model type requires entries in `MODEL_NAME_TO_FILE_NAME`, and possibly `TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD`, `TIMESERIES_NAME_TO_METHOD`, and other mapping dictionaries. Missing entries cause `KeyError` at runtime.
+2. **`config.py` is the single source of truth for mappings.** A new built-in template is a YAML file in `model_configuration/`, found by its `name`; reading a new kind of legacy object may require entries in `TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD`, `TIMESERIES_NAME_TO_METHOD`, and other mapping dictionaries. Missing entries cause `KeyError` at runtime. The converter never branches on a template `name`: what it does depends on the data the template reads (`MATRIX_SOURCES`, legacy SB source) or deletes (`BLANKED_LEGACY_OBJECT_TYPES`), so a user template behaves like a built-in one.
 
 3. **Library YAML files are shared across studies.** `libs/antares_historic/antares_legacy_models.yml` and `libs/reference_models/andromede_v1_models.yml` are referenced by all conversion templates. Edits to model parameters, port definitions, or constraints affect every conversion.
 
 4. **FULL vs HYBRID mode produce different outputs.** FULL mode uses `connections` (port-to-port). HYBRID mode uses `area-connections` and `legacy-objects-to-delete`. Both sections must be kept consistent in templates.
 
-5. **Exclusions are local to their template** (see "Template loop"). Do not add study-specific exclusions to the reference templates.
+5. **Exclusions are local to their template** (see "Template loop"). Do not add study-specific exclusions, or study-specific templates, to the reference templates: they belong in a user `template_folder`.
 
 6. **Timeseries validity check.** `check_timeseries_validity()` rejects empty or all-zero dataframes. If a load/solar/wind area has no data, no component is generated for it. This is intentional — do not "fix" it by removing the check.
 

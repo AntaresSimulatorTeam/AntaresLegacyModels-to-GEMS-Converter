@@ -116,7 +116,7 @@ def test_reservoir_capacity(
         ),
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["hydro"]
+        auto_generated_studies_path, study_name_base, ["lt_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
@@ -158,7 +158,7 @@ def test_pumping_efficiency(
         ),
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["hydro"]
+        auto_generated_studies_path, study_name_base, ["lt_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
@@ -202,7 +202,7 @@ def test_overflow_cost(
         inflows=pd.DataFrame(np.ones((365, 1)) * 100000),
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["hydro"]
+        auto_generated_studies_path, study_name_base, ["lt_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
@@ -249,7 +249,7 @@ def test_nominal_generation_and_pumping_capacity(
         maxpower=maxpower,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["hydro"]
+        auto_generated_studies_path, study_name_base, ["lt_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
@@ -301,7 +301,7 @@ def test_minimum_generation(
         inflows=inflow_ts,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["hydro"]
+        auto_generated_studies_path, study_name_base, ["lt_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
@@ -353,7 +353,7 @@ def test_inflows(
         inflows=base_ts,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["hydro"]
+        auto_generated_studies_path, study_name_base, ["lt_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER
