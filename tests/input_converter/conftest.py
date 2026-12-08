@@ -12,6 +12,7 @@
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
+import numpy as np
 import pandas as pd
 import pytest
 from antares.craft.model.area import Area, AreaProperties
@@ -136,6 +137,11 @@ def create_dataframe_from_constant(
     return pd.DataFrame(data)
 
 
+def create_varying_dataframe(lines: int = 8760) -> pd.DataFrame:
+    """A single non-constant series (1 to 2), written to a .tsv file, not as a scalar."""
+    return pd.DataFrame(np.linspace(1, 2, lines))
+
+
 @pytest.fixture
 def local_study_w_areas(local_study) -> Study:
     """
@@ -156,13 +162,17 @@ def local_study_w_links(local_study_w_areas) -> Study:
     """
     Create an empty study
     Create 2 areas with custom area properties
-    Create another area and 3 links
+    Create another area and 3 links, with varying capacities
     """
     local_study_w_areas.create_area("at")
     links_to_create = ["fr_at", "at_it", "fr_it"]
     for link in links_to_create:
         area_from, area_to = link.split("_")
-        local_study_w_areas.create_link(area_from=area_from, area_to=area_to)
+        created_link = local_study_w_areas.create_link(
+            area_from=area_from, area_to=area_to
+        )
+        created_link.set_capacity_direct(create_varying_dataframe())
+        created_link.set_capacity_indirect(create_varying_dataframe())
 
     return local_study_w_areas
 
@@ -249,12 +259,13 @@ def local_study_with_st_storage(
     Create another area and 3 links
     Create a thermal cluster
     Create a renewable cluster
-    Create a short term storage
+    Create a short term storage, with a varying injection modulation
     """
     storage_name = "storage_1"
-    local_study_with_renewable.get_areas()["fr"].create_st_storage(
+    storage = local_study_with_renewable.get_areas()["fr"].create_st_storage(
         storage_name, properties=default_storage_cluster_properties
     )
+    storage.set_pmax_injection(create_varying_dataframe() / 2)
     return local_study_with_renewable
 
 
