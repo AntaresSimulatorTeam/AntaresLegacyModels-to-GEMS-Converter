@@ -110,7 +110,7 @@ def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> boo
     property values an entry gives.
 
     An area entry also matches its clusters and the links it is an end of (its
-    properties are checked at load to be only in area templates). In a cluster
+    filter is checked at load to be only in area templates). In a cluster
     entry, ${area} stands for the area of the cluster.
     """
     for entry in entries:
@@ -136,7 +136,7 @@ def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> boo
                     or properties.cluster.replace("${area}", area) == obj.cluster
                 )
             )
-        if ids_match and _has_properties(obj.properties, properties.properties):
+        if ids_match and _has_properties(obj.properties, properties.filter):
             return True
     return False
 

@@ -124,7 +124,7 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
         # include is checked the same way
         ("include", {"type": "area", "area": "fr", "cluster": "fr_batteries_inj"}),
         # Misspelt property
-        ("exclude", {"type": "thermal", "properties": {"mustrun": True}}),
+        ("exclude", {"type": "thermal", "filter": {"mustrun": True}}),
     ],
 )
 def test_invalid_entry(key: str, object_properties: dict):
@@ -187,8 +187,8 @@ FR_Z_LINK_EXCLUSION = {"type": "link", "link": "fr / z_batteries"}
         (
             "exclude",
             {"name": "area", "cluster-type": "thermal"},
-            {"type": "area", "properties": {"adequacy_patch_mode": "inside"}},
-            "only thermal entries can set properties",
+            {"type": "area", "filter": {"adequacy_patch_mode": "inside"}},
+            "only thermal entries can set filter",
         ),
     ],
 )
@@ -552,11 +552,11 @@ def test_exclude_applies_after_include(study_w_clusters: Study):
     assert _selected(thermal, study_w_clusters) == [("fr", "gaz"), ("fr", "it_gaz")]
 
 
-def _properties_entry(type_: str, properties: dict, **fields: str) -> dict:
-    """An entry of `include` or `exclude` filtering on `properties`."""
+def _filter_entry(type_: str, filter_: dict, **fields: str) -> dict:
+    """An entry of `include` or `exclude` with a `filter`."""
     filtered = entry(type_, **fields)
-    filtered["id"] += "_" + "_".join(properties)
-    filtered["object-properties"]["properties"] = properties
+    filtered["id"] += "_" + "_".join(filter_)
+    filtered["object-properties"]["filter"] = filter_
     return filtered
 
 
@@ -567,11 +567,11 @@ def test_selection_by_cluster_properties(study_w_clusters: Study):
         "nuke", ThermalClusterProperties(group="nuclear")
     )
     # Strings compared case-insensitively
-    nuclear = _properties_entry("thermal", {"group": "NUCLEAR"})
+    nuclear = _filter_entry("thermal", {"group": "NUCLEAR"})
     thermal = _with_include("thermal", nuclear)
     assert _selected(thermal, study_w_clusters) == [("fr", "epr"), ("it", "nuke")]
     # Narrowed down to an area
-    fr_nuclear = _properties_entry("thermal", {"group": "nuclear"}, area="fr")
+    fr_nuclear = _filter_entry("thermal", {"group": "nuclear"}, area="fr")
     thermal = _with_include("thermal", fr_nuclear)
     assert _selected(thermal, study_w_clusters) == [("fr", "epr")]
 
@@ -584,9 +584,9 @@ def test_selection_by_area_and_link_properties(study_w_clusters: Study):
         LinkPropertiesUpdate(asset_type=AssetType.DC)
     )
     # Enums compared by value
-    inside = _properties_entry("area", {"adequacy_patch_mode": "inside"})
+    inside = _filter_entry("area", {"adequacy_patch_mode": "inside"})
     assert _selected(_with_include("load", inside), study_w_clusters) == ["it"]
-    dc = _properties_entry("link", {"asset_type": "dc"})
+    dc = _filter_entry("link", {"asset_type": "dc"})
     assert _selected(_with_include("link", dc), study_w_clusters) == ["at / fr"]
 
 

@@ -42,7 +42,7 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
-# Fields an entry of include or exclude can set besides properties, by type
+# Fields an entry of include or exclude can set besides filter, by type
 # (area and cluster for a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
@@ -70,7 +70,7 @@ class ObjectProperties(ModifiedBaseModel):
     field: Optional[str] = None
     # include and exclude entries only: the values of the antares-craft
     # properties of the objects matched, e.g. {must_run: true}
-    properties: Optional[dict[str, Union[bool, float, str]]] = None
+    filter: Optional[dict[str, Union[bool, float, str]]] = None
 
 
 class Operation(ModifiedBaseModel):
@@ -299,7 +299,7 @@ class ConversionTemplate(TemplateBody):
             # meant: {type: area, area: fr, cluster: c} matches the whole area fr
             fields = (
                 *ENTRY_FIELDS.get(properties.type, ("area", "cluster")),
-                "properties",
+                "filter",
             )
             given = set(set_fields) - {"type"}
             if (
@@ -315,7 +315,7 @@ class ConversionTemplate(TemplateBody):
             # A misspelt property name would match nothing
             properties_class = OBJECT_KIND_TO_PROPERTIES_CLASS[properties.type]
             known = {f.name for f in dataclass_fields(properties_class)}
-            if unknown := sorted(set(properties.properties or {}) - known):
+            if unknown := sorted(set(properties.filter or {}) - known):
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, unknown "
                     f"{properties.type} properties {unknown}"
@@ -329,13 +329,13 @@ class ConversionTemplate(TemplateBody):
                     f"template is instantiated for each {self.for_each}: only "
                     f"{' and '.join(allowed)} entries apply"
                 )
-            # properties are those of the objects the template is instantiated
-            # for: an area entry cannot filter clusters or links on its area's
-            if properties.properties is not None and properties.type != self.for_each:
+            # filter applies to the objects the template is instantiated for:
+            # an area entry cannot filter clusters or links on its area's
+            if properties.filter is not None and properties.type != self.for_each:
                 raise ValueError(
                     f"Template '{self.name}': {label} never matches, the "
                     f"template is instantiated for each {self.for_each}: only "
-                    f"{self.for_each} entries can set properties"
+                    f"{self.for_each} entries can set filter"
                 )
             # ${area} is the only placeholder, substituted in a cluster entry
             # only: {type: area, area: ${area}} matches no area
