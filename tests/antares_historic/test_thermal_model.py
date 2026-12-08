@@ -879,12 +879,15 @@ def test_must_run(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    # More expensive than the other clusters: generates only because it is must-run
+    # More expensive than the other clusters: generates only because it is must-run.
+    # Spinning and min stable power each set the generation, depending on availability
     marg_cluster_properties = ThermalClusterProperties(
         nominal_capacity=100,
         unit_count=2,
         marginal_cost=50,
         market_bid_cost=50,
+        spinning=10,
+        min_stable_power=60,
         must_run=True,
         group=ThermalClusterGroup.NUCLEAR,
     )

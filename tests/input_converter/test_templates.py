@@ -29,7 +29,7 @@ from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
     ConversionTemplate,
     ObjectKind,
-    ReferencedLegacyObjects,
+    SelectionEntry,
 )
 from antares_gems_converter.input_converter.src.scenario_builder import read_year_ts
 from antares_gems_converter.input_converter.src.templates import (
@@ -125,6 +125,8 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
         ("include", {"type": "area", "area": "fr", "cluster": "fr_batteries_inj"}),
         # Misspelt property
         ("exclude", {"type": "thermal", "filter": {"mustrun": True}}),
+        # Empty filter: it would match every cluster
+        ("exclude", {"type": "thermal", "filter": {}}),
     ],
 )
 def test_invalid_entry(key: str, object_properties: dict):
@@ -291,8 +293,8 @@ def test_read_year_ts_by_kind(fr_wind: Study):
     assert read_year_ts(None, "wind", FR) is None
 
 
-def _entries(*entries: dict) -> list[ReferencedLegacyObjects]:
-    return [ReferencedLegacyObjects.model_validate(e) for e in entries]
+def _entries(*entries: dict) -> list[SelectionEntry]:
+    return [SelectionEntry.model_validate(e) for e in entries]
 
 
 def test_battery_exclusions():

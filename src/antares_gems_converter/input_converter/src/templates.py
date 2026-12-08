@@ -28,7 +28,7 @@ from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
-    ReferencedLegacyObjects,
+    SelectionEntry,
     parse_conversion_template,
 )
 
@@ -104,7 +104,7 @@ def _has_properties(
     return True
 
 
-def matches(obj: StudyObject, entries: Sequence[ReferencedLegacyObjects]) -> bool:
+def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
     of the `include` or `exclude` of a template: it has each of the ids and
     property values an entry gives.

@@ -379,6 +379,7 @@ The rules are in "Template loop" above; these examples go from simple to complex
 {type: area, area: "${area}"}             # ${area} is only substituted in a cluster exclusion
 {type: area}                              # no field but type: it would match every area
 {type: thermal, filter: {mustrun: true}}  # not a ThermalClusterProperties field
+{type: thermal, filter: {}}               # empty filter: it would match every cluster
 {type: area, filter: {adequacy_patch_mode: inside}}  # in a thermal template: area properties do not filter clusters
 ```
 

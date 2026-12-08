@@ -12,7 +12,7 @@
 library:
   id: antares_legacy_models
   description: Antares historic model library
-  version: "2.5.0"
+  version: "2.6.0"
   taxonomy: antares_legacy_taxonomy
 
   port-types:
@@ -430,7 +430,7 @@ library:
           expression: generation_cost * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
         - id: actual_num_units_on
           expression: ceil(available_power / max_power_per_unit)
-        - id: non_prop_cost
+        - id: non_prop_cost # At t=0, [t-1] is the last hour of the same week, while legacy Antares uses the previous hour of the year: only the reported startup cost differs.
           expression: startup_cost * max(0, ceil(available_power / max_power_per_unit) - (ceil(available_power / max_power_per_unit))[t-1]) + fixed_cost * ceil(available_power / max_power_per_unit)
         - id: profit
           expression: (sum_connections(balance_port.price) - generation_cost) * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))

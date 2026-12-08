@@ -68,8 +68,13 @@ class ObjectProperties(ModifiedBaseModel):
     cluster: Optional[str] = None
     binding_constraint_id: Optional[str] = None
     field: Optional[str] = None
-    # include and exclude entries only: the values of the antares-craft
-    # properties of the objects matched, e.g. {must_run: true}
+
+
+class ObjectSelector(ObjectProperties):
+    """The objects an include or exclude entry matches."""
+
+    # The values of the antares-craft properties of the objects matched,
+    # e.g. {must_run: true}
     filter: Optional[dict[str, Union[bool, float, str]]] = None
 
 
@@ -179,6 +184,13 @@ class ReferencedLegacyObjects(ModifiedBaseModel):
     object_properties: ObjectProperties
 
 
+class SelectionEntry(ModifiedBaseModel):
+    """An entry of include or exclude."""
+
+    id: str
+    object_properties: ObjectSelector
+
+
 class AreaConnectionConversionConfig(ModifiedBaseModel):
     component: str
     port: str
@@ -196,8 +208,8 @@ class TemplateParameter(ModifiedBaseModel):
     name: str
     description: Optional[str] = None
     cluster_type: Optional[str] = None
-    include: Optional[list[ReferencedLegacyObjects]] = None
-    exclude: Optional[list[ReferencedLegacyObjects]] = None
+    include: Optional[list[SelectionEntry]] = None
+    exclude: Optional[list[SelectionEntry]] = None
 
 
 class TemplateBody(ModifiedBaseModel):
@@ -287,7 +299,7 @@ class ConversionTemplate(TemplateBody):
         self._check_entries("exclude", parameter.exclude or [])
         return self
 
-    def _check_entries(self, key: str, entries: list[ReferencedLegacyObjects]) -> None:
+    def _check_entries(self, key: str, entries: list[SelectionEntry]) -> None:
         """Check the entries of `include` or `exclude` (`key`): each must be
         able to match an object the template is instantiated for (see
         `templates.matches`)."""
@@ -311,6 +323,12 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': invalid {label}, its type must be "
                     f"one of {', '.join(ObjectKind)} and it must set only "
                     f"some of {', '.join(fields)}"
+                )
+            # filter: {} would match every object of the type
+            if properties.filter == {}:
+                raise ValueError(
+                    f"Template '{self.name}': invalid {label}, filter must not "
+                    f"be empty"
                 )
             # A misspelt property name would match nothing
             properties_class = OBJECT_KIND_TO_PROPERTIES_CLASS[properties.type]
