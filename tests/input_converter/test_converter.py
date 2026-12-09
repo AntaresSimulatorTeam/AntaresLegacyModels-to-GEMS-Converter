@@ -1016,7 +1016,7 @@ class TestConverter:
             expected_data = parse_yaml_system(system_file)
 
         input_path = tmp_path / "input" / LOCAL_PATH
-        output_path = tmp_path / "output" / LOCAL_PATH
+        output_path = tmp_path / "output"
         shutil.copytree(local_path, input_path)
 
         # This test is on apply_conversion_template, no need to pass a model_list to the converter constructor
@@ -1733,7 +1733,7 @@ class TestConverter:
             expected_data = parse_yaml_system(system_file)
 
         input_path = tmp_path / "input" / LOCAL_PATH
-        output_path = tmp_path / "output" / LOCAL_PATH
+        output_path = tmp_path / "output"
         shutil.copytree(local_path, input_path)
 
         # This test is on apply_conversion_template, no need to pass a model_list to the converter constructor
@@ -1764,7 +1764,7 @@ class TestConverter:
         model_list: list = "battery"
 
         input_path = tmp_path / "input" / LOCAL_PATH
-        output_path = tmp_path / "output" / LOCAL_PATH
+        output_path = tmp_path / "output"
         shutil.copytree(local_path, input_path)
 
         converter = self._init_converter_from_path(
@@ -1825,7 +1825,7 @@ class TestConverter:
         model_list: list = ["battery"]
 
         input_path = tmp_path / "input" / LOCAL_PATH
-        output_path = tmp_path / "output" / LOCAL_PATH
+        output_path = tmp_path / "output"
         shutil.copytree(local_path, input_path)
 
         converter = self._init_converter_from_path(
@@ -2004,7 +2004,7 @@ class TestConverter:
 
         converter = self._init_converter_from_path(
             input_path,
-            tmp_path / "output" / LOCAL_PATH,
+            tmp_path / "output",
             mode,
             MODEL_LIST_WITH_BASE,
             ["battery"],
@@ -2022,7 +2022,7 @@ class TestConverter:
 
         converter = self._init_converter_from_path(
             input_path,
-            tmp_path / "output" / LOCAL_PATH,
+            tmp_path / "output",
             "hybrid",
             MODEL_LIST_WITH_BASE,
             ["battery"],
@@ -2043,7 +2043,7 @@ class TestConverter:
 
         converter = self._init_converter_from_path(
             input_path,
-            tmp_path / "output" / LOCAL_PATH,
+            tmp_path / "output",
             mode,
             MODEL_LIST_WITH_BASE,
             ["battery"],
