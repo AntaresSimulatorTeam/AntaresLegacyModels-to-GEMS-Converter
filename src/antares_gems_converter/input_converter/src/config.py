@@ -36,6 +36,10 @@ MATRIX_TYPES_TO_SET_METHOD = {
     "wind": "set_wind",
     "misc_gen": "set_misc_gen",
 }
+# The blanked matrix types whose legacy SB entries hybrid mode clears, each
+# named as its legacy SB attribute. Misc gen has no entry, and antares-craft
+# clears the entries of the clusters and links it deletes.
+BLANKED_SB_TYPES: set[str] = {"load", "solar", "wind"}
 
 HYDRO_TYPE_TO_SET_METHOD = {
     "ror": "set_ror_series",
