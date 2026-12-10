@@ -240,6 +240,18 @@ def test_unknown_placeholder(template_parameter: dict, component_id: str):
         _template([template_parameter], components=components)
 
 
+def test_scenario_dependent_parameters_need_a_group():
+    data = load_conversion_template("wind").model_dump(exclude_unset=True)
+    del data["components"][0]["scenario_group"]
+    with pytest.raises(
+        ValueError, match="'.*_wind'.*\\['available_power'\\].*scenario-group"
+    ):
+        ConversionTemplate.model_validate(data)
+    # No scenario-dependent parameter: no group needed
+    data["components"][0]["parameters"][2]["scenario_dependent"] = False
+    ConversionTemplate.model_validate(data)
+
+
 def test_unknown_link_attribute():
     component2 = "${link}.area_frm_id._node"
     connection = {

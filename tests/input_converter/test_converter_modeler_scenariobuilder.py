@@ -904,9 +904,7 @@ class TestScenarioGroupRules:
         ] = "misc_gen"
         return ConversionTemplate.model_validate(data)
 
-    def test_no_group_one_warning_per_template(
-        self, fr_wind: Study, caplog: pytest.LogCaptureFixture
-    ):
+    def test_group_without_source(self, fr_wind: Study, tmp_path: Path):
         fr_wind.get_areas()["fr"].create_thermal_cluster(
             "coal", ThermalClusterProperties()
         )
@@ -914,21 +912,26 @@ class TestScenarioGroupRules:
             # A single series, whatever the legacy SB: scenario-independent
             "area": self._template("area", "node_${area}_group"),
             "thermal": self._template("thermal"),
-            # Several series, but no legacy object with a legacy SB entry
-            "load": self._misc_gen_load(fr_wind),
         }
-        converter = self._converter(fr_wind)
-        with caplog.at_level(logging.WARNING):
-            system, groups = converter.system_and_scenario_groups(templates)
-        assert all(c.scenario_group is None for c in system.components)
+        system, groups = self._converter(fr_wind).system_and_scenario_groups(templates)
         assert groups == {}
-        warnings = [
-            r.message for r in caplog.records if "no scenario group" in r.message
+        assert all(c.scenario_group is None for c in system.components)
+        assert not any(
+            p.scenario_dependent for c in system.components for p in c.parameters
+        )
+        # Several series, but no legacy object with a legacy SB entry: only the
+        # user file can give the group
+        templates["load"] = self._misc_gen_load(fr_wind)
+        with pytest.raises(ValueError, match="'fr_load'.*'load_fr_group'.*user file"):
+            self._converter(fr_wind).system_and_scenario_groups(templates)
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("load_fr_group, 0 = 3")
+        system, _ = self._converter(fr_wind, sb_file).system_and_scenario_groups(
+            templates
+        )
+        assert [c.scenario_group for c in system.components if c.id == "fr_load"] == [
+            "load_fr_group"
         ]
-        assert len(warnings) == 1 and "fr_load" in warnings[0]
-        single = [c for c in system.components if c.id != "fr_load"]
-        assert len(single) == 5  # 3 nodes, 2 thermal clusters
-        assert not any(p.scenario_dependent for c in single for p in c.parameters)
 
     def test_skipped_component_gets_no_group(self, fr_wind: Study):
         # All-zero wind series: the component is skipped, its group not read

@@ -220,15 +220,13 @@ class AntaresStudyConverter:
         id_suffix: str,
         mp: ModelConversionPreprocessor,
         fragment: SystemFragment,
-    ) -> list[str]:
-        """Add to `fragment` what `instance` converts its study object to, and
-        return the components whose scenario-group was dropped.
+    ) -> None:
+        """Add to `fragment` what `instance` converts its study object to.
 
         Components of a matrix type whose time series are empty or all zeros
         are skipped, with their connections.
         """
         skipped_components: set[str] = set()
-        ungrouped: list[str] = []
         for comp in instance.components:
             if instance.name in MATRIX_TYPES and not all(
                 mp.check_timeseries_validity(param.value) for param in comp.parameters
@@ -242,8 +240,6 @@ class AntaresStudyConverter:
                 scenario_group, year_ts, scenario_independent = self._scenario_group(
                     instance.name, comp, group, mp
                 )
-                if scenario_group is None and not scenario_independent:
-                    ungrouped.append(comp.id)
             fragment.components.append(
                 self._component_schema(
                     comp,
@@ -291,7 +287,6 @@ class AntaresStudyConverter:
                         port2=connection.port2,
                     )
                 )
-        return ungrouped
 
     def _legacy_sb(self) -> ScenarioBuilder:
         """The legacy SB, read when a group first needs it, so that a user
@@ -319,8 +314,8 @@ class AntaresStudyConverter:
            made scenario-independent, whatever the legacy SB entries.
         3. Otherwise the years are the legacy SB entries of the legacy
            objects `comp` reads (see `legacy_sb_sources`), which must be the
-           same for all of them and cover every MC year (see `year_ts`);
-           there is no group if it reads none.
+           same for all of them and cover every MC year (see `year_ts`).
+           If it reads none, nothing gives the group: a ValueError.
         """
         if group in self.user_scenario_groups:
             return group, None, False
@@ -340,7 +335,12 @@ class AntaresStudyConverter:
         if num_series <= 1:
             return None, None, True
         if not entries:
-            return None, None, False
+            raise ValueError(
+                f"Template '{template_name}', component '{comp.id}': scenario "
+                f"group '{group}' is not in the user modeler-scenariobuilder.dat, "
+                f"and its {num_series} series have no legacy scenario builder "
+                f"entry to fill it: define it in the user file"
+            )
         if len({tuple(e) for e in entries.values()}) > 1:
             raise ValueError(
                 f"Template '{template_name}', component '{comp.id}': its "
@@ -424,13 +424,12 @@ class AntaresStudyConverter:
             self.study, self.mode, self.output_folder
         )
         id_suffix = self._component_id_suffix(conversion_template)
-        ungrouped: list[str] = []
         try:
             for study_object in study_objects(
                 conversion_template, self.study, self.areas, self.logger
             ):
                 instance = conversion_template.instantiate(study_object.substitutions())
-                ungrouped += self._convert_instance(
+                self._convert_instance(
                     instance, id_suffix, model_preprocessor, fragment
                 )
         except (KeyError, FileNotFoundError) as e:
@@ -451,13 +450,6 @@ class AntaresStudyConverter:
                 f"Template '{conversion_template.name}': scenario groups of "
                 f"components {from_user} from {self.modeler_scenario_builder_file}, "
                 f"legacy scenario builder not read"
-            )
-        if ungrouped:
-            self.logger.warning(
-                f"Template '{conversion_template.name}': no scenario group for "
-                f"components {ungrouped}: no user modeler-scenariobuilder.dat "
-                f"defines it, and they read no legacy object with a legacy "
-                f"scenario builder entry"
             )
         return fragment
 
