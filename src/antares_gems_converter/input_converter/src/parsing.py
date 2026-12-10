@@ -27,6 +27,9 @@ from antares_gems_converter.input_converter.src.config import (
     is_area_datum,
     is_series_key,
 )
+from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
+    ConversionMode,
+)
 
 
 class ObjectKind(StrEnum):
@@ -219,6 +222,8 @@ class PortConnectionConversionConfig(ModifiedBaseModel):
     port1: str
     component2: str
     port2: str
+    # Modes the connection is kept in; area connections are hybrid only
+    modes: list[ConversionMode] = Field(default_factory=lambda: [ConversionMode.FULL])
 
 
 class TemplateParameter(ModifiedBaseModel):

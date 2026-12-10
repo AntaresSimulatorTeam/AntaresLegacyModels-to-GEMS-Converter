@@ -126,8 +126,8 @@ flowchart TD
             subgraph conv["_convert_instance()"]
                 direction TB
                 comps["components + .tsv series<br/>no SB entry: ValueError if several series,<br/>else parameters scenario-independent<br/>matrix components with empty or<br/>all-zero series skipped"]
-                full["<b>Full mode</b><br/>port connections, minus those<br/>touching a skipped component"]
-                hybrid["<b>Hybrid mode</b><br/>area connections, minus those of a<br/>skipped component<br/>+ legacy objects to delete"]
+                full["<b>Full mode</b><br/>port connections marked full, minus those<br/>touching a skipped component"]
+                hybrid["<b>Hybrid mode</b><br/>area connections and port connections<br/>marked hybrid, minus those of a<br/>skipped component<br/>+ legacy objects to delete"]
                 comps --> full
                 comps --> hybrid
             end
@@ -137,7 +137,7 @@ flowchart TD
         perObject -.-> err
     end
 
-    merge["<b>Merge the fragments</b><br/>duplicate component ids: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
+    merge["<b>Merge the fragments</b><br/>duplicate component ids: ValueError<br/>hybrid: connection to a missing component: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
     out["<b>Output</b><br/>modeler-scenariobuilder.dat, if scenario groups exist and no user file<br/>delete_legacy_objects(), hybrid only<br/>input/system.yml<br/>optim-config.yml, unless one exists"]
 
     setup --> load --> sb --> perTemplate --> merge --> out
@@ -182,7 +182,7 @@ Reading the legacy SB, the template loop and the merge run in `system_and_scenar
 ### Two Conversion Modes
 
 - **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections. The `area` model is required and is added automatically to `models_to_convert` if absent (with a warning).
-- **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). The `area` model is incompatible with this mode and is removed automatically from `models_to_convert` if present (with a warning).
+- **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). The `area` model is incompatible with this mode and is removed automatically from `models_to_convert` if present (with a warning). Port connections are kept only when marked `modes: [..., hybrid]` (e.g. between two GEMS components); one to a component absent from the system (such as `${area}_node`) raises a `ValueError`.
 
 ### Config Registry (`config.py`)
 
@@ -234,7 +234,12 @@ template:
               cluster: ${thermal}
               field: <antares_craft_field> # scalar field; result is converted to string
 
-  connections: [...]          # FULL mode: port-to-port
+  connections:                # port-to-port
+    - component1: ...
+      port1: ...
+      component2: ...
+      port2: ...
+      modes: [full, hybrid]     # optional, default [full]: modes the connection is kept in
   area-connections: [...]     # HYBRID mode: port-to-area
   legacy-objects-to-delete: [...]  # HYBRID mode: objects to remove from copied study
 ```
@@ -520,7 +525,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 3. **Library YAML files are shared across studies.** `libs/antares_historic/antares_legacy_models.yml` and `libs/reference_models/andromede_v1_models.yml` are referenced by all conversion templates. Edits to model parameters, port definitions, or constraints affect every conversion.
 
-4. **FULL vs HYBRID mode produce different outputs.** FULL mode uses `connections` (port-to-port). HYBRID mode uses `area-connections` and `legacy-objects-to-delete`. Both sections must be kept consistent in templates.
+4. **FULL vs HYBRID mode produce different outputs.** FULL mode uses `connections` (port-to-port). HYBRID mode uses `area-connections`, `legacy-objects-to-delete` and the `connections` whose `modes` include `hybrid` (default `[full]`: connections to `${area}_node` must stay full-only). Both sections must be kept consistent in templates.
 
 5. **Exclusions are local to their template** (see "Template loop"). Do not add study-specific exclusions to the reference templates.
 

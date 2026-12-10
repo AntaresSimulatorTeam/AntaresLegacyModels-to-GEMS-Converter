@@ -239,20 +239,21 @@ class AntaresStudyConverter:
             fragment.legacy_objects.extend(
                 item.object_properties for item in instance.legacy_objects_to_delete
             )
-        else:
-            for connection in instance.connections:
-                fragment.connections.append(
-                    PortConnectionsSchema(
-                        component1=self._output_component_id(
-                            connection.component1, id_suffix
-                        ),
-                        port1=connection.port1,
-                        component2=self._output_component_id(
-                            connection.component2, id_suffix
-                        ),
-                        port2=connection.port2,
-                    )
+        for connection in instance.connections:
+            if self.mode not in connection.modes:
+                continue
+            fragment.connections.append(
+                PortConnectionsSchema(
+                    component1=self._output_component_id(
+                        connection.component1, id_suffix
+                    ),
+                    port1=connection.port1,
+                    component2=self._output_component_id(
+                        connection.component2, id_suffix
+                    ),
+                    port2=connection.port2,
                 )
+            )
 
     def _component_schema(
         self,
@@ -401,6 +402,20 @@ class AntaresStudyConverter:
             )
 
         if self.mode == ConversionMode.HYBRID:
+            # No area node in hybrid mode: a connection marked for hybrid must
+            # join two converted components
+            missing = sorted(
+                {
+                    id_
+                    for connection in converted.connections
+                    for id_ in (connection.component1, connection.component2)
+                }
+                - component_ids.keys()
+            )
+            if missing:
+                raise ValueError(
+                    f"Connections to components not in the converted system: {missing}"
+                )
             system = HybridSystemSchema(
                 id=self.study.name,
                 components=converted.components,
