@@ -51,6 +51,7 @@ from tests.input_converter.conftest import (
     create_dataframe_from_constant,
     entry,
     exclude_battery_artefacts,
+    make_template,
     with_entries,
 )
 
@@ -95,31 +96,19 @@ def test_for_each(model: str, kind: ObjectKind):
     assert load_conversion_template(model).for_each == kind
 
 
-def _template(template_parameters: list[dict], **body: list) -> ConversionTemplate:
-    return ConversionTemplate.model_validate(
-        {
-            "name": "test",
-            "model": "lib.model",
-            "template-parameters": template_parameters,
-            "components": [{"id": "c", "parameters": []}],
-            **body,
-        }
-    )
-
-
 @pytest.mark.parametrize(
     "template_parameters, error",
     [
         ([], "exactly one template parameter, got 0"),
         ([{"name": "area"}, {"name": "link"}], "exactly one template parameter, got 2"),
-        ([{"name": "zone"}], "named 'area' or 'link'"),
+        ([{"name": "zone"}], "named 'area', 'link' or 'binding_constraint'"),
         ([{"name": "area", "cluster-type": "hydro"}], "cluster-type must be one of"),
         ([{"name": "link", "cluster-type": "thermal"}], "cluster-type must be one of"),
     ],
 )
 def test_invalid_template_parameters(template_parameters: list[dict], error: str):
     with pytest.raises(ValueError, match=error):
-        _template(template_parameters)
+        make_template(template_parameters)
 
 
 @pytest.mark.parametrize(
@@ -146,7 +135,7 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
 def test_invalid_entry(key: str, object_properties: dict):
     entries = [{"id": "e", "object-properties": object_properties}]
     with pytest.raises(ValueError, match=f"invalid {key} entry 'e'"):
-        _template([{"name": "area", key: entries}])
+        make_template([{"name": "area", key: entries}])
 
 
 INJECTION_CLUSTER = {"type": "thermal", "area": "${area}", "cluster": "${area}_inj"}
@@ -213,7 +202,7 @@ def test_entry_that_never_matches(
 ):
     entries = [{"id": "e", "object-properties": object_properties}]
     with pytest.raises(ValueError, match=f"{key} entry .*{error}"):
-        _template([{**template_parameter, key: entries}])
+        make_template([{**template_parameter, key: entries}])
 
 
 @pytest.mark.parametrize(
@@ -236,9 +225,9 @@ def test_entry_that_never_matches(
 )
 def test_entry_that_can_match(template_parameter: dict, object_properties: dict):
     entries = [{"id": "e", "object-properties": object_properties}]
-    template = _template([{**template_parameter, "include": entries}])
+    template = make_template([{**template_parameter, "include": entries}])
     assert template.parameter.include and len(template.parameter.include) == 1
-    template = _template([{**template_parameter, "exclude": entries}])
+    template = make_template([{**template_parameter, "exclude": entries}])
     assert template.parameter.exclude and len(template.parameter.exclude) == 1
 
 
@@ -246,9 +235,9 @@ def test_entry_that_can_match(template_parameter: dict, object_properties: dict)
 def test_empty_include(include: Optional[list]):
     # `include:` with its entries commented out is null
     with pytest.raises(ValueError, match="include must not be empty"):
-        _template([{"name": "area", "include": include}])
+        make_template([{"name": "area", "include": include}])
     # Without include, every object
-    assert _template([{"name": "area"}]).parameter.include is None
+    assert make_template([{"name": "area"}]).parameter.include is None
 
 
 @pytest.mark.parametrize(
@@ -264,7 +253,7 @@ def test_unknown_placeholder(template_parameter: dict, component_id: str):
     # Rejected at load, not when the template is instantiated
     components = [{"id": component_id, "parameters": []}]
     with pytest.raises(ValueError, match="unknown placeholder"):
-        _template([template_parameter], components=components)
+        make_template([template_parameter], components=components)
 
 
 def test_unknown_link_attribute():
@@ -276,7 +265,7 @@ def test_unknown_link_attribute():
         "port2": "p",
     }
     with pytest.raises(ValueError, match="unknown link attribute"):
-        _template([{"name": "link"}], connections=[connection])
+        make_template([{"name": "link"}], connections=[connection])
 
 
 def test_study_object_substitutions():
@@ -450,7 +439,7 @@ def test_instantiate_battery_term_ids():
 def test_instantiate_keeps_non_finite_constants():
     parameter = {"id": "max", "value": {"constant": float("inf")}}
     component = {"id": "${area}_c", "parameters": [parameter]}
-    template = _template([{"name": "area"}], components=[component])
+    template = make_template([{"name": "area"}], components=[component])
     instance = template.instantiate(FR.substitutions())
     assert instance.components[0].parameters[0].value.constant == float("inf")
 
@@ -685,6 +674,13 @@ def test_include_checked_before_exclude(study_w_clusters: Study):
         entry("thermal", area="it", cluster="coal"),
         exclude=[entry("area", area="it")],
     )
+    check_include_matches_study(thermal, study_w_clusters, study_w_clusters.get_areas())
+    assert _selected(thermal, study_w_clusters) == []
+
+
+def test_include_filter_only_may_match_nothing(study_w_clusters: Study):
+    # No id to misspell: e.g. a study without a cluster of this group
+    thermal = _with_include("thermal", entry("thermal", filter={"group": "no_such"}))
     check_include_matches_study(thermal, study_w_clusters, study_w_clusters.get_areas())
     assert _selected(thermal, study_w_clusters) == []
 

@@ -13,6 +13,7 @@
 from dataclasses import fields
 
 from antares.craft.model.area import AreaProperties
+from antares.craft.model.binding_constraint import BindingConstraintProperties
 from antares.craft.model.hydro import Hydro, HydroProperties
 from antares.craft.model.link import Link, LinkProperties
 from antares.craft.model.renewable import (
@@ -88,6 +89,8 @@ CLUSTER_TYPE_TO_SB_ATTR: dict[str, str] = {
 LINK_TYPE_TO_SCENARIO_BUILDER_ATTR: dict[str, str] = {
     "link": "link",
 }
+# Whatever the template: binding constraints are keyed by group in the SB
+BINDING_CONSTRAINT_SB_ATTR = "binding_constraint"
 TIMESERIES_NAME_TO_METHOD = {
     "capacity_direct": "get_capacity_direct",
     "capacity_indirect": "get_capacity_indirect",
@@ -193,6 +196,7 @@ ENTRY_FILTER_KEYS: dict[str, set[str]] = {
     "renewable": _filter_keys(RenewableClusterProperties, RenewableCluster),
     "st_storage": _filter_keys(STStorageProperties, STStorage),
     "hydro": _filter_keys(HydroProperties, Hydro),
+    "binding_constraint": _filter_keys(BindingConstraintProperties),
     **{matrix_type: {"value"} for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
 

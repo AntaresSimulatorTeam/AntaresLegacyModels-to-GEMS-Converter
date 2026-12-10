@@ -1,8 +1,14 @@
 from pathlib import Path
 from typing import Any, Union
 
+import numpy as np
 import pandas as pd
-from antares.craft.model.binding_constraint import BindingConstraint, ConstraintTerm
+from antares.craft.model.binding_constraint import (
+    BindingConstraint,
+    BindingConstraintFrequency,
+    BindingConstraintOperator,
+    ConstraintTerm,
+)
 from antares.craft.model.link import Link
 from antares.craft.model.study import Study
 
@@ -25,6 +31,52 @@ from antares_gems_converter.input_converter.src.utils import (
 )
 
 SERIES_FOLDER = "data-series"
+# The right-hand sides of a binding constraint: {field: {operator: the matrix
+# getter}}; rhs is ambiguous for both, rhs_less and rhs_greater give its bounds
+RHS_FIELDS: dict[str, dict[BindingConstraintOperator, str]] = {
+    "rhs": {
+        BindingConstraintOperator.LESS: "get_less_term_matrix",
+        BindingConstraintOperator.GREATER: "get_greater_term_matrix",
+        BindingConstraintOperator.EQUAL: "get_equal_term_matrix",
+    },
+    "rhs_less": {
+        BindingConstraintOperator.LESS: "get_less_term_matrix",
+        BindingConstraintOperator.BOTH: "get_less_term_matrix",
+        BindingConstraintOperator.EQUAL: "get_equal_term_matrix",
+    },
+    "rhs_greater": {
+        BindingConstraintOperator.GREATER: "get_greater_term_matrix",
+        BindingConstraintOperator.BOTH: "get_greater_term_matrix",
+        BindingConstraintOperator.EQUAL: "get_equal_term_matrix",
+    },
+}
+
+
+def binding_constraint_rhs(
+    binding: BindingConstraint, field: str
+) -> Union[float, pd.DataFrame]:
+    """The right-hand side `field` of `binding` (rhs: that of its operator,
+    rhs_less: upper bound, rhs_greater: lower bound), hourly; 0 when the
+    matrix is empty (the Antares default). A ValueError is raised when the
+    operator has no such right-hand side.
+
+    The matrix of a daily or weekly constraint has one row per day: each day
+    gives its value / 24 to each of its hours, which the GEMS model sums over
+    the day or the week."""
+    operator = binding.properties.operator
+    getter = RHS_FIELDS[field].get(operator)
+    if getter is None:
+        hint = ": use rhs_less and rhs_greater" if field == "rhs" else ""
+        raise ValueError(
+            f"Binding constraint '{binding.id}': no {field} for operator "
+            f"{operator.value}{hint}"
+        )
+    matrix: pd.DataFrame = getattr(binding, getter)()
+    if matrix.empty:
+        return 0.0
+    if binding.properties.time_step == BindingConstraintFrequency.HOURLY:
+        return matrix
+    return pd.DataFrame(np.repeat(matrix.to_numpy() / 24, 24, axis=0))
 
 
 class ModelConversionPreprocessor:
@@ -115,11 +167,19 @@ class ModelConversionPreprocessor:
         binding: BindingConstraint = self.study.get_binding_constraints()[
             obj.object_properties.binding_constraint_id
         ]
-        term: ConstraintTerm = binding.get_terms()[obj.object_properties.field]
-        if obj.operation:
-            return obj.operation.execute(term.weight)
-        else:
-            return term.weight
+        if obj.object_properties.field in RHS_FIELDS:
+            return binding_constraint_rhs(binding, obj.object_properties.field)
+        terms = binding.get_terms()
+        # Not a KeyError, which the converter only logs: a misspelt term id
+        # would silently stop the template's conversion
+        if obj.object_properties.field not in terms:
+            raise ValueError(
+                f"Binding constraint '{binding.id}': field "
+                f"'{obj.object_properties.field}' is neither one of "
+                f"{list(RHS_FIELDS)} nor a term, expected one of {list(terms)}"
+            )
+        term: ConstraintTerm = terms[obj.object_properties.field]
+        return term.weight
 
     def calculate_area_data_values(self, obj: ConversionValue) -> float:
         if (
@@ -192,7 +252,6 @@ class ModelConversionPreprocessor:
         elif type_resource in ["load", "wind", "solar", "misc_gen"]:
             return self.calculate_matrix_data_values(obj, type_resource)
         elif type_resource == "binding_constraint":
-            # TODO No timeseries linked to binding constraints for the moment
             return self.calculate_binding_constraint_data_values(obj)
         elif type_resource == "link":
             return self.calculate_link_data_values(obj)
@@ -218,11 +277,17 @@ class ModelConversionPreprocessor:
         self.output_file = self.output_folder / "input" / SERIES_FOLDER / self.file_path
 
         data = self._raw_value(obj)
-        if not isinstance(data, pd.DataFrame):
+        if not isinstance(data, pd.DataFrame) and obj.operation is None:
+            # A scalar or a property (string, enum...), read as is; a number
+            # can be an operand of another parameter
+            if isinstance(data, (int, float)) and not isinstance(data, bool):
+                self.preprocessed_values[self.param_id] = float(data)
             return data
         values: Union[pd.DataFrame, pd.Series, float, int] = data
         # A single series: the column read, or the only column of the matrix
-        if obj.column is not None or data.shape[1] == 1:
+        if isinstance(data, pd.DataFrame) and (
+            obj.column is not None or data.shape[1] == 1
+        ):
             # An absent column must be excluded by the template's filter
             if obj.column is not None and obj.column >= data.shape[1]:
                 props = obj.object_properties

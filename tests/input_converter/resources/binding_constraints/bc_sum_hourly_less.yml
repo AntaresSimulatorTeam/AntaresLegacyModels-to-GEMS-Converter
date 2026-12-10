@@ -1,0 +1,58 @@
+# Test template, after specs/contraintes_couplantes/templates/bc_sum_hourly_less.yml:
+#   coefficient * sum of the fr thermal generation <= rhs,
+# coefficient = -weight of the term of a twin cluster (y_twins), which is not connected.
+
+template:
+  name: bc_sum_hourly_less
+  model: test_binding_constraints.bc_sum_hourly_less
+  template-parameters:
+    - name: binding_constraint
+      include:
+        - id: hourly_less
+          object-properties:
+            type: binding_constraint
+            filter: {time_step: hourly, operator: less}
+      terms:
+        # The thermal terms in fr; the others (the twin) are skipped
+        - name: area
+          cluster-type: thermal
+          include:
+            - id: fr
+              object-properties: {type: area, area: fr}
+
+  components:
+    - id: ${binding_constraint}
+      scenario-group: binding_constraint_${binding_constraint}_group
+      parameters:
+        - id: rhs
+          time-dependent: true
+          scenario-dependent: true
+          value:
+            object-properties:
+              type: binding_constraint
+              binding-constraint-id: ${binding_constraint}
+              field: rhs
+        - id: coefficient
+          value:
+            object-properties:
+              type: binding_constraint
+              binding-constraint-id: ${binding_constraint}
+              field: y_twins.twin
+            operation: {multiply-by: -1}
+
+  # Repeated for each fr term
+  connections:
+    - component1: ${area}_thermal_${thermal}
+      port1: balance_port
+      component2: ${binding_constraint}
+      port2: production
+      modes: [full, hybrid]
+
+  # Deleted before the clusters; the twin area once, the template keeping one constraint
+  legacy-objects-to-delete:
+    - id: legacy_binding_constraint
+      object-properties:
+        type: binding_constraint
+        binding-constraint-id: ${binding_constraint}
+    - id: y_twins
+      object-properties: {type: area, area: y_twins}

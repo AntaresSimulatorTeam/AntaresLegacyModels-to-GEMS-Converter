@@ -10,7 +10,7 @@
 #
 # This file is part of the Antares project.
 from pathlib import Path
-from typing import Optional, Sequence, Union
+from typing import Any, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -75,12 +75,26 @@ INJECTION_CLUSTERS_EXCLUDE = safe_load(
 )
 
 
-def entry(type_: str, **fields: str) -> dict:
-    """An entry of `include` or `exclude`, its id made of its fields."""
+def entry(type_: str, **fields: Any) -> dict:
+    """An entry of `include` or `exclude`, its id made of its string fields."""
     return {
-        "id": "_".join([type_, *fields.values()]),
+        "id": "_".join([type_, *(v for v in fields.values() if isinstance(v, str))]),
         "object-properties": {"type": type_, **fields},
     }
+
+
+def make_template(template_parameters: list[dict], **body: Any) -> ConversionTemplate:
+    """A minimal template with `template_parameters`, its body fields
+    overridden by `body`."""
+    return ConversionTemplate.model_validate(
+        {
+            "name": "test",
+            "model": "lib.model",
+            "template-parameters": template_parameters,
+            "components": [{"id": "c", "parameters": []}],
+            **body,
+        }
+    )
 
 
 def with_entries(
