@@ -16,6 +16,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from antares.craft.exceptions.exceptions import InvalidRequestForScenarioBuilder
 from antares.craft.model.scenario_builder import ScenarioBuilder
 from antares.craft.model.study import Study
 
@@ -80,22 +81,29 @@ def read_year_ts(
 
     Return None when there is no SB information (no SB given). Raise a
     ValueError when only some MC years have an SB entry: GemsPy cannot
-    reproduce the random draw of the others.
+    reproduce the random draw of the others; or when the object is not in the
+    study: only a misconfigured template can read it.
     """
     if legacy_sb is None:
         return None
     sb_matrices = getattr(legacy_sb, LEGACY_SB_ATTRS[source.type])
     if sb_matrices is None:  # storage_inflows only exists for v9.3+ studies
         return {}
-    if source.type == "link":
-        # SB link ids are sorted alphabetically
-        sb_matrix = sb_matrices.get_link(source.link)
-    elif source.type == "st_storage":
-        sb_matrix = sb_matrices.get_storage(source.area, source.cluster)
-    elif source.cluster is not None:
-        sb_matrix = sb_matrices.get_cluster(source.area, source.cluster)
-    else:
-        sb_matrix = sb_matrices.get_area(source.area)
+    try:
+        if source.type == "link":
+            # SB link ids are sorted alphabetically
+            sb_matrix = sb_matrices.get_link(source.link)
+        elif source.type == "st_storage":
+            sb_matrix = sb_matrices.get_storage(source.area, source.cluster)
+        elif source.cluster is not None:
+            sb_matrix = sb_matrices.get_cluster(source.area, source.cluster)
+        else:
+            sb_matrix = sb_matrices.get_area(source.area)
+    except InvalidRequestForScenarioBuilder as e:
+        raise ValueError(
+            f"The legacy scenario builder has no {_label(source)}: the template "
+            f"reads a legacy object missing from the study ({e})"
+        ) from e
     scenario = sb_matrix.get_scenario()
     year_ts = {year: ts for year, ts in enumerate(scenario) if ts is not None}
     missing = [year for year, ts in enumerate(scenario) if ts is None]

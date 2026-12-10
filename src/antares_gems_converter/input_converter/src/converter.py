@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Union
 
-from antares.craft.exceptions.exceptions import InvalidRequestForScenarioBuilder
 from antares.craft.model.scenario_builder import ScenarioBuilder
 from antares.craft.model.study import Study, read_study_local
 
@@ -426,8 +425,7 @@ class AntaresStudyConverter:
                 ungrouped += self._convert_instance(
                     instance, id_suffix, model_preprocessor, fragment
                 )
-        # InvalidRequestForScenarioBuilder: a legacy object missing from the study
-        except (KeyError, FileNotFoundError, InvalidRequestForScenarioBuilder) as e:
+        except (KeyError, FileNotFoundError) as e:
             # Not raised: a template is applied to every area, so the battery
             # template fails on any area without the battery artefact (e.g. a
             # study with no battery, while battery is converted by default).

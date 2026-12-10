@@ -898,17 +898,13 @@ class TestScenarioGroupRules:
         with pytest.raises(ValueError, match="'shared_group'"):
             self._converter(fr_wind).system_and_scenario_groups(templates)
 
-    def test_missing_legacy_object_is_a_template_error(
-        self, fr_wind: Study, caplog: pytest.LogCaptureFixture
-    ):
+    def test_missing_legacy_object_raises(self, fr_wind: Study):
+        # Only a misconfigured template reads a legacy object missing from the
+        # study: the conversion stops
         data = load_conversion_template("thermal").model_dump(exclude_unset=True)
         for parameter in data["components"][0]["parameters"]:
             if parameter["value"].get("object_properties"):
                 parameter["value"]["object_properties"]["cluster"] = "missing"
         templates = {"thermal": ConversionTemplate.model_validate(data)}
-        converter = self._converter(fr_wind)
-        with caplog.at_level(logging.ERROR):
-            system, _ = converter.system_and_scenario_groups(templates)
-        # Logged, the conversion goes on without the template
-        assert system.components == []
-        assert "InvalidRequestForScenarioBuilder" in caplog.text
+        with pytest.raises(ValueError, match="no thermal fr / missing.*missing from"):
+            self._converter(fr_wind).system_and_scenario_groups(templates)
