@@ -38,12 +38,9 @@ def has_legacy_sb_entry(source: ObjectProperties) -> bool:
     return source.type in LEGACY_SB_ATTRS and (field is None or source.field == field)
 
 
-def legacy_sb_source(
-    template_name: str, component: ComponentConversionConfig
-) -> Optional[ObjectProperties]:
-    """Return the legacy object with a legacy SB entry that the
-    scenario-dependent parameters of `component` read, or None if they read
-    none. Several such objects raise a ValueError."""
+def legacy_sb_sources(component: ComponentConversionConfig) -> list[ObjectProperties]:
+    """Return the legacy objects with a legacy SB entry that the
+    scenario-dependent parameters of `component` read, each once."""
     sources: dict[tuple, ObjectProperties] = {}
     for parameter in component.parameters:
         source = parameter.value.object_properties
@@ -53,15 +50,9 @@ def legacy_sb_source(
             and has_legacy_sb_entry(source)
         ):
             # Several fields of one object share its entry
-            sources[(source.type, source.area, source.cluster, source.link)] = source
-    if len(sources) > 1:
-        raise ValueError(
-            f"Template '{template_name}', component '{component.id}': its "
-            f"scenario-dependent parameters read several legacy objects with a "
-            f"legacy scenario builder entry {sorted(sources, key=str)}, so its "
-            f"scenario group is ambiguous"
-        )
-    return next(iter(sources.values()), None)
+            key = (source.type, source.area, source.cluster, source.link)
+            sources.setdefault(key, source)
+    return list(sources.values())
 
 
 def legacy_sb_label(source: ObjectProperties) -> str:

@@ -32,7 +32,7 @@ from antares_gems_converter.input_converter.src.parsing import (
     ReferencedLegacyObjects,
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
-    legacy_sb_source,
+    legacy_sb_sources,
     read_legacy_sb_entries,
     year_ts,
 )
@@ -319,17 +319,16 @@ def test_year_ts():
         ("misc_gen", FR, None),
     ],
 )
-def test_legacy_sb_source(model: str, obj: StudyObject, source: Optional[dict]):
+def test_legacy_sb_sources(model: str, obj: StudyObject, source: Optional[dict]):
     component = load_conversion_template(model).instantiate(obj.substitutions())
-    found = legacy_sb_source(model, component.components[0])
-    if source is None:
-        assert found is None
-    else:
-        assert found is not None
-        assert found.model_dump(exclude={"field"}, exclude_none=True) == source
+    found = legacy_sb_sources(component.components[0])
+    expected = [] if source is None else [source]
+    assert [
+        f.model_dump(exclude={"field"}, exclude_none=True) for f in found
+    ] == expected
 
 
-def test_legacy_sb_source_several_objects():
+def test_legacy_sb_sources_several_objects():
     value = {"object-properties": {"type": "thermal", "area": "fr", "cluster": "gaz"}}
     other = {"object-properties": {"type": "thermal", "area": "fr", "cluster": "coal"}}
     component = ComponentConversionConfig.model_validate(
@@ -341,13 +340,15 @@ def test_legacy_sb_source_several_objects():
             ],
         }
     )
-    with pytest.raises(ValueError, match="component 'c'.*several legacy objects"):
-        legacy_sb_source("t", component)
+    assert legacy_sb_sources(component) == [
+        ObjectProperties(**value["object-properties"]),
+        ObjectProperties(**other["object-properties"]),
+    ]
     # A parameter that is not scenario-dependent does not count
     component.parameters[1].scenario_dependent = False
-    assert legacy_sb_source("t", component) == ObjectProperties(
-        **value["object-properties"]
-    )
+    assert legacy_sb_sources(component) == [
+        ObjectProperties(**value["object-properties"])
+    ]
 
 
 def _entries(*entries: dict) -> list[ReferencedLegacyObjects]:

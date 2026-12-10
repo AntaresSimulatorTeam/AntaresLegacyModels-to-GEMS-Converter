@@ -46,10 +46,10 @@ from antares_gems_converter.input_converter.src.parsing import (
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
     check_user_groups_cover,
-    legacy_sb_source,
-    read_user_scenario_builder,
     legacy_sb_label,
+    legacy_sb_sources,
     read_legacy_sb_entries,
+    read_user_scenario_builder,
     user_group_years,
     write_scenario_builder_file,
     year_ts,
@@ -317,15 +317,18 @@ class AntaresStudyConverter:
         2. Otherwise, if the scenario-dependent parameters of `comp` read a
            single series, there is no draw: no group, and the parameters are
            made scenario-independent, whatever the legacy SB entries.
-        3. Otherwise the years are the legacy SB entries of the legacy object
-           `comp` reads (see `legacy_sb_source`), which must cover every MC
-           year (see `year_ts`); there is no group if it reads none.
+        3. Otherwise the years are the legacy SB entries of the legacy
+           objects `comp` reads (see `legacy_sb_sources`), which must be the
+           same for all of them and cover every MC year (see `year_ts`);
+           there is no group if it reads none.
         """
         if group in self.user_scenario_groups:
             return group, None, False
-        source = legacy_sb_source(template_name, comp)
         # Read first: a legacy object missing from the study raises here
-        entries = read_legacy_sb_entries(self._legacy_sb(), source) if source else []
+        entries = {
+            legacy_sb_label(source): read_legacy_sb_entries(self._legacy_sb(), source)
+            for source in legacy_sb_sources(comp)
+        }
         num_series = max(
             (
                 mp.num_series(param.value)
@@ -336,9 +339,17 @@ class AntaresStudyConverter:
         )
         if num_series <= 1:
             return None, None, True
-        if source is None:
+        if not entries:
             return None, None, False
-        return group, year_ts(entries, legacy_sb_label(source), num_series), False
+        if len({tuple(e) for e in entries.values()}) > 1:
+            raise ValueError(
+                f"Template '{template_name}', component '{comp.id}': its "
+                f"scenario-dependent parameters read legacy objects with different "
+                f"legacy scenario builder entries, so its scenario group is "
+                f"ambiguous: {entries}"
+            )
+        label = " and ".join(entries)
+        return group, year_ts(next(iter(entries.values())), label, num_series), False
 
     def _component_schema(
         self,

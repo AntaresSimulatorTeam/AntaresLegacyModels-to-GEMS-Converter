@@ -958,6 +958,29 @@ class TestScenarioGroupRules:
         with pytest.raises(ValueError, match="'thermal_fr_group'.*'fr_thermal_coal'"):
             converter.system_and_scenario_groups(templates)
 
+    def test_several_legacy_objects(self, fr_wind: Study):
+        # A thermal component whose available power also reads fr's wind
+        several_series(fr_wind)
+        data = load_conversion_template("thermal").model_dump(exclude_unset=True)
+        parameters = data["components"][0]["parameters"]
+        max_generation = next(
+            p for p in parameters if p["id"] == "cluster_max_generation"
+        )
+        max_generation["value"]["object_properties"] = {"type": "wind", "area": "fr"}
+        min_generation = next(
+            p for p in parameters if p["id"] == "cluster_min_gen_modulation"
+        )
+        min_generation["scenario_dependent"] = True
+        templates = {"thermal": ConversionTemplate.model_validate(data)}
+        # Same entries: the group is kept
+        self._set_sb(fr_wind, wind=[2], gaz=[2])
+        _, groups = self._converter(fr_wind).system_and_scenario_groups(templates)
+        assert groups == {"thermal_fr_gaz_group": {0: 2}}
+        # Different entries: ambiguous
+        self._set_sb(fr_wind, wind=[2], gaz=[3])
+        with pytest.raises(ValueError, match="'fr_thermal_gaz'.*ambiguous"):
+            self._converter(fr_wind).system_and_scenario_groups(templates)
+
     def test_shared_group_across_templates(self, fr_wind: Study):
         several_series(fr_wind)
         self._set_sb(fr_wind, wind=[2], gaz=[3])
