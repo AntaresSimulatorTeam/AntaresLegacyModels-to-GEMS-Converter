@@ -66,17 +66,18 @@ def legacy_sb_label(source: ObjectProperties) -> str:
 
 def read_legacy_sb_entries(
     legacy_sb: ScenarioBuilder, source: ObjectProperties
-) -> list[int | None]:
+) -> Optional[list[int | None]]:
     """Return the legacy SB entries of the legacy object `source`, one per MC
     year: the index of its series, or None when Antares draws it at random.
-    An object without SB attribute (short-term storage before v9.3) has none.
+    Return None when the study has no legacy SB for its type (short-term
+    storage inflows before v9.3): it gives no entry.
 
     Raise a ValueError when the object is not in the study: only a
     misconfigured template can read it.
     """
     sb_matrices = getattr(legacy_sb, LEGACY_SB_ATTRS[source.type])
     if sb_matrices is None:  # storage_inflows only exists for v9.3+ studies
-        return []
+        return None
     try:
         if source.type == "link":
             # SB link ids are sorted alphabetically

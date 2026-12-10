@@ -994,6 +994,20 @@ class TestScenarioGroupRules:
         with pytest.raises(ValueError, match="'shared_group'"):
             self._converter(fr_wind).system_and_scenario_groups(templates)
 
+    def test_st_storage_before_v93(self, tmp_path: Path):
+        # Before v9.3 the study has no legacy SB for short-term storage
+        # inflows: with several series, only the user file can give the group
+        # (not a random draw)
+        study = create_study_local("v92", "9.2", tmp_path.absolute())
+        storage = study.create_area("fr").create_st_storage("storage_1")
+        storage.set_storage_inflows(pd.DataFrame(np.ones((8760, 4)) * np.arange(1, 5)))
+        templates = {"short-term-storage": self._template("short-term-storage")}
+        with pytest.raises(
+            ValueError,
+            match="'st_storage_fr_storage_1_group' is not in the user.*user file",
+        ):
+            self._converter(study).system_and_scenario_groups(templates)
+
     def test_missing_legacy_object_raises(self, fr_wind: Study):
         # Only a misconfigured template reads a legacy object missing from the
         # study: the conversion stops

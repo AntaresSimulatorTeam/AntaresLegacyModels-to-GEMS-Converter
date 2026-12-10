@@ -295,6 +295,9 @@ def test_read_legacy_sb_entries(fr_wind: Study):
         read_legacy_sb_entries(
             sb, ObjectProperties(type="thermal", area="fr", cluster="coal")
         )
+    # Before v9.3, no legacy SB for short-term storage inflows: no entry
+    sb.storage_inflows = None
+    assert read_legacy_sb_entries(sb, storage) is None
 
 
 @pytest.mark.parametrize(

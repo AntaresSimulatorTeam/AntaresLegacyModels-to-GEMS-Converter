@@ -309,21 +309,25 @@ class AntaresStudyConverter:
 
         1. A group the user's modeler-scenariobuilder.dat defines takes its
            years from it (none to record).
-        2. Otherwise, if the scenario-dependent parameters of `comp` read a
-           single series, there is no draw: no group, and the parameters are
-           made scenario-independent, whatever the legacy SB entries.
-        3. Otherwise the years are the legacy SB entries of the legacy
-           objects `comp` reads (see `legacy_sb_sources`), which must be the
-           same for all of them and cover every MC year (see `year_ts`).
-           If it reads none, nothing gives the group: a ValueError.
+        2. Otherwise the legacy SB entries of the legacy objects `comp` reads
+           are read: a legacy object missing from the study raises. Then, if
+           the scenario-dependent parameters of `comp` read a single series,
+           there is no draw: no group, and the parameters are made
+           scenario-independent, whatever these entries.
+        3. Otherwise the years are these entries (see `legacy_sb_sources`),
+           which must be the same for all the objects and cover every MC year
+           (see `year_ts`). If `comp` reads no object with a legacy SB,
+           nothing gives the group: a ValueError.
         """
         if group in self.user_scenario_groups:
             return group, None, False
-        # Read first: a legacy object missing from the study raises here
-        entries = {
+        # Read first: a legacy object missing from the study raises here.
+        # A source without legacy SB (inflows before v9.3) gives no entry.
+        read = {
             legacy_sb_label(source): read_legacy_sb_entries(self._legacy_sb(), source)
             for source in legacy_sb_sources(comp)
         }
+        entries = {label: e for label, e in read.items() if e is not None}
         num_series = max(
             (
                 mp.num_series(param.value)
