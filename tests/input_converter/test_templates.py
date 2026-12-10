@@ -33,7 +33,8 @@ from antares_gems_converter.input_converter.src.parsing import (
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
     legacy_sb_source,
-    read_year_ts,
+    read_legacy_sb_entries,
+    year_ts,
 )
 from antares_gems_converter.input_converter.src.templates import (
     StudyObject,
@@ -257,7 +258,7 @@ def test_study_object_substitutions():
     assert AT_FR.substitutions()["${link}"] == "at / fr"
 
 
-def test_read_year_ts(fr_wind: Study):
+def test_read_legacy_sb_entries(fr_wind: Study):
     sb = fr_wind.get_scenario_builder()
     sb.wind.get_area("fr").set_new_scenario([2])
     sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
@@ -266,18 +267,39 @@ def test_read_year_ts(fr_wind: Study):
     sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([6])
 
     wind = ObjectProperties(type="wind", area="fr")
-    assert read_year_ts(sb, wind) == {0: 2}
+    assert read_legacy_sb_entries(sb, wind) == [2]
     gaz = ObjectProperties(type="thermal", area="fr", cluster="gaz")
-    assert read_year_ts(sb, gaz) == {0: 3}
+    assert read_legacy_sb_entries(sb, gaz) == [3]
     generation = ObjectProperties(type="renewable", area="fr", cluster="generation")
-    assert read_year_ts(sb, generation) == {0: 4}
+    assert read_legacy_sb_entries(sb, generation) == [4]
     storage = ObjectProperties(
         type="st_storage", area="fr", cluster="storage_1", field="storage_inflows"
     )
-    assert read_year_ts(sb, storage) == {0: 6}
-    assert read_year_ts(sb, ObjectProperties(type="link", link="at / fr")) == {0: 5}
-    # No SB information
-    assert read_year_ts(None, wind) is None
+    assert read_legacy_sb_entries(sb, storage) == [6]
+    assert read_legacy_sb_entries(
+        sb, ObjectProperties(type="link", link="at / fr")
+    ) == [5]
+    with pytest.raises(ValueError, match="no thermal fr / coal.*missing from"):
+        read_legacy_sb_entries(
+            sb, ObjectProperties(type="thermal", area="fr", cluster="coal")
+        )
+
+
+@pytest.mark.parametrize(
+    "entries, message",
+    [
+        ([None, None], "no entry while it has 2 time series"),
+        ([], "no entry while it has 2 time series"),
+        ([1, None, 2, None], r"partially filled: MC years \[1, 3\]"),
+    ],
+)
+def test_year_ts_raises_on_random_draws(entries: list, message: str):
+    with pytest.raises(ValueError, match=message):
+        year_ts(entries, "thermal fr / gaz", 2)
+
+
+def test_year_ts():
+    assert year_ts([2, 1], "thermal fr / gaz", 2) == {0: 2, 1: 1}
 
 
 @pytest.mark.parametrize(

@@ -48,9 +48,11 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     check_user_groups_cover,
     legacy_sb_source,
     read_user_scenario_builder,
-    read_year_ts,
+    legacy_sb_label,
+    read_legacy_sb_entries,
     user_group_years,
     write_scenario_builder_file,
+    year_ts,
 )
 from antares_gems_converter.input_converter.src.templates import (
     check_include_matches_study,
@@ -310,23 +312,20 @@ class AntaresStudyConverter:
         years to record for it, {year: ts index}, or None, and whether the
         parameters of `comp` must be made scenario-independent.
 
-        A group the user's modeler-scenariobuilder.dat defines takes its years
-        from it (none to record). Otherwise the years are the legacy SB entries
-        of the legacy object `comp` reads (see `legacy_sb_source`); there is no
-        group if it reads none, or if there is no SB information. When the
-        object has no entry, Antares draws its series at random: a ValueError
-        is raised if it has several series, else the parameters are made
-        scenario-independent. A partially filled entry raises in
-        `read_year_ts`.
+        1. A group the user's modeler-scenariobuilder.dat defines takes its
+           years from it (none to record).
+        2. Otherwise, if the scenario-dependent parameters of `comp` read a
+           single series, there is no draw: no group, and the parameters are
+           made scenario-independent, whatever the legacy SB entries.
+        3. Otherwise the years are the legacy SB entries of the legacy object
+           `comp` reads (see `legacy_sb_source`), which must cover every MC
+           year (see `year_ts`); there is no group if it reads none.
         """
         if group in self.user_scenario_groups:
             return group, None, False
         source = legacy_sb_source(template_name, comp)
-        year_ts = read_year_ts(self._legacy_sb(), source) if source else None
-        if year_ts is None:
-            return None, None, False
-        if year_ts:
-            return group, year_ts, False
+        # Read first: a legacy object missing from the study raises here
+        entries = read_legacy_sb_entries(self._legacy_sb(), source) if source else []
         num_series = max(
             (
                 mp.num_series(param.value)
@@ -335,13 +334,11 @@ class AntaresStudyConverter:
             ),
             default=1,
         )
-        if num_series > 1:
-            raise ValueError(
-                f"Legacy scenario builder of {comp.id} has no entry while "
-                f"it has {num_series} time series: Antares draws them at "
-                "random, which GEMS cannot reproduce. Set all MC years."
-            )
-        return None, None, True
+        if num_series <= 1:
+            return None, None, True
+        if source is None:
+            return None, None, False
+        return group, year_ts(entries, legacy_sb_label(source), num_series), False
 
     def _component_schema(
         self,

@@ -64,7 +64,8 @@ def legacy_sb_source(
     return next(iter(sources.values()), None)
 
 
-def _label(source: ObjectProperties) -> str:
+def legacy_sb_label(source: ObjectProperties) -> str:
+    """The legacy object `source` reads, for messages."""
     if source.type == "link":
         return f"link {source.link}"
     if source.cluster is not None:
@@ -72,23 +73,19 @@ def _label(source: ObjectProperties) -> str:
     return f"{source.type} {source.area}"
 
 
-def read_year_ts(
-    legacy_sb: ScenarioBuilder | None, source: ObjectProperties
-) -> dict[int, int] | None:
-    """Return {year_index: ts_index} for the legacy object `source`: all the
-    MC years, or {} when none has an SB entry (Antares draws the series at
-    random).
+def read_legacy_sb_entries(
+    legacy_sb: ScenarioBuilder, source: ObjectProperties
+) -> list[int | None]:
+    """Return the legacy SB entries of the legacy object `source`, one per MC
+    year: the index of its series, or None when Antares draws it at random.
+    An object without SB attribute (short-term storage before v9.3) has none.
 
-    Return None when there is no SB information (no SB given). Raise a
-    ValueError when only some MC years have an SB entry: GemsPy cannot
-    reproduce the random draw of the others; or when the object is not in the
-    study: only a misconfigured template can read it.
+    Raise a ValueError when the object is not in the study: only a
+    misconfigured template can read it.
     """
-    if legacy_sb is None:
-        return None
     sb_matrices = getattr(legacy_sb, LEGACY_SB_ATTRS[source.type])
     if sb_matrices is None:  # storage_inflows only exists for v9.3+ studies
-        return {}
+        return []
     try:
         if source.type == "link":
             # SB link ids are sorted alphabetically
@@ -101,18 +98,29 @@ def read_year_ts(
             sb_matrix = sb_matrices.get_area(source.area)
     except InvalidRequestForScenarioBuilder as e:
         raise ValueError(
-            f"The legacy scenario builder has no {_label(source)}: the template "
-            f"reads a legacy object missing from the study ({e})"
+            f"The legacy scenario builder has no {legacy_sb_label(source)}: the "
+            f"template reads a legacy object missing from the study ({e})"
         ) from e
-    scenario = sb_matrix.get_scenario()
-    year_ts = {year: ts for year, ts in enumerate(scenario) if ts is not None}
-    missing = [year for year, ts in enumerate(scenario) if ts is None]
-    if year_ts and missing:
+    return sb_matrix.get_scenario()
+
+
+def year_ts(entries: list[int | None], label: str, num_series: int) -> dict[int, int]:
+    """Return {year_index: ts_index} from `entries`, the legacy SB entries of
+    `label`, an object with `num_series` series (more than one). Raise a
+    ValueError if some MC years have no entry: GemsPy cannot reproduce the
+    random draw of Antares."""
+    if all(ts is None for ts in entries):
         raise ValueError(
-            f"Legacy scenario builder of {_label(source)} is partially filled: "
-            f"MC years {missing} have no time series. Set all MC years."
+            f"Legacy scenario builder of {label} has no entry while it has "
+            f"{num_series} time series: Antares draws them at random, which "
+            "GEMS cannot reproduce. Set all MC years."
         )
-    return year_ts
+    if missing := [year for year, ts in enumerate(entries) if ts is None]:
+        raise ValueError(
+            f"Legacy scenario builder of {label} is partially filled: MC years "
+            f"{missing} have no time series. Set all MC years."
+        )
+    return {year: ts for year, ts in enumerate(entries) if ts is not None}
 
 
 def read_user_scenario_builder(

@@ -11,7 +11,7 @@
 # This file is part of the Antares project.
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -35,6 +35,35 @@ LIB_PATHS = [
     "src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml",
     "src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml",
 ]
+
+
+def several_series(
+    study: Study, areas: Sequence[str] = ("fr",), links: Sequence[str] = ()
+) -> Study:
+    """Give 4 series to the legacy objects of `areas` and to `links`, so that
+    their scenario group comes from the legacy SB: with a single series, the
+    parameters are scenario-independent whatever the entries."""
+    n = 4
+    hourly = pd.DataFrame(np.ones((8760, n)) * np.arange(1, n + 1))
+    daily = pd.DataFrame(np.ones((365, n)) * np.arange(1, n + 1))
+    for area_id in areas:
+        area = study.get_areas()[area_id]
+        area.set_wind(hourly)
+        area.set_solar(hourly)
+        area.set_load(hourly)
+        area.hydro.set_ror_series(hourly)
+        area.hydro.set_mod_series(daily)
+        for thermal in area.get_thermals().values():
+            thermal.set_series(hourly)
+        for renewable in area.get_renewables().values():
+            renewable.set_series(hourly)
+        for storage in area.get_st_storages().values():
+            storage.set_storage_inflows(hourly)
+    for link_id in links:
+        link = study.get_links()[link_id]
+        link.set_capacity_direct(hourly)
+        link.set_capacity_indirect(hourly)
+    return study
 
 
 class TestConverterScenarioBuilder:
@@ -84,6 +113,7 @@ class TestConverterScenarioBuilder:
     # -------------------------------------------------------------------------
 
     def test_full_legacy_wind_and_thermal_sb(self, fr_wind: Study):
+        several_series(fr_wind)
         sb = fr_wind.get_scenario_builder()
         sb.wind.get_area("fr").set_new_scenario([2])
         sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
@@ -143,6 +173,26 @@ class TestConverterScenarioBuilder:
         with pytest.raises(ValueError, match=message):
             converter.system_and_scenario_groups(converter.load_and_check_templates())
 
+    @pytest.mark.parametrize("scenario", [[2, None, 3], [None] * 3, [1, 1, 1]])
+    def test_single_series_is_scenario_independent(self, fr_wind: Study, scenario):
+        # A single series: no draw, whatever the legacy SB entries
+        fr_wind.update_settings(
+            StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
+        )
+        sb = fr_wind.get_scenario_builder()
+        sb.thermal.get_cluster("fr", "gaz").set_new_scenario(scenario)
+        fr_wind.set_scenario_builder(sb)
+
+        converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
+        system, groups = converter.system_and_scenario_groups(
+            converter.load_and_check_templates()
+        )
+        assert groups == {}
+        assert all(c.scenario_group is None for c in system.components)
+        assert not any(
+            p.scenario_dependent for c in system.components for p in c.parameters
+        )
+
     # -------------------------------------------------------------------------
     # Case 3 — hybrid mode: legacy SB cleared for converted areas, modeler SB
     # still generated for the GEMS system
@@ -170,6 +220,7 @@ class TestConverterScenarioBuilder:
         ), "Thermal cluster 'gaz' must be deleted from the study after hybrid conversion"
 
     def test_hybrid__sb_file_generated(self, fr_wind: Study):
+        several_series(fr_wind)
         sb = fr_wind.get_scenario_builder()
         sb.wind.get_area("fr").set_new_scenario([2])
         fr_wind.set_scenario_builder(sb)
@@ -239,6 +290,7 @@ class TestConverterScenarioBuilder:
     # -------------------------------------------------------------------------
 
     def test_full_legacy_link_sb(self, fr_wind: Study):
+        several_series(fr_wind, areas=(), links=["at / fr"])
         sb = fr_wind.get_scenario_builder()
         # Link IDs are sorted alphabetically: create_link(fr, at) → "at / fr"
         sb.link.get_link("at / fr").set_new_scenario([5])
@@ -275,6 +327,7 @@ class TestConverterScenarioBuilder:
     # -------------------------------------------------------------------------
 
     def test_full_legacy_st_storage_inflows_sb(self, fr_wind: Study):
+        several_series(fr_wind)
         sb = fr_wind.get_scenario_builder()
         sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([2])
         fr_wind.set_scenario_builder(sb)
@@ -312,6 +365,7 @@ class TestConverterScenarioBuilder:
         assert not scenario_groups
 
     def test_hybrid_st_storage_inflows_sb(self, fr_wind: Study):
+        several_series(fr_wind)
         sb = fr_wind.get_scenario_builder()
         sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([2])
         fr_wind.set_scenario_builder(sb)
@@ -332,6 +386,7 @@ class TestConverterScenarioBuilder:
     # -------------------------------------------------------------------------
 
     def test_full_legacy_hydro_sb(self, fr_wind: Study):
+        several_series(fr_wind)
         sb = fr_wind.get_scenario_builder()
         sb.hydro.get_area("fr").set_new_scenario([7])
         fr_wind.set_scenario_builder(sb)
@@ -369,9 +424,7 @@ class TestConverterScenarioBuilder:
     # -------------------------------------------------------------------------
 
     def test_full_legacy_ror_sb(self, fr_wind: Study):
-        fr_wind.get_areas()["fr"].hydro.set_ror_series(
-            create_dataframe_from_constant(lines=8760)
-        )
+        several_series(fr_wind)
         sb = fr_wind.get_scenario_builder()
         sb.hydro.get_area("fr").set_new_scenario([7])
         fr_wind.set_scenario_builder(sb)
@@ -548,6 +601,7 @@ class TestScenarioBuilderTwoAreas:
     # -------------------------------------------------------------------------
 
     def test_hydro_sb_one_area_only(self, two_area_study):
+        several_series(two_area_study, areas=["ba00"])
         sb = two_area_study.get_scenario_builder()
         sb.hydro.get_area("ba00").set_new_scenario([1, 2, 1])
         two_area_study.set_scenario_builder(sb)
@@ -572,6 +626,7 @@ class TestScenarioBuilderTwoAreas:
     # -------------------------------------------------------------------------
 
     def test_hydro_sb_both_areas(self, two_area_study):
+        several_series(two_area_study, areas=["ba00", "hr00"])
         sb = two_area_study.get_scenario_builder()
         sb.hydro.get_area("ba00").set_new_scenario([1, 2, 1])  # years 0→1, 1→2, 2→1
         sb.hydro.get_area("hr00").set_new_scenario([2, 1, 3])  # years 0→2, 1→1, 2→3
@@ -599,6 +654,7 @@ class TestScenarioBuilderTwoAreas:
     # -------------------------------------------------------------------------
 
     def test_ntc_sb_only(self, two_area_study):
+        several_series(two_area_study, areas=(), links=["ba00 / hr00"])
         sb = two_area_study.get_scenario_builder()
         sb.link.get_link("ba00 / hr00").set_new_scenario([1, 1, 1])
         two_area_study.set_scenario_builder(sb)
@@ -620,6 +676,7 @@ class TestScenarioBuilderTwoAreas:
     # -------------------------------------------------------------------------
 
     def test_all_combined(self, two_area_study):
+        several_series(two_area_study, areas=["ba00", "hr00"], links=["ba00 / hr00"])
         sb = two_area_study.get_scenario_builder()
         sb.hydro.get_area("ba00").set_new_scenario([1, 2, 1])
         sb.hydro.get_area("hr00").set_new_scenario([2, 1, 3])
@@ -716,6 +773,7 @@ class TestScenarioGroupRules:
     def test_user_file_groups_take_their_years_from_it(
         self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ):
+        several_series(fr_wind)
         self._set_sb(fr_wind, wind=[2], gaz=[3])
         sb_file = tmp_path / "user.dat"
         sb_file.write_text("# mine\nthermal_fr_gaz_group, 0 = 1")
@@ -835,17 +893,29 @@ class TestScenarioGroupRules:
         )
         assert groups == {}
 
+    @staticmethod
+    def _misc_gen_load(study: Study) -> ConversionTemplate:
+        """The load template, its component in its group but reading the 8
+        series of fr's misc gen, which have no legacy SB entry."""
+        study.get_areas()["fr"].set_misc_gen(pd.DataFrame(np.ones((8760, 8))))
+        data = load_conversion_template("load").model_dump(exclude_unset=True)
+        data["components"][0]["parameters"][0]["value"]["object_properties"][
+            "type"
+        ] = "misc_gen"
+        return ConversionTemplate.model_validate(data)
+
     def test_no_group_one_warning_per_template(
         self, fr_wind: Study, caplog: pytest.LogCaptureFixture
     ):
-        # Components that read no legacy object with a legacy SB entry (area
-        # nodes); and thermal clusters with a single series, all years random
         fr_wind.get_areas()["fr"].create_thermal_cluster(
             "coal", ThermalClusterProperties()
         )
         templates = {
+            # A single series, whatever the legacy SB: scenario-independent
             "area": self._template("area", "node_${area}_group"),
             "thermal": self._template("thermal"),
+            # Several series, but no legacy object with a legacy SB entry
+            "load": self._misc_gen_load(fr_wind),
         }
         converter = self._converter(fr_wind)
         with caplog.at_level(logging.WARNING):
@@ -855,12 +925,10 @@ class TestScenarioGroupRules:
         warnings = [
             r.message for r in caplog.records if "no scenario group" in r.message
         ]
-        assert len(warnings) == 1
-        assert all(c in warnings[0] for c in ("fr_node", "at_node"))
-        # A single series drawn at random: scenario-independent, no warning
-        thermals = [c for c in system.components if "thermal" in c.id]
-        assert len(thermals) == 2
-        assert not any(p.scenario_dependent for c in thermals for p in c.parameters)
+        assert len(warnings) == 1 and "fr_load" in warnings[0]
+        single = [c for c in system.components if c.id != "fr_load"]
+        assert len(single) == 5  # 3 nodes, 2 thermal clusters
+        assert not any(p.scenario_dependent for c in single for p in c.parameters)
 
     def test_skipped_component_gets_no_group(self, fr_wind: Study):
         # All-zero wind series: the component is skipped, its group not read
@@ -878,6 +946,7 @@ class TestScenarioGroupRules:
         fr_wind.get_areas()["fr"].create_thermal_cluster(
             "coal", ThermalClusterProperties()
         )
+        several_series(fr_wind)
         self._set_sb(fr_wind, gaz=[2], coal=[2])
         converter = self._converter(fr_wind)
         templates = {"thermal": self._template("thermal", "thermal_${area}_group")}
@@ -890,6 +959,7 @@ class TestScenarioGroupRules:
             converter.system_and_scenario_groups(templates)
 
     def test_shared_group_across_templates(self, fr_wind: Study):
+        several_series(fr_wind)
         self._set_sb(fr_wind, wind=[2], gaz=[3])
         templates = {
             "wind": self._template("wind", "shared_group"),
