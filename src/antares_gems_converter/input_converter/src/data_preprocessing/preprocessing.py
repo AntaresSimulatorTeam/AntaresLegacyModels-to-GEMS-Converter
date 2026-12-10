@@ -239,25 +239,19 @@ class ModelConversionPreprocessor:
         data = self._raw_value(obj)
         if not isinstance(data, pd.DataFrame):
             return data
-        time_series: pd.DataFrame = data
-
-        if getattr(obj, "column", None) is not None:
-            time_series: pd.Series = time_series.iloc[:, obj.column]  # type: ignore
-
-            if getattr(obj, "operation") and obj.operation is not None:
-                parameter_value: Union[
-                    pd.Series, pd.DataFrame, float
-                ] = obj.operation.execute(time_series, self.preprocessed_values)
-                if isinstance(parameter_value, float):
-                    self.preprocessed_values[self.param_id] = parameter_value
-                    return parameter_value
-                if isinstance(parameter_value, pd.Series):
-                    save_to_file(parameter_value, self.output_file)
-            else:
-                save_to_file(time_series, self.output_file)
-        else:
-            save_to_file(time_series, self.output_file)
-
+        values: Union[pd.DataFrame, pd.Series, float, int] = data
+        # A single series: the column read, or the only column of the matrix
+        if obj.column is not None or data.shape[1] == 1:
+            values = data.iloc[:, obj.column or 0]
+        if obj.operation is not None:
+            values = obj.operation.execute(values, self.preprocessed_values)
+        if isinstance(values, pd.Series) and values.nunique(dropna=False) == 1:
+            # A constant series is written as a scalar (NaN counts as a value)
+            values = float(values.iloc[0])
+        if isinstance(values, (int, float)):
+            self.preprocessed_values[self.param_id] = float(values)
+            return float(values)
+        save_to_file(values, self.output_file)
         return str(self.file_path).removesuffix(".tsv")
 
     def convert_param_value(

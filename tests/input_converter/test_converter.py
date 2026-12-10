@@ -34,8 +34,16 @@ from antares_gems_converter.input_converter.src.checks import (
 )
 from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
+from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
+    ConversionMode,
+)
+from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
+    ModelConversionPreprocessor,
+)
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
+    ConversionValue,
+    ObjectProperties,
     Operation,
     parse_conversion_template,
 )
@@ -43,10 +51,8 @@ from antares_gems_converter.input_converter.src.templates import (
     load_conversion_templates,
 )
 from antares_gems_converter.input_converter.src.utils import (
-    check_file_exists,
     dump_to_yaml,
 )
-from gems_craft.model.resolve_library import resolve_library
 from gems_craft.study.parsing import (
     ComponentParameterSchema,
     ComponentSchema,
@@ -55,8 +61,7 @@ from gems_craft.study.parsing import (
     SystemSchema,
     parse_yaml_system,
 )
-from gems_craft.study.resolve_components import resolve_system
-from gems_craft_hybrid.study.parsing import AreaConnectionsSchema, HybridSystemSchema
+from gems_craft_hybrid.study.parsing import HybridSystemSchema
 from tests.input_converter.conftest import (
     create_dataframe_from_constant,
     exclude_battery_artefacts,
@@ -333,16 +338,6 @@ class TestConverter:
         storage_components = result.components
         storage_connections = result.connections
 
-        inflows_path = "inflows_fr_short_term_storage_storage_1"
-        lower_rule_curve_path = "lower_rule_curve_fr_short_term_storage_storage_1"
-        pmax_injection_path = "max_injection_modulation_fr_short_term_storage_storage_1"
-        pmax_withdrawal_path = (
-            "max_withdrawal_modulation_fr_short_term_storage_storage_1"
-        )
-        upper_rule_curve_path = "upper_rule_curve_fr_short_term_storage_storage_1"
-        cost_injection_path = "injection_cost_fr_short_term_storage_storage_1"
-        cost_withdrawal_path = "withdrawal_cost_fr_short_term_storage_storage_1"
-        cost_level_path = "level_cost_fr_short_term_storage_storage_1"
         expected_storage_connections = [
             PortConnectionsSchema(
                 component1="fr_short_term_storage_storage_1",
@@ -394,38 +389,38 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="lower_rule_curve",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{lower_rule_curve_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="upper_rule_curve",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{upper_rule_curve_path}",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="max_injection_modulation",
                         time_dependent=True,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{pmax_injection_path}",
+                        value="max_injection_modulation_fr_short_term_storage_storage_1",
                     ),
                     ComponentParameterSchema(
                         id="max_withdrawal_modulation",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{pmax_withdrawal_path}",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="inflows",
-                        time_dependent=True,
-                        scenario_dependent=True,
+                        time_dependent=False,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{inflows_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="initial_level",
@@ -436,24 +431,24 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="injection_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{cost_injection_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="withdrawal_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{cost_withdrawal_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="level_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{cost_level_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="is_overflow_allowed",
@@ -469,15 +464,15 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="injection_variation_penalty",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"injection_variation_penalty_fr_short_term_storage_storage_1",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="withdrawal_variation_penalty",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"withdrawal_variation_penalty_fr_short_term_storage_storage_1",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="overflow_cost",
@@ -540,17 +535,17 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="cluster_min_gen_modulation",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value="cluster_min_gen_modulation_fr_thermal_gaz",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="cluster_max_generation",
-                        time_dependent=True,
-                        scenario_dependent=True,
+                        time_dependent=False,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value="cluster_max_generation_fr_thermal_gaz",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="min_power_per_unit",
@@ -674,7 +669,6 @@ class TestConverter:
         renewables_components = result.components
         renewables_connections = result.connections
 
-        available_power_path = "available_power_fr_renewable_generation"
         expected_renewables_connections = [
             PortConnectionsSchema(
                 component1="fr_renewable_generation",
@@ -705,10 +699,10 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="available_power",
-                        time_dependent=True,
-                        scenario_dependent=True,
+                        time_dependent=False,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=available_power_path,
+                        value=1.0,
                     ),
                 ],
                 properties=[
@@ -735,8 +729,9 @@ class TestConverter:
                 ts_interpretation=TimeSeriesInterpretation.PRODUCTION_FACTOR,
             ),
         )
+        factor = np.linspace(0, 1, 8760)
         local_study_w_thermal.get_areas()["fr"].get_renewables()["wind_pf"].set_series(
-            pd.DataFrame(create_dataframe_from_constant(lines=8760, value=1))
+            pd.DataFrame(factor)
         )
 
         converter = self._init_converter_from_study(
@@ -762,8 +757,8 @@ class TestConverter:
             / f"{available_power_param.value}.tsv"
         )
         written_series = pd.read_csv(series_path, sep="\t", header=None)
-        # factor 1.0 * nominal_capacity 150 * unit_count 3 = 450 MW
-        assert (written_series == 450.0).all().all()
+        # factor * nominal_capacity 150 * unit_count 3
+        assert written_series[0].to_numpy() == pytest.approx(450.0 * factor)
 
     def test_convert_disabled_renewable_is_skipped(
         self, local_study_w_thermal: Study, caplog: pytest.LogCaptureFixture
@@ -939,24 +934,24 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="nominal_pumping_capacity",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="nominal_pumping_capacity_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="nominal_generation_capacity",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="nominal_generation_capacity_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="minimum_generation",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="minimum_generation_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="pumping_efficiency",
@@ -967,31 +962,31 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="lower_rule_curve",
-                    time_dependent=True,
+                    time_dependent=False,
                     scenario_dependent=False,
                     scenario_group=None,
-                    value="lower_rule_curve_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="upper_rule_curve",
-                    time_dependent=True,
+                    time_dependent=False,
                     scenario_dependent=False,
                     scenario_group=None,
-                    value="upper_rule_curve_fr_hydro_storage",
+                    value=1.0,
                 ),
                 ComponentParameterSchema(
                     id="inflows",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="inflows_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="initial_and_final_level",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="initial_and_final_level_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="overflow_cost",
@@ -1065,7 +1060,6 @@ class TestConverter:
         solar_fr_connection = next(
             (conn for conn in solar_connections if conn.component1 == "fr_solar"), None
         )
-        solar_timeseries = "available_power_fr_solar"
         expected_solar_connection = PortConnectionsSchema(
             component1="fr_solar",
             port1="balance_port",
@@ -1094,9 +1088,9 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="available_power",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value=f"{solar_timeseries}",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                     scenario_group=None,
                 ),
             ],
@@ -1126,7 +1120,6 @@ class TestConverter:
             (conn for conn in load_connections if conn.component1 == "fr_load"), None
         )
 
-        load_timeseries = "load_fr_load"
         expected_load_connection = PortConnectionsSchema(
             component1="fr_load",
             port1="balance_port",
@@ -1140,9 +1133,9 @@ class TestConverter:
             parameters=[
                 ComponentParameterSchema(
                     id="load",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value=f"{load_timeseries}",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                     scenario_group=None,
                 ),
             ],
@@ -1199,9 +1192,9 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="available_power",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value="available_power_fr_wind",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                 ),
             ],
             properties=[
@@ -1296,9 +1289,9 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="available_power",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"available_power_fr_{generation_type}",
+                        value=1.0,
                     )
                 ],
                 properties=[
@@ -1382,9 +1375,9 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="available_power",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"available_power_fr_biomass",
+                        value=1.0,
                     )
                 ],
                 properties=[
@@ -1446,9 +1439,9 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="available_power",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value="available_power_fr_run_of_river",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                 ),
             ],
             properties=[
@@ -1510,21 +1503,6 @@ class TestConverter:
         links_components = result.components
         links_connections = result.connections
 
-        fr_it_direct_links_timeseries = "direct_capacity_fr_it_link"
-        fr_it_indirect_links_timeseries = "indirect_capacity_fr_it_link"
-        fr_it_direct_costs_timeseries = "direct_hurdle_cost_fr_it_link"
-        fr_it_indirect_costs_timeseries = "indirect_hurdle_cost_fr_it_link"
-        at_fr_direct_links_timeseries = "direct_capacity_at_fr_link"
-        at_fr_indirect_links_timeseries = "indirect_capacity_at_fr_link"
-        at_it_direct_links_timeseries = "direct_capacity_at_it_link"
-        at_it_indirect_links_timeseries = "indirect_capacity_at_it_link"
-        at_fr_direct_costs_timeseries = "direct_hurdle_cost_at_fr_link"
-        at_fr_indirect_costs_timeseries = "indirect_hurdle_cost_at_fr_link"
-        at_it_direct_costs_timeseries = "direct_hurdle_cost_at_it_link"
-        at_it_indirect_costs_timeseries = "indirect_hurdle_cost_at_it_link"
-        fr_it_loop_flow_timeseries = "loop_flow_fr_it_link"
-        at_fr_loop_flow_timeseries = "loop_flow_at_fr_link"
-        at_it_loop_flow_timeseries = "loop_flow_at_it_link"
         expected_link_component = [
             ComponentSchema(
                 id="fr_it_link",
@@ -1536,35 +1514,35 @@ class TestConverter:
                         time_dependent=True,
                         scenario_dependent=True,
                         scenario_group=None,
-                        value=f"{fr_it_direct_links_timeseries}",
+                        value="direct_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
                         scenario_dependent=True,
                         scenario_group=None,
-                        value=f"{fr_it_indirect_links_timeseries}",
+                        value="indirect_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_direct_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="indirect_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_indirect_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="loop_flow",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_loop_flow_timeseries}",
+                        value=0.0,
                     ),
                 ],
                 properties=[
@@ -1581,35 +1559,35 @@ class TestConverter:
                         time_dependent=True,
                         scenario_dependent=True,
                         scenario_group=None,
-                        value=f"{at_fr_direct_links_timeseries}",
+                        value="direct_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
                         scenario_dependent=True,
                         scenario_group=None,
-                        value=f"{at_fr_indirect_links_timeseries}",
+                        value="indirect_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_direct_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="indirect_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_indirect_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="loop_flow",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_loop_flow_timeseries}",
+                        value=0.0,
                     ),
                 ],
                 properties=[
@@ -1626,35 +1604,35 @@ class TestConverter:
                         time_dependent=True,
                         scenario_dependent=True,
                         scenario_group=None,
-                        value=f"{at_it_direct_links_timeseries}",
+                        value="direct_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
                         scenario_dependent=True,
                         scenario_group=None,
-                        value=f"{at_it_indirect_links_timeseries}",
+                        value="indirect_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_direct_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="indirect_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_indirect_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="loop_flow",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_loop_flow_timeseries}",
+                        value=0.0,
                     ),
                 ],
                 properties=[
@@ -1757,63 +1735,6 @@ class TestConverter:
             c for c in expected_data.components if c.id == "fr_battery"
         ]
         # TODO enrich
-
-    def test_hybrid_data_series_presence(self, tmp_path: Path):
-        local_path = Path(__file__).parent / "resources" / LOCAL_PATH
-        lib_paths: list = LIB_PATHS
-        model_list: list = "battery"
-
-        input_path = tmp_path / "input" / LOCAL_PATH
-        output_path = tmp_path / "output" / LOCAL_PATH
-        shutil.copytree(local_path, input_path)
-
-        converter = self._init_converter_from_path(
-            input_path, output_path, "hybrid", lib_paths, model_list
-        )
-        path_cc = (
-            Path(__file__).parent.parent.parent
-            / "src"
-            / "antares_gems_converter"
-            / "input_converter"
-            / "data"
-            / "model_configuration"
-            / "battery.yaml"
-        )
-
-        with path_cc.open() as template:
-            bc_data = parse_conversion_template(template)
-
-        result = converter.apply_conversion_template(bc_data)
-        area_connections = result.area_connections
-
-        output_path = converter.output_folder
-        path1 = output_path / "input" / "data-series" / "marginal_cost_fr_battery.tsv"
-        path2 = (
-            output_path
-            / "input"
-            / "data-series"
-            / "p_max_injection_modulation_fr_battery.tsv"
-        )
-        path3 = (
-            output_path
-            / "input"
-            / "data-series"
-            / "p_max_withdrawal_modulation_fr_battery.tsv"
-        )
-        path4 = (
-            output_path / "input" / "data-series" / "upper_rule_curve_fr_battery.tsv"
-        )
-        assert check_file_exists(path1)
-        assert check_file_exists(path2)
-        assert check_file_exists(path3)
-        assert check_file_exists(path4)
-        ### Compare area connections
-        expected_area_connections = [
-            AreaConnectionsSchema(
-                component="fr_battery", port="injection_port", area="fr"
-            )
-        ]
-        assert area_connections == expected_area_connections
 
     def test_hybrid_convert_study_path_to_input_study(self, tmp_path: Path):
         local_path = Path(__file__).parent / "resources" / LOCAL_PATH
@@ -2110,6 +2031,33 @@ class TestConverter:
 
         df = pd.Series([1, 2, 3, 4, 5, 6])
         assert operation.execute(df) == 6.0
+
+        # The maximum over all the columns of a matrix
+        assert operation.execute(pd.DataFrame([[1, 7], [3, 4]])) == 7.0
+
+    def test_calculate_value_series_with_nan_is_not_constant(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # NaN counts as a value: [nan, 5, 5] is written as a series, not a scalar
+        series = [np.nan, 5.0, 5.0]
+        preprocessor = ModelConversionPreprocessor(
+            study=None, mode=ConversionMode.FULL, output_folder=tmp_path  # type: ignore[arg-type]
+        )
+        preprocessor.param_id = "load"
+        monkeypatch.setattr(
+            preprocessor, "_raw_value", lambda obj: pd.DataFrame(series)
+        )
+        value = ConversionValue(
+            object_properties=ObjectProperties(type="load", area="fr")
+        )
+
+        assert preprocessor.calculate_value(value, "fr_load") == "load_fr_load"
+        written = pd.read_csv(
+            tmp_path / "input" / "data-series" / "load_fr_load.tsv",
+            sep="\t",
+            header=None,
+        )
+        assert written[0].to_numpy() == pytest.approx(series, nan_ok=True)
 
     def test_missing_preprocessed_value(self):
         operation = Operation(multiply_by="missing_key")
