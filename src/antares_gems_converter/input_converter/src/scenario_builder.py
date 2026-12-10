@@ -122,16 +122,46 @@ def read_user_scenario_builder(
         return None
 
 
-def groups_defined_in(sb_lines: list[str]) -> set[str]:
-    """Return the scenario groups that the lines of a modeler-scenariobuilder.dat
-    define: the text before the first comma of each line, blank lines and `#`
-    comments aside."""
-    lines = (line.strip() for line in sb_lines)
-    return {
-        line.split(",", 1)[0].strip()
-        for line in lines
-        if line and not line.startswith("#")
+def user_group_years(sb_lines: list[str], sb_file: Path | str) -> dict[str, set[int]]:
+    """Return {scenario group: its MC years} for the lines of `sb_file`, a
+    modeler-scenariobuilder.dat: `<group>, <MC year> = <series>` per line,
+    blank lines and `#` comments aside. A malformed line raises a ValueError."""
+    group_years: dict[str, set[int]] = {}
+    for number, line in enumerate(sb_lines, start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        group, _, entry = line.partition(",")
+        year, equals, _ = entry.partition("=")
+        try:
+            if not equals:
+                raise ValueError
+            group_years.setdefault(group.strip(), set()).add(int(year))
+        except ValueError:
+            raise ValueError(
+                f"{sb_file}, line {number}: expected '<group>, <MC year> = "
+                f"<series>', got '{line}'"
+            ) from None
+    return group_years
+
+
+def check_user_groups_cover(
+    group_years: dict[str, set[int]], nb_years: int, sb_file: Path | str
+) -> None:
+    """Raise a ValueError if a group of `sb_file`, the user's
+    modeler-scenariobuilder.dat, misses some of the `nb_years` MC years:
+    GemsPy rejects such a group."""
+    missing = {
+        group: sorted(set(range(nb_years)) - years)
+        for group, years in sorted(group_years.items())
+        if not set(range(nb_years)) <= years
     }
+    if missing:
+        raise ValueError(
+            f"{sb_file}: scenario groups without an entry for some of the "
+            f"{nb_years} MC years (0 to {nb_years - 1}), {{group: missing MC "
+            f"years}}: {missing}. Set all MC years."
+        )
 
 
 def clear_legacy_sb_entries(

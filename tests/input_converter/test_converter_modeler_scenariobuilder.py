@@ -744,6 +744,28 @@ class TestScenarioGroupRules:
         converter.process_all()
         assert self._written(converter).read_text() == "my_group, 0 = 1"
 
+    @pytest.mark.parametrize(
+        "content, message",
+        [
+            # Year 1 of 3 missing
+            ("g, 0 = 1\ng, 2 = 1\nh, 0 = 1\nh, 1 = 1\nh, 2 = 1", r"\{'g': \[1\]\}"),
+            # Trailing years missing
+            ("g, 0 = 1", r"\{'g': \[1, 2\]\}"),
+            ("g, 0 = 1\ng 1 = 1", "line 2: expected"),
+            ("g, x = 1", "line 1: expected"),
+        ],
+    )
+    def test_user_file_must_cover_every_mc_year(
+        self, fr_wind: Study, tmp_path: Path, content: str, message: str
+    ):
+        fr_wind.update_settings(
+            StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
+        )
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text(content)
+        with pytest.raises(ValueError, match=message):
+            self._converter(fr_wind, sb_file)
+
     def test_missing_user_file(
         self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ):

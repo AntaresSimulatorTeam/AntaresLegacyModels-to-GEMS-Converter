@@ -46,10 +46,11 @@ from antares_gems_converter.input_converter.src.parsing import (
     TemplateInstance,
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
-    groups_defined_in,
+    check_user_groups_cover,
     legacy_sb_source,
     read_user_scenario_builder,
     read_year_ts,
+    user_group_years,
     write_scenario_builder_file,
 )
 from antares_gems_converter.input_converter.src.templates import (
@@ -141,11 +142,6 @@ class AntaresStudyConverter:
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
         self.modeler_scenario_builder_file = modeler_scenario_builder_file
-        # The groups the user's file defines take their years from it
-        self.user_sb_lines = read_user_scenario_builder(
-            modeler_scenario_builder_file, logger
-        )
-        self.user_scenario_groups = groups_defined_in(self.user_sb_lines or [])
         try:
             self.mode = ConversionMode(mode)
         except ValueError:
@@ -201,6 +197,20 @@ class AntaresStudyConverter:
         self.output_optim_config_path = self.output_folder / "input" / OPTIM_CONFIG_FILE
         self.areas = self.study.get_areas()
         self.legacy_objects: list[ObjectProperties] = []
+        # The groups the user's file defines take their years from it, and
+        # must cover every MC year
+        self.user_sb_lines = read_user_scenario_builder(
+            modeler_scenario_builder_file, logger
+        )
+        group_years = user_group_years(
+            self.user_sb_lines or [], str(modeler_scenario_builder_file)
+        )
+        check_user_groups_cover(
+            group_years,
+            self.study.get_settings().general_parameters.nb_years,
+            str(modeler_scenario_builder_file),
+        )
+        self.user_scenario_groups = set(group_years)
 
     def _convert_instance(
         self,
