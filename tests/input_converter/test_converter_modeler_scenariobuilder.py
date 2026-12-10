@@ -735,6 +735,31 @@ class TestScenarioGroupRules:
         ]
         assert len(infos) == 1 and "'thermal'" in infos[0].message
 
+    def test_legacy_sb_read_only_when_needed(
+        self, fr_wind: Study, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("wind_fr_group, 0 = 1\nthermal_fr_gaz_group, 0 = 1")
+        converter = self._converter(fr_wind, sb_file)
+
+        def unreadable():
+            raise OSError("unreadable legacy SB")
+
+        monkeypatch.setattr(converter.study, "get_scenario_builder", unreadable)
+        templates = {
+            "wind": self._template("wind"),
+            "thermal": self._template("thermal"),
+        }
+        # The user file defines every group: the legacy SB is not read
+        _, groups = converter.system_and_scenario_groups(templates)
+        assert groups == {}
+        # A group it does not define needs the legacy SB, which stops the conversion
+        sb_file.write_text("wind_fr_group, 0 = 1")
+        converter = self._converter(fr_wind, sb_file)
+        monkeypatch.setattr(converter.study, "get_scenario_builder", unreadable)
+        with pytest.raises(OSError, match="unreadable legacy SB"):
+            converter.system_and_scenario_groups(templates)
+
     def test_user_file_written_without_generated_groups(
         self, fr_wind: Study, tmp_path: Path
     ):

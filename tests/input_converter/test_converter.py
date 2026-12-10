@@ -1023,9 +1023,7 @@ class TestConverter:
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
-        result = converter.apply_conversion_template(
-            resource_content, converter.study.get_scenario_builder()
-        )
+        result = converter.apply_conversion_template(resource_content)
         load_components = result.components
         load_connections = result.connections
 
@@ -1499,6 +1497,8 @@ class TestConverter:
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
+        # Empty legacy SB, a single series: the capacities are
+        # scenario-independent
         result = converter.apply_conversion_template(resource_content)
         links_components = result.components
         links_connections = result.connections
@@ -1512,14 +1512,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_fr_it_link",
                     ),
@@ -1557,14 +1557,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_at_fr_link",
                     ),
@@ -1602,14 +1602,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_at_it_link",
                     ),

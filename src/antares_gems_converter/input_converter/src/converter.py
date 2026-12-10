@@ -197,6 +197,7 @@ class AntaresStudyConverter:
         self.output_optim_config_path = self.output_folder / "input" / OPTIM_CONFIG_FILE
         self.areas = self.study.get_areas()
         self.legacy_objects: list[ObjectProperties] = []
+        self._read_legacy_sb: ScenarioBuilder | None = None
         # The groups the user's file defines take their years from it, and
         # must cover every MC year
         self.user_sb_lines = read_user_scenario_builder(
@@ -215,7 +216,6 @@ class AntaresStudyConverter:
     def _convert_instance(
         self,
         instance: TemplateInstance,
-        legacy_sb: ScenarioBuilder | None,
         id_suffix: str,
         mp: ModelConversionPreprocessor,
         fragment: SystemFragment,
@@ -239,7 +239,7 @@ class AntaresStudyConverter:
                 # " / " in group names comes from link IDs (e.g. "at / fr")
                 group = comp.scenario_group.replace(" / ", "_")
                 scenario_group, year_ts, scenario_independent = self._scenario_group(
-                    instance.name, comp, group, legacy_sb, mp
+                    instance.name, comp, group, mp
                 )
                 if scenario_group is None and not scenario_independent:
                     ungrouped.append(comp.id)
@@ -292,12 +292,19 @@ class AntaresStudyConverter:
                 )
         return ungrouped
 
+    def _legacy_sb(self) -> ScenarioBuilder:
+        """The legacy SB, read when a group first needs it, so that a user
+        file defining every group needs no readable legacy SB. An unreadable
+        legacy SB stops the conversion."""
+        if self._read_legacy_sb is None:
+            self._read_legacy_sb = self.study.get_scenario_builder()
+        return self._read_legacy_sb
+
     def _scenario_group(
         self,
         template_name: str,
         comp: ComponentConversionConfig,
         group: str,
-        legacy_sb: ScenarioBuilder | None,
         mp: ModelConversionPreprocessor,
     ) -> tuple[Optional[str], Optional[dict[int, int]], bool]:
         """Return `group`, the scenario group `comp` declares, or None, the
@@ -316,7 +323,7 @@ class AntaresStudyConverter:
         if group in self.user_scenario_groups:
             return group, None, False
         source = legacy_sb_source(template_name, comp)
-        year_ts = read_year_ts(legacy_sb, source) if source else None
+        year_ts = read_year_ts(self._legacy_sb(), source) if source else None
         if year_ts is None:
             return None, None, False
         if year_ts:
@@ -398,11 +405,10 @@ class AntaresStudyConverter:
     def apply_conversion_template(
         self,
         conversion_template: ConversionTemplate,
-        legacy_sb: ScenarioBuilder | None = None,
     ) -> SystemFragment:
         """Convert the study objects that `conversion_template` is
-        instantiated for (see `study_objects`); `legacy_sb` gives the scenario
-        groups (see `_scenario_group`).
+        instantiated for (see `study_objects`), with their scenario groups
+        (see `_scenario_group`).
 
         In hybrid mode, the fragment also lists the legacy objects to delete.
         """
@@ -418,7 +424,7 @@ class AntaresStudyConverter:
             ):
                 instance = conversion_template.instantiate(study_object.substitutions())
                 ungrouped += self._convert_instance(
-                    instance, legacy_sb, id_suffix, model_preprocessor, fragment
+                    instance, id_suffix, model_preprocessor, fragment
                 )
         # InvalidRequestForScenarioBuilder: a legacy object missing from the study
         except (KeyError, FileNotFoundError, InvalidRequestForScenarioBuilder) as e:
@@ -480,16 +486,14 @@ class AntaresStudyConverter:
         In hybrid mode, also record the legacy objects to delete in
         `self.legacy_objects`.
         """
-        # Read the legacy SB once and pass it to every model conversion
-        legacy_sb = self.study.get_scenario_builder()
+        # Read again, when a group first needs it: the study may have changed
+        self._read_legacy_sb = None
         converted = SystemFragment()
         for conversion_template in model_conversion_templates.values():
             self.logger.info(
                 f"Converting components of model {conversion_template.name}..."
             )
-            converted.merge(
-                self.apply_conversion_template(conversion_template, legacy_sb)
-            )
+            converted.merge(self.apply_conversion_template(conversion_template))
         self.legacy_objects = converted.legacy_objects
         # Two templates, or two ids equal once " / " is replaced (links a / b_c
         # and a_b / c), would give one component id twice
