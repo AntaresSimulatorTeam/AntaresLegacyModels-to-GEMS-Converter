@@ -134,7 +134,7 @@ class AntaresStudyConverter:
         period: Optional[int] = None,
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
-        modeler_scenario_builder_file: Optional[Path] = None,
+        modeler_scenario_builder_file: Optional[Path | str] = None,
     ):
         """
         Initialize processor

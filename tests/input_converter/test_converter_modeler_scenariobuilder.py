@@ -742,7 +742,7 @@ class TestScenarioGroupRules:
 
     @staticmethod
     def _converter(
-        study: Study, sb_file: Optional[Path] = None
+        study: Study, sb_file: Optional[Path | str] = None
     ) -> AntaresStudyConverter:
         return AntaresStudyConverter(
             study_input=study,
@@ -830,7 +830,9 @@ class TestScenarioGroupRules:
     ):
         sb_file = tmp_path / "user.dat"
         sb_file.write_text("my_group, 0 = 1")
-        converter = self._converter(fr_wind, sb_file)
+        # The file may be given as a str
+        converter = self._converter(fr_wind, str(sb_file))
+        assert converter.user_scenario_groups == {"my_group"}
         converter.process_all()
         assert self._written(converter).read_text() == "my_group, 0 = 1"
 
@@ -856,32 +858,32 @@ class TestScenarioGroupRules:
         with pytest.raises(ValueError, match=message):
             self._converter(fr_wind, sb_file)
 
-    def test_missing_user_file(
-        self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    @pytest.mark.parametrize(
+        "name, content",
+        [
+            ("absent.dat", None),
+            # Not UTF-8 (e.g. cp1252)
+            ("cp1252.dat", "# énergie\nmy_group, 0 = 1".encode("cp1252")),
+        ],
+    )
+    def test_unreadable_user_file(
+        self,
+        fr_wind: Study,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        name: str,
+        content: Optional[bytes],
     ):
-        # A warning, then as without a user file
-        with caplog.at_level(logging.WARNING):
-            converter = self._converter(fr_wind, tmp_path / "absent.dat")
-        assert "absent.dat" in caplog.text
-        converter.process_all()
-        assert not self._written(converter).exists()
-
-    def test_undecodable_user_file(
-        self, fr_wind: Study, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ):
-        # Not UTF-8 (e.g. cp1252): a warning, then as without a user file
-        sb_file = tmp_path / "cp1252.dat"
-        sb_file.write_bytes("# énergie\nmy_group, 0 = 1".encode("cp1252"))
+        # A warning naming the file, then as without a user file
+        sb_file = tmp_path / name
+        if content is not None:
+            sb_file.write_bytes(content)
         with caplog.at_level(logging.WARNING):
             converter = self._converter(fr_wind, sb_file)
-        assert "cp1252.dat" in caplog.text
+        assert name in caplog.text
         assert converter.user_sb_lines is None
-
-    def test_user_file_as_str(self, fr_wind: Study, tmp_path: Path):
-        sb_file = tmp_path / "user.dat"
-        sb_file.write_text("my_group, 0 = 1")
-        converter = self._converter(fr_wind, str(sb_file))  # type: ignore[arg-type]
-        assert converter.user_scenario_groups == {"my_group"}
+        converter.process_all()
+        assert not self._written(converter).exists()
 
     def test_component_that_fails_leaves_no_group(
         self, fr_wind: Study, monkeypatch: pytest.MonkeyPatch
