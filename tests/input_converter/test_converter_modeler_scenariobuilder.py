@@ -179,6 +179,9 @@ class TestConverterScenarioBuilder:
         fr_wind.update_settings(
             StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
         )
+        # Not constant: a constant series would be a scalar anyway
+        gaz = fr_wind.get_areas()["fr"].get_thermals()["gaz"]
+        gaz.set_series(pd.DataFrame(np.arange(8760.0)))
         sb = fr_wind.get_scenario_builder()
         sb.thermal.get_cluster("fr", "gaz").set_new_scenario(scenario)
         fr_wind.set_scenario_builder(sb)
@@ -188,10 +191,13 @@ class TestConverterScenarioBuilder:
             converter.load_and_check_templates()
         )
         assert groups == {}
-        assert all(c.scenario_group is None for c in system.components)
-        assert not any(
-            p.scenario_dependent for c in system.components for p in c.parameters
-        )
+        gaz_components = [c for c in system.components if "gaz" in c.id]
+        assert gaz_components
+        assert all(c.scenario_group is None for c in gaz_components)
+        parameters = {p.id: p for c in gaz_components for p in c.parameters}
+        # Its series is written as a time series, scenario-independent
+        assert parameters["cluster_max_generation"].time_dependent
+        assert not any(p.scenario_dependent for p in parameters.values())
 
     # -------------------------------------------------------------------------
     # Case 3 — hybrid mode: legacy SB cleared for converted areas, modeler SB
@@ -796,25 +802,26 @@ class TestScenarioGroupRules:
     def test_legacy_sb_read_only_when_needed(
         self, fr_wind: Study, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        sb_file = tmp_path / "user.dat"
-        sb_file.write_text("wind_fr_group, 0 = 1\nthermal_fr_gaz_group, 0 = 1")
-        converter = self._converter(fr_wind, sb_file)
-
-        def unreadable():
-            raise OSError("unreadable legacy SB")
-
-        monkeypatch.setattr(converter.study, "get_scenario_builder", unreadable)
         templates = {
             "wind": self._template("wind"),
             "thermal": self._template("thermal"),
         }
+
+        def unreadable():
+            raise OSError("unreadable legacy SB")
+
+        # Unreadable before the converter is built: not read at construction
+        monkeypatch.setattr(fr_wind, "get_scenario_builder", unreadable)
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("wind_fr_group, 0 = 1\nthermal_fr_gaz_group, 0 = 1")
+        converter = self._converter(fr_wind, sb_file)
+        assert converter.study is fr_wind
         # The user file defines every group: the legacy SB is not read
         _, groups = converter.system_and_scenario_groups(templates)
         assert groups == {}
         # A group it does not define needs the legacy SB, which stops the conversion
         sb_file.write_text("wind_fr_group, 0 = 1")
         converter = self._converter(fr_wind, sb_file)
-        monkeypatch.setattr(converter.study, "get_scenario_builder", unreadable)
         with pytest.raises(OSError, match="unreadable legacy SB"):
             converter.system_and_scenario_groups(templates)
 
@@ -934,11 +941,10 @@ class TestScenarioGroupRules:
         ]
 
     def test_skipped_component_gets_no_group(self, fr_wind: Study):
-        # All-zero wind series: the component is skipped, its group not read
-        fr_wind.get_areas()["fr"].set_wind(
-            create_dataframe_from_constant(8760, value=0)
-        )
-        self._set_sb(fr_wind, wind=[2])
+        # Several all-zero wind series, drawn at random: the component is
+        # skipped before its group is read, so no random-draw error
+        fr_wind.get_areas()["fr"].set_wind(pd.DataFrame(np.zeros((8760, 4))))
+        self._set_sb(fr_wind, wind=[None])
         converter = self._converter(fr_wind)
         system, groups = converter.system_and_scenario_groups(
             {"wind": self._template("wind")}
