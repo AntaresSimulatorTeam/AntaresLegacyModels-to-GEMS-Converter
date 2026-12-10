@@ -19,7 +19,10 @@ from typing import Optional
 from antares.craft.model.scenario_builder import ScenarioBuilder
 from antares.craft.model.study import Study
 
-from antares_gems_converter.input_converter.src.config import LEGACY_SB_TYPES
+from antares_gems_converter.input_converter.src.config import (
+    LEGACY_SB_ATTRS,
+    LEGACY_SB_FIELDS,
+)
 from antares_gems_converter.input_converter.src.parsing import (
     ComponentConversionConfig,
     ObjectProperties,
@@ -28,14 +31,10 @@ from antares_gems_converter.input_converter.src.parsing import (
 MODELER_SCENARIO_BUILDER_FILE = "modeler-scenariobuilder.dat"
 
 
-def get_legacy_sb(study: Study, logger: logging.Logger) -> ScenarioBuilder | None:
-    # Returns None (instead of raising) when the study has no SB or it cannot be read,
-    # so the rest of the conversion proceeds without SB data.
-    try:
-        return study.get_scenario_builder()
-    except Exception as e:
-        logger.warning(f"Could not read legacy scenario builder: {e}")
-        return None
+def has_legacy_sb_entry(source: ObjectProperties) -> bool:
+    """Whether the legacy object `source` reads has a legacy SB entry."""
+    field = LEGACY_SB_FIELDS.get(source.type)
+    return source.type in LEGACY_SB_ATTRS and (field is None or source.field == field)
 
 
 def legacy_sb_source(
@@ -50,7 +49,7 @@ def legacy_sb_source(
         if (
             parameter.scenario_dependent
             and source is not None
-            and source.type in LEGACY_SB_TYPES
+            and has_legacy_sb_entry(source)
         ):
             # Several fields of one object share its entry
             sources[(source.type, source.area, source.cluster, source.link)] = source
@@ -64,24 +63,48 @@ def legacy_sb_source(
     return next(iter(sources.values()), None)
 
 
+def _label(source: ObjectProperties) -> str:
+    if source.type == "link":
+        return f"link {source.link}"
+    if source.cluster is not None:
+        return f"{source.type} {source.area} / {source.cluster}"
+    return f"{source.type} {source.area}"
+
+
 def read_year_ts(
     legacy_sb: ScenarioBuilder | None, source: ObjectProperties
-) -> dict[int, int]:
-    """Return {year_index: ts_index} for the years with an explicit (not
-    random) legacy SB entry for `source`."""
+) -> dict[int, int] | None:
+    """Return {year_index: ts_index} for the legacy object `source`: all the
+    MC years, or {} when none has an SB entry (Antares draws the series at
+    random).
+
+    Return None when there is no SB information (no SB given). Raise a
+    ValueError when only some MC years have an SB entry: GemsPy cannot
+    reproduce the random draw of the others.
+    """
     if legacy_sb is None:
+        return None
+    sb_matrices = getattr(legacy_sb, LEGACY_SB_ATTRS[source.type])
+    if sb_matrices is None:  # storage_inflows only exists for v9.3+ studies
         return {}
-    sb_matrices = getattr(legacy_sb, source.type)
     if source.type == "link":
         # SB link ids are sorted alphabetically
         sb_matrix = sb_matrices.get_link(source.link)
+    elif source.type == "st_storage":
+        sb_matrix = sb_matrices.get_storage(source.area, source.cluster)
     elif source.cluster is not None:
         sb_matrix = sb_matrices.get_cluster(source.area, source.cluster)
     else:
         sb_matrix = sb_matrices.get_area(source.area)
-    return {
-        year: ts for year, ts in enumerate(sb_matrix.get_scenario()) if ts is not None
-    }
+    scenario = sb_matrix.get_scenario()
+    year_ts = {year: ts for year, ts in enumerate(scenario) if ts is not None}
+    missing = [year for year, ts in enumerate(scenario) if ts is None]
+    if year_ts and missing:
+        raise ValueError(
+            f"Legacy scenario builder of {_label(source)} is partially filled: "
+            f"MC years {missing} have no time series. Set all MC years."
+        )
+    return year_ts
 
 
 def read_user_scenario_builder(

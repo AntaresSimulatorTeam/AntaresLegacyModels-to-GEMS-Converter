@@ -56,9 +56,21 @@ MATRIX_TYPES_TO_GET_METHOD = {
     "misc_gen": "get_misc_gen_matrix",
 }
 
-# The object-properties types with a legacy SB entry, each also the name of its
-# legacy SB attribute: by cluster (thermal, renewable), by link, else by area
-LEGACY_SB_TYPES = {"thermal", "renewable", "load", "solar", "wind", "hydro", "link"}
+# The object-properties types with a legacy SB entry, mapped to their legacy SB
+# attribute: by cluster (thermal, renewable, st_storage), by link, else by area
+LEGACY_SB_ATTRS: dict[str, str] = {
+    "thermal": "thermal",
+    "renewable": "renewable",
+    "st_storage": "storage_inflows",
+    "load": "load",
+    "solar": "solar",
+    "wind": "wind",
+    "hydro": "hydro",
+    "link": "link",
+}
+# The types whose legacy SB entry only covers one field: short-term storage has
+# one for its inflows only (Antares 9.3+)
+LEGACY_SB_FIELDS: dict[str, str] = {"st_storage": "storage_inflows"}
 TIMESERIES_NAME_TO_METHOD = {
     "capacity_direct": "get_capacity_direct",
     "capacity_indirect": "get_capacity_indirect",

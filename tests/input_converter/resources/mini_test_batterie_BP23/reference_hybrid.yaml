@@ -33,20 +33,20 @@ system:
       value: 0.0
     - id: upper_rule_curve
       scenario-dependent: false
-      time-dependent: true
-      value: upper_rule_curve_fr_battery
+      time-dependent: false
+      value: 1.0
     - id: p_max_injection_modulation
       scenario-dependent: false
-      time-dependent: true
-      value: p_max_injection_modulation_fr_battery
+      time-dependent: false
+      value: 1.0
     - id: p_max_withdrawal_modulation
       scenario-dependent: false
-      time-dependent: true
-      value: p_max_withdrawal_modulation_fr_battery
+      time-dependent: false
+      value: 1.0
     - id: marginal_cost
       scenario-dependent: false
-      time-dependent: true
-      value: marginal_cost_fr_battery
+      time-dependent: false
+      value: 0.02
     properties:
     - id: carrier
       value: electricity

@@ -22,14 +22,14 @@ src/antares_gems_converter/
       converter.py             # AntaresStudyConverter orchestrator:
 - Reads an Antares study (full or hybrid mode)
 - `apply_conversion_template()` applies one template to the study and returns a `SystemFragment` (see "Template loop")
-- `load_and_check_templates()` loads the templates of `models_to_convert` and checks them against the lib files
+- `load_and_check_templates()` loads the templates of `models_to_convert` and checks them against the lib files and the study (`include` entries)
 - `system_and_scenario_groups(templates)` converts the templates and returns the GEMS system with its scenario groups; it writes no output file other than the data series
 - Full: also converts areas themselves into GEMS components
 - `process_all()` copies the libraries, writes modeler-scenariobuilder.dat, deletes the converted legacy objects (hybrid), dumps output/input/system.yml and writes optim-config.yml
 
-      templates.py - loads the YAML templates; `StudyObject` (a link, area or cluster, with its placeholder substitutions); `study_objects()` yields the objects a template is instantiated for, skipping those it excludes (`is_excluded()`) and the disabled clusters
+      templates.py - loads the YAML templates; `StudyObject` (a link, area or cluster, with its placeholder substitutions); `study_objects()` yields the objects a template is instantiated for: those matching its `include` (`matches()`), if any, minus those matching its `exclude` and the disabled clusters; `check_include_matches_study()` fails on an `include` entry that matches no object of the study
       checks.py - checks the templates against the provided lib files (model ids, and parameter/property ids in both directions)
-      scenario_builder.py - reads the legacy scenario builder: `legacy_sb_source()` gives the legacy object a component reads, `read_year_ts()` its entries; reads a user modeler-scenariobuilder.dat (`read_user_scenario_builder()`, `groups_defined_in()`), clears the legacy entries of deleted objects, writes modeler-scenariobuilder.dat (user lines + generated lines)
+      scenario_builder.py - reads the legacy scenario builder: `legacy_sb_source()` gives the legacy object a component reads, `read_year_ts()` its entries (raises a `ValueError` when only some MC years have one); reads a user modeler-scenariobuilder.dat (`read_user_scenario_builder()`, `groups_defined_in()`), clears the legacy entries of deleted objects, writes modeler-scenariobuilder.dat (user lines + generated lines)
       deletion.py - hybrid mode: deletes (or blanks) the converted Antares objects from the study copy in-place
       optim_config.py - writes the default optim-config.yml unless one exists
 
@@ -38,7 +38,7 @@ src/antares_gems_converter/
 - ConversionTemplate / TemplateInstance / ObjectKind - see "Template loop"; templates are validated at load
 - ParameterConversionConfig - parameter source: constant (float), matrix column, or object + optional operation
 - PropertyConversionConfig - property source (similar to ParameterConversionConfig; result always converted to string)
-- Operation - max / multiply_by / divide_by on a value or timeseries
+- Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values)
 - parse_conversion_template() - YAML file → ConversionTemplate
 - parse_library() - GEMS library YAML file → LibrarySchema (raises ValueError naming the file)
       config.py  - lookup dictionaries used by the converter
@@ -67,7 +67,7 @@ src/antares_gems_converter/
 - `convert_param_value(id, value_content, component_id)` - entry point: returns a constant directly, or delegates to `calculate_value()`
 - `calculate_value(obj, component_id)` - dispatches by object type: area, matrix (load/wind/solar/misc_gen), binding constraint, link, cluster, or hydro; builds the output `.tsv` path as `{param_id}_{component_id}.tsv`
 - Each `calculate_*` method fetches the relevant timeseries/scalar from antares-craft and optionally applies an `Operation`
-- Timeseries are saved to `output/input/data-series/` as `.tsv`, scalars are returned directly
+- Timeseries are saved to `output/input/data-series/` as `.tsv`, scalars are returned directly; a single series (the `column` read, or a matrix of one column) that is constant is returned as a scalar, and the converter then writes the parameter time- and scenario-independent
 - `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component
 
         data_classes.py        # ConversionMode enum (FULL, HYBRID)
@@ -116,18 +116,18 @@ The nested part is the template loop (see below).
 ```mermaid
 flowchart TD
     setup["<b>Setup</b><br/>copy the libs to model-libraries/<br/>create data-series/"]
-    load["<b>load_and_check_templates()</b><br/>YAML to ConversionTemplate, one per model<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>exclusion ill-formed or that can never match<br/>then checked against the lib files"]
-    sb["<b>get_legacy_sb()</b><br/>legacy scenario builder, read once"]
+    load["<b>load_and_check_templates()</b><br/>YAML to ConversionTemplate, one per model<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include<br/>then checked against the lib files and the study"]
+    sb["<b>study.get_scenario_builder()</b><br/>legacy scenario builder, read once"]
 
     subgraph perTemplate["For each template: apply_conversion_template() gives a SystemFragment"]
         direction TB
         subgraph perObject["For each study object (area, link or cluster, per for_each)"]
             direction TB
-            objs["<b>study_objects()</b><br/>skips the template's own exclusions<br/>and the disabled clusters"]
+            objs["<b>study_objects()</b><br/>keeps the objects matching the template's include, if any,<br/>skips its exclusions and the disabled clusters"]
             inst["<b>instantiate()</b><br/>all placeholders in one pass<br/>gives a TemplateInstance"]
             subgraph conv["_convert_instance()"]
                 direction TB
-                comps["components + .tsv series<br/>matrix components with empty or<br/>all-zero series skipped<br/><b>_scenario_group()</b> per component:<br/>several legacy objects read, or entries<br/>differing from the group's: ValueError"]
+                comps["components + .tsv series<br/>matrix components with empty or<br/>all-zero series skipped<br/><b>_scenario_group()</b> per component:<br/>several legacy objects read, partially filled entry,<br/>no entry with several series, or entries<br/>differing from the group's: ValueError<br/>no entry, single series: scenario-independent"]
                 full["<b>Full mode</b><br/>port connections, minus those<br/>touching a skipped component"]
                 hybrid["<b>Hybrid mode</b><br/>area connections, minus those of a<br/>skipped component<br/>+ legacy objects to delete"]
                 comps --> full
@@ -139,13 +139,13 @@ flowchart TD
         perObject -.-> err
     end
 
-    merge["<b>Merge the fragments</b><br/>a scenario group with different entries<br/>across templates: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
+    merge["<b>Merge the fragments</b><br/>duplicate component ids, or a scenario group<br/>with different entries across templates: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
     out["<b>Output</b><br/>modeler-scenariobuilder.dat: user file lines + generated groups, if any<br/>delete_legacy_objects(), hybrid only<br/>input/system.yml<br/>optim-config.yml, unless one exists"]
 
     setup --> load --> sb --> perTemplate --> merge --> out
 ```
 
-`get_legacy_sb()`, the template loop and the merge run in `system_and_scenario_groups()`, which `process_all()` calls with the templates from `load_and_check_templates()`.
+Reading the legacy SB, the template loop and the merge run in `system_and_scenario_groups()`, which `process_all()` calls with the templates from `load_and_check_templates()`.
 
 ### Template loop
 
@@ -157,11 +157,13 @@ flowchart TD
 | instance | `TemplateInstance` | the template instantiated for one study object, no placeholder left |
 | fragment | `SystemFragment` | the GEMS output of one or more instances |
 
-`apply_conversion_template()` loops over `study_objects(template, …)`, instantiates the template for each (`template.instantiate(study_object.substitutions())`) and converts the instance (`_convert_instance()`). Each component that declares a `scenario-group` gets it from `_scenario_group()`, as described in [docs/scenario-groups.md](docs/scenario-groups.md) (keep it in sync): from the user's modeler-scenariobuilder.dat if it defines the group, else from the explicit legacy SB entries of the one legacy object its scenario-dependent parameters read (`legacy_sb_source()`, types in `LEGACY_SB_TYPES`; several objects: `ValueError`). Components sharing a group must get the same entries (`SystemFragment.add_group()`). Per template, one info line lists the components grouped from the user file, one warning those left without a group. A missing or unreadable user file is a warning: the conversion goes on without it.
+`apply_conversion_template()` loops over `study_objects(template, …)`, instantiates the template for each (`template.instantiate(study_object.substitutions())`) and converts the instance (`_convert_instance()`). Each component that declares a `scenario-group` gets it from `_scenario_group()`, as described in [docs/scenario-groups.md](docs/scenario-groups.md) (keep it in sync): from the user's modeler-scenariobuilder.dat if it defines the group, else from the legacy SB entries of the one legacy object its scenario-dependent parameters read (`legacy_sb_source()`, types in `LEGACY_SB_ATTRS`; several objects: `ValueError`). Components sharing a group must get the same entries (`SystemFragment.add_group()`). Per template, one info line lists the components grouped from the user file, one warning those left without a group. A missing or unreadable user file is a warning: the conversion goes on without it. Duplicate component ids in the merged system raise a `ValueError` (e.g. links `a / b_c` and `a_b / c` both give `a_b_c_link`).
 
 - **`for_each`** is derived from the single template parameter: `name: link` → links (`${link}`, `${link}.area_from_id`, `${link}.area_to_id`); `name: area` with `cluster-type: <type>` → the clusters of that type in each area (`${area}` and `${<type>}`, e.g. `${thermal}`); `name: area` alone → areas (`${area}`). A validator rejects any other shape at load.
-- **Substitution** replaces the placeholders in every string of the template (values, not keys), in one pass, the longest placeholder first; a placeholder left raises a `ValueError`.
-- **`exclude`** (under the template parameter): the objects this template is not instantiated for; it applies to this template only. An entry sets `type` (an `ObjectKind`) and only `area`, `link`, or `area` and `cluster` for a cluster type. An excluded area also excludes its clusters and the links it is an end of; in a cluster exclusion, `${area}` stands for the area of the cluster. An entry must be able to match an object the template iterates over, so its `type` is `area` or the template's `for_each`:
+- **Substitution** replaces the placeholders in every string of the template (values, not keys), in one pass, the longest placeholder first. A placeholder the parameter does not give (`${aera}`, `${thermal}` in a renewable template) is rejected at load (`_placeholders()`), so `instantiate()` only asserts that none is left.
+- **`include` and `exclude`** (under the template parameter) take the same entries, matched by `templates.matches()`. An entry sets `type` (an `ObjectKind`) and only `area`, `link`, or `area` and `cluster` for a cluster type. An area entry also matches its clusters and the links it is an end of; in a cluster entry, `${area}` stands for the area of the cluster. Ids are the antares-craft ones: links are `<area 1> / <area 2>` with the areas in alphabetical order (`de / fr`, not `fr / de`).
+- **Selection:** `study_objects()` keeps the objects matching an `include` entry, minus those matching an `exclude` entry, minus the disabled clusters. Both keys only apply to their own template. Without `include`, every object the template iterates over is kept, as in the reference templates, which declare none. An empty `include` (`[]`, or `include:` with its entries commented out) is rejected at load, so that commenting out all its entries cannot silently convert every object.
+- **Checked at load** (`ConversionTemplate._check_entries()`): an entry must be able to match an object the template iterates over, so its `type` is `area` or the template's `for_each`:
 
   | template iterates over (`for_each`) | `type: area` | `type: link` | `type: <cluster type>` |
   |---|---|---|---|
@@ -169,8 +171,11 @@ flowchart TD
   | links | the links it is an end of | that link | rejected |
   | clusters of a type | its clusters of that type | rejected | that cluster, if of the template's type, else rejected |
 
-  `${area}` is the only placeholder in an entry, and only in a cluster exclusion (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected at load. Filling it is the user's responsibility: the reference templates only exclude what they cannot convert themselves (battery excludes the `z_batteries` areas). To keep e.g. the battery legacy artefacts from being converted by the area, thermal or link templates as well, the user declares them in the `exclude` of those templates (see `exclude_battery_artefacts` in `tests/input_converter/conftest.py`); in hybrid mode, excluded objects are not converted, hence not deleted, and stay legacy. Examples: see "`exclude` examples" below.
-- **`exclude` and `legacy-objects-to-delete` are distinct**: the former decides which objects are iterated over (both modes); the latter lists what hybrid mode removes from the study copy after the conversion.
+  `${area}` is the only placeholder in an entry, and only in a cluster entry (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected.
+- **Checked against the study** (`check_include_matches_study()`, called by `load_and_check_templates()`, before anything is converted): an `include` entry matching no object of the study, before `exclude`, is a `ValueError`; an `${area}` entry fails only if no area has such a cluster. An unmatched `exclude` entry is allowed: it excludes nothing.
+- **Objects not converted** stay legacy in hybrid mode (not converted, hence not deleted). In full mode they are absent from the system, but the other templates are not restricted with them: leaving an area out of one template leaves the components of the others connected to its missing node, and nothing checks it. Restrict the templates consistently.
+- **Filling `exclude` is the user's responsibility:** the reference templates only exclude what they cannot convert themselves (battery excludes the `z_batteries` areas). To keep e.g. the battery legacy artefacts from being converted by the area, thermal or link templates as well, the user declares them in the `exclude` of those templates (see `exclude_battery_artefacts` in `tests/input_converter/conftest.py`). Examples: see "`include` and `exclude` examples" below.
+- **`include`/`exclude` and `legacy-objects-to-delete` are distinct**: the former decide which objects are iterated over (both modes); the latter lists what hybrid mode removes from the study copy after the conversion.
 
 ### Two Conversion Modes
 
@@ -194,7 +199,10 @@ template:
   template-parameters:
     - name: <variable>                  # e.g., area
       cluster-type: <type>              # optional: thermal, renewable, st_storage
-      exclude:                          # optional: objects this template is not instantiated for (see "Template loop")
+      include:                          # optional: only the objects matching an entry; without it, every object (see "Template loop")
+        - id: <identifier>
+          object-properties: { type: ..., area: ... }
+      exclude:                          # optional: not the objects matching an entry, applied after include
         - id: <identifier>
           object-properties: { type: ..., area: ... }
 
@@ -236,12 +244,13 @@ template:
 - **Binding constraint fields**: use `%` and `.` separators (e.g., `${area}%z_batteries`, `${area}.${area}_batteries_inj`).
 - **Column indexing**: 0-based, references actual columns in Antares data matrices.
 - **Operations**: `divide_by` can reference another parameter by name (e.g., `divide_by: reservoir_capacity`).
+- **Constant series**: a single series (the `column` read, or a matrix of one column) that is constant is written as a scalar, time- and scenario-independent, whatever the template declares.
 - **Electricity carrier assumption**: all current templates assume components belong to the electricity system (`carrier: electricity`). Multi-energy support would require revisiting this assumption in every template.
 - **Identifier naming** (components, parameters, properties): `snake_case`; qualifier first (adjective before noun); `is_` prefix for booleans; units in schema metadata, not names. Component IDs start with the area: `${area}_<detail>` (e.g. `${area}_node`, `${area}_hydro_storage`) — never `<detail>_${area}`. Abbreviations whitelist: `gen` (generation), `prop` (proportional), `abs` (absolute), `alg` (algebraic), `min` (minimum), `max` (maximum), `num` (number), pollutant codes (`co2`, `nh3`, `so2`, `nox`, `pm2_5`, `pm5`, `pm10`, `nmvoc`, `op1`–`op5`). Everything else spelled out in full.
 
-### `exclude` examples
+### `include` and `exclude` examples
 
-The rules are in "Template loop" above; these examples go from simple to complex. Each entry has a free `id` and `object-properties` with exactly `{type: area, area: …}`, `{type: link, link: …}` or `{type: thermal|renewable|st_storage, area: …, cluster: …}`. Ids are the ones antares-craft gives (e.g. link `at / fr`): an entry with a wrong id is not rejected, it just excludes nothing.
+The rules are in "Template loop" above; these examples go from simple to complex. The same entries work in `include`, which keeps the matching objects instead (example 7). Each entry has a free `id` and `object-properties` with exactly `{type: area, area: …}`, `{type: link, link: …}` or `{type: thermal|renewable|st_storage, area: …, cluster: …}`. Ids are the ones antares-craft gives (e.g. link `at / fr`): an `exclude` entry with a wrong id is not rejected, it just excludes nothing.
 
 1. **An area, in a template instantiated for each area** (load, wind, solar, hydro…): no GEMS load for `fr`; in hybrid mode its legacy load is not blanked and stays legacy.
 
@@ -324,6 +333,21 @@ The rules are in "Template loop" above; these examples go from simple to complex
    ```
 
    In hybrid mode, the excluded objects are neither converted nor deleted: they stay legacy.
+
+7. **`include`, then `exclude`**, in the thermal template: all the clusters of `fr` but `coal`, and only `de_ccgt` in `de`. In hybrid mode, the other clusters stay legacy.
+
+   ```yaml
+       - name: area
+         cluster-type: thermal
+         include:
+           - id: all_fr
+             object-properties: {type: area, area: fr}
+           - id: de_ccgt
+             object-properties: {type: thermal, area: de, cluster: de_ccgt}
+         exclude:
+           - id: no_fr_coal
+             object-properties: {type: thermal, area: fr, cluster: coal}
+   ```
 
 **Rejected at load:**
 
@@ -475,7 +499,9 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 12. **YAML artifacts are discovered by their root key.** The consistency tests (`tests/consistency/`) run on every YAML file under `src/antares_gems_converter/`, classified by its single root key (`library`, `catalog`, `taxonomy`, `view`, `template`) in `tests/consistency/yaml_artifacts.py`. A new library, catalog, taxonomy or view config is therefore checked without touching the tests, provided it is a `.yml` file stored under the directory of its kind (`libs/`, `catalogs/`, `taxonomies/`, `views_config/`, subdirectories allowed); `test_yaml_artifacts.py` fails on an unrecognised YAML file or a misplaced one. The flattened copy of a taxonomy `<name>.yml` is `<name>_flattened.yml`, with the same id; when it exists, the view builder is given it instead of the main one.
 
-13. **Disabled clusters are skipped.** A thermal, renewable or short-term storage cluster with `enabled = False` contributes nothing in Antares, so the converter generates no component for it and logs a warning. In HYBRID mode it is not deleted either: it stays, still disabled, in the study. This is intentional — do not remove the check.
+13. **No random draw of legacy time series.** A `None` legacy SB entry means Antares draws the series at random, which GEMS cannot reproduce. For a component with a `scenario-group`, the conversion fails with a `ValueError` when the legacy SB is partially filled, or empty while the object has several series; empty with a single series, its parameters are written scenario-independent.
+
+14. **Disabled clusters are skipped.** A thermal, renewable or short-term storage cluster with `enabled = False` contributes nothing in Antares, so the converter generates no component for it and logs a warning. In HYBRID mode it is not deleted either: it stays, still disabled, in the study. This is intentional — do not remove the check.
 
 ---
 

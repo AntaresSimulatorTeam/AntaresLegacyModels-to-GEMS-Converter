@@ -201,56 +201,57 @@ class ModelConversionPreprocessor:
             return value
         return time_series
 
-    def calculate_value(
-        self, obj: ConversionValue, component_id: str
-    ) -> Union[float, str]:
+    def _raw_value(self, obj: ConversionValue) -> Any:
+        """The scalar or the full time series that `obj` reads from the study."""
         if obj.object_properties is None or obj.object_properties.type is None:
             raise ValueError(f"Object properties {obj} must not be None")
         type_resource: str = obj.object_properties.type
-        time_series: pd.DataFrame = pd.DataFrame()
-
-        self.file_path = Path(f"{self.param_id}_{component_id.replace(' / ','_')}.tsv")
-        self.output_file = self.output_folder / "input" / SERIES_FOLDER / self.file_path
-
         if type_resource == "area":
             return self.calculate_area_data_values(obj)
         elif type_resource in ["load", "wind", "solar", "misc_gen"]:
-            time_series = self.calculate_matrix_data_values(obj, type_resource)
+            return self.calculate_matrix_data_values(obj, type_resource)
         elif type_resource == "binding_constraint":
             # TODO No timeseries linked to binding constraints for the moment
-            return self.calculate_binding_constraint_data_values(obj)  # type: ignore
+            return self.calculate_binding_constraint_data_values(obj)
         elif type_resource == "link":
-            time_series = self.calculate_link_data_values(obj)
+            return self.calculate_link_data_values(obj)
         elif type_resource in ["st_storage", "thermal", "renewable"]:
-            data = self.calculate_cluster_data_values(type_resource, obj)
-            if isinstance(data, pd.DataFrame):
-                time_series = data
-            else:
-                return data
+            return self.calculate_cluster_data_values(type_resource, obj)
         elif type_resource in ["hydro"]:
-            data = self.calculate_hydro_data_values(obj)
-            if isinstance(data, pd.DataFrame):
-                time_series = data
-            else:
-                return data
+            return self.calculate_hydro_data_values(obj)
+        return pd.DataFrame()
 
-        if getattr(obj, "column", None) is not None:
-            time_series: pd.Series = time_series.iloc[:, obj.column]  # type: ignore
+    def num_series(self, value_content: ConversionValue) -> int:
+        """Number of time series (columns) that `value_content` reads: 1 for a
+        constant, a scalar or a single column."""
+        if value_content.constant is not None or value_content.column is not None:
+            return 1
+        value_content.check_validity()
+        data = self._raw_value(value_content)
+        return data.shape[1] if isinstance(data, pd.DataFrame) else 1
 
-            if getattr(obj, "operation") and obj.operation is not None:
-                parameter_value: Union[
-                    pd.Series, pd.DataFrame, float
-                ] = obj.operation.execute(time_series, self.preprocessed_values)
-                if isinstance(parameter_value, float):
-                    self.preprocessed_values[self.param_id] = parameter_value
-                    return parameter_value
-                if isinstance(parameter_value, pd.Series):
-                    save_to_file(parameter_value, self.output_file)
-            else:
-                save_to_file(time_series, self.output_file)
-        else:
-            save_to_file(time_series, self.output_file)
+    def calculate_value(
+        self, obj: ConversionValue, component_id: str
+    ) -> Union[float, str]:
+        self.file_path = Path(f"{self.param_id}_{component_id.replace(' / ','_')}.tsv")
+        self.output_file = self.output_folder / "input" / SERIES_FOLDER / self.file_path
 
+        data = self._raw_value(obj)
+        if not isinstance(data, pd.DataFrame):
+            return data
+        values: Union[pd.DataFrame, pd.Series, float, int] = data
+        # A single series: the column read, or the only column of the matrix
+        if obj.column is not None or data.shape[1] == 1:
+            values = data.iloc[:, obj.column or 0]
+        if obj.operation is not None:
+            values = obj.operation.execute(values, self.preprocessed_values)
+        if isinstance(values, pd.Series) and values.nunique(dropna=False) == 1:
+            # A constant series is written as a scalar (NaN counts as a value)
+            values = float(values.iloc[0])
+        if isinstance(values, (int, float)):
+            self.preprocessed_values[self.param_id] = float(values)
+            return float(values)
+        save_to_file(values, self.output_file)
         return str(self.file_path).removesuffix(".tsv")
 
     def convert_param_value(
