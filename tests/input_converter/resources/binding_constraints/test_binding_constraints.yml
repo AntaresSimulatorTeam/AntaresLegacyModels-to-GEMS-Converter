@@ -1,0 +1,22 @@
+# Test library, after specs/contraintes_couplantes/modele_bc_somme.yml. The flow
+# port type is that of antares_legacy_models, which the thermal clusters use.
+
+library:
+  id: test_binding_constraints
+  dependencies: [antares_legacy_models]
+
+  models:
+    - id: bc_sum_hourly_less
+      parameters:
+        - id: rhs
+          time-dependent: true
+          scenario-dependent: true
+        - id: coefficient
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: production
+          type: flow
+      binding-constraints:
+        - id: bc_hourly
+          expression: coefficient * sum_connections(production.flow) <= rhs

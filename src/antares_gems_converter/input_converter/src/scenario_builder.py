@@ -14,11 +14,13 @@ entries of deleted objects, and write modeler-scenariobuilder.dat."""
 import logging
 import shutil
 from pathlib import Path
+from typing import Optional
 
 from antares.craft.model.scenario_builder import ScenarioBuilder
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
+    BINDING_CONSTRAINT_SB_ATTR,
     CLUSTER_TYPE_TO_SB_ATTR,
     LINK_TYPE_TO_SCENARIO_BUILDER_ATTR,
     MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR,
@@ -46,7 +48,12 @@ def read_year_ts(
         return None
     # Links, cluster types (thermal/renewable/st_storage inflows) and area matrix
     # types (wind/solar/load/hydro/ror) have their own SB attribute
-    if study_object.kind == ObjectKind.LINK:
+    attr: Optional[str]
+    if study_object.kind == ObjectKind.BINDING_CONSTRAINT:
+        # Binding constraints share the entries of their group
+        attr = BINDING_CONSTRAINT_SB_ATTR
+        label = f"binding constraint group {study_object.group}"
+    elif study_object.kind == ObjectKind.LINK:
         attr = LINK_TYPE_TO_SCENARIO_BUILDER_ATTR.get(template_name)
         label = f"link {study_object.link}"
     elif study_object.kind == ObjectKind.AREA:
@@ -61,7 +68,9 @@ def read_year_ts(
     sb_matrices = getattr(legacy_sb, attr)
     if sb_matrices is None:  # storage_inflows only exists for v9.3+ studies
         return {}
-    if study_object.kind == ObjectKind.LINK:
+    if study_object.kind == ObjectKind.BINDING_CONSTRAINT:
+        sb_matrix = sb_matrices.get_group(study_object.group)
+    elif study_object.kind == ObjectKind.LINK:
         # SB link ids are sorted alphabetically
         sb_matrix = sb_matrices.get_link(study_object.link)
     elif study_object.kind == ObjectKind.AREA:

@@ -333,7 +333,9 @@ class AntaresStudyConverter:
             for study_object in study_objects(
                 conversion_template, self.study, self.areas, self.logger
             ):
-                instance = conversion_template.instantiate(study_object.substitutions())
+                instance = conversion_template.instantiate(
+                    study_object.substitutions(), study_object.term_substitutions()
+                )
                 year_ts = read_year_ts(
                     legacy_sb, conversion_template.name, study_object
                 )
