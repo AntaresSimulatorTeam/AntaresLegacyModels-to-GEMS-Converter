@@ -110,11 +110,14 @@ class AntaresStudyConverter:
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
         modeler_scenario_builder_file: Optional[Path] = None,
+        external_data_folder: Optional[Path] = None,
     ):
         """
         Initialize processor
         """
         self.logger = logger
+        # Where templates read external-data files
+        self.external_data_folder = external_data_folder
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
         self.modeler_scenario_builder_file = modeler_scenario_builder_file
@@ -281,7 +284,13 @@ class AntaresStudyConverter:
         `scenario_independent` makes all its parameters scenario-independent."""
         parameters = []
         for param in comp.parameters:
-            value = mp.convert_param_value(param.id, param.value, comp.id)
+            value = mp.convert_param_value(
+                param.id,
+                param.value,
+                comp.id,
+                param.time_dependent,
+                param.scenario_dependent,
+            )
             is_series = isinstance(value, str)
             parameters.append(
                 ComponentParameterSchema(
@@ -336,7 +345,7 @@ class AntaresStudyConverter:
         """
         fragment = SystemFragment()
         model_preprocessor = ModelConversionPreprocessor(
-            self.study, self.mode, self.output_folder
+            self.study, self.mode, self.output_folder, self.external_data_folder
         )
         id_suffix = self._component_id_suffix(conversion_template)
         try:

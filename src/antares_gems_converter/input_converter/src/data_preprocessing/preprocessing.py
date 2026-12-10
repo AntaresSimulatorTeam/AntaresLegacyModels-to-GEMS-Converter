@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Union
+from typing import Any, Optional, Union
 
 import pandas as pd
 from antares.craft.model.binding_constraint import BindingConstraint, ConstraintTerm
@@ -15,27 +15,134 @@ from antares_gems_converter.input_converter.src.config import (
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
 )
-from antares_gems_converter.input_converter.src.parsing import ConversionValue
+from antares_gems_converter.input_converter.src.parsing import (
+    ConversionValue,
+    ExternalData,
+    PropertyConversionValue,
+)
 from antares_gems_converter.input_converter.src.utils import (
     check_dataframe_validity,
     save_to_file,
 )
 
 SERIES_FOLDER = "data-series"
+HOURS_PER_YEAR = 8760
+EXTERNAL_DATA_SEPARATORS = {".csv": ",", ".tsv": "\t"}
 
 
 class ModelConversionPreprocessor:
     param_id: str
 
-    def __init__(self, study: Study, mode: ConversionMode, output_folder: Path):
+    def __init__(
+        self,
+        study: Study,
+        mode: ConversionMode,
+        output_folder: Path,
+        external_data_folder: Optional[Path] = None,
+    ):
         # Values computed by an earlier parameter, referenced by `divide_by`.
         # Per instance: a class-level dict leaked values across conversions.
         self.preprocessed_values: dict[str, float] = {}
         self.study = study
         self.mode = mode
         self.output_folder = output_folder
+        self.external_data_folder = external_data_folder
+        # Files of the external data folder, read once: (path, is a table) -> data
+        self._external_files: dict[tuple[Path, bool], pd.DataFrame] = {}
         self.output_file = Path(".")
         self.file_path = Path(".")
+
+    def _external_path(self, file: str) -> tuple[Path, str]:
+        """The path of `file` in the external data folder, and its separator."""
+        if self.external_data_folder is None:
+            raise ValueError(
+                f"external-data '{file}': no external_data_folder is configured"
+            )
+        folder = self.external_data_folder.resolve()
+        path = (folder / file).resolve()
+        if not path.is_relative_to(folder):
+            raise ValueError(f"external-data '{file}' is outside {folder}")
+        if path.suffix not in EXTERNAL_DATA_SEPARATORS:
+            raise ValueError(f"external-data '{file}': expected a .csv or .tsv file")
+        if not path.is_file():
+            raise ValueError(f"external-data '{file}' not found in {folder}")
+        return path, EXTERNAL_DATA_SEPARATORS[path.suffix]
+
+    def _read_external(self, file: str, is_table: bool) -> pd.DataFrame:
+        """The series file (numbers, no header) or the keyed table (text,
+        first column as index) `file`, read once."""
+        path, sep = self._external_path(file)
+        if (path, is_table) in self._external_files:
+            return self._external_files[(path, is_table)]
+        if is_table:
+            data = pd.read_csv(
+                path, sep=sep, index_col=0, dtype=str, skipinitialspace=True
+            )
+            if not data.index.is_unique:
+                raise ValueError(
+                    f"external-data '{file}': the table has duplicate keys"
+                )
+        else:
+            data = pd.read_csv(path, sep=sep, header=None)
+            try:
+                data = data.apply(pd.to_numeric)
+            except ValueError as e:
+                raise ValueError(f"external-data '{file}': {e}") from e
+            # An empty cell or a short row
+            if data.isna().any().any():
+                raise ValueError(f"external-data '{file}': missing values")
+        self._external_files[(path, is_table)] = data
+        return data
+
+    def _read_external_cell(
+        self, external: ExternalData, as_number: bool
+    ) -> Union[float, str]:
+        assert external.cell is not None
+        table = self._read_external(external.file, is_table=True)
+        key, field = external.cell.key, external.cell.field
+        label = f"external-data '{external.file}', key '{key}', field '{field}'"
+        if key not in table.index or field not in table.columns:
+            raise ValueError(f"{label}: not in the table")
+        value = table.at[key, field]
+        if pd.isna(value):
+            raise ValueError(f"{label}: empty")
+        if not as_number:
+            return str(value)
+        try:
+            return float(value)
+        except ValueError:
+            raise ValueError(f"{label}: '{value}' is not a number") from None
+
+    def _cell_value(self, obj: ConversionValue) -> Union[float, str]:
+        """The value of an external-data cell: a number for a parameter, the
+        text for a property (a number if an operation applies)."""
+        assert obj.external_data is not None
+        as_number = obj.operation is not None or not isinstance(
+            obj, PropertyConversionValue
+        )
+        value = self._read_external_cell(obj.external_data, as_number)
+        if obj.operation is not None:
+            value = float(obj.operation.execute(float(value), self.preprocessed_values))
+        if isinstance(value, float):
+            self.preprocessed_values[self.param_id] = value
+        return value
+
+    @staticmethod
+    def _check_external_shape(
+        file: str,
+        values: Union[pd.DataFrame, pd.Series],
+        time_dependent: bool,
+        scenario_dependent: bool,
+    ) -> None:
+        rows = len(values)
+        columns = 1 if isinstance(values, pd.Series) else values.shape[1]
+        expected_rows = HOURS_PER_YEAR if time_dependent else 1
+        if rows != expected_rows or (not scenario_dependent and columns != 1):
+            raise ValueError(
+                f"external-data '{file}': {rows} rows and {columns} columns, "
+                f"expected {expected_rows} rows"
+                + ("" if scenario_dependent else " and 1 column")
+            )
 
     def calculate_matrix_data_values(
         self, obj: ConversionValue, type_resource: str
@@ -202,9 +309,12 @@ class ModelConversionPreprocessor:
         return time_series
 
     def _raw_value(self, obj: ConversionValue) -> Any:
-        """The scalar or the full time series that `obj` reads from the study."""
-        if obj.object_properties is None or obj.object_properties.type is None:
-            raise ValueError(f"Object properties {obj} must not be None")
+        """The scalar or the full time series that `obj` reads from the study
+        or from an external series file."""
+        if obj.external_data is not None:
+            return self._read_external(obj.external_data.file, is_table=False)
+        # Not a constant (handled by the callers): object-properties is set
+        assert obj.object_properties is not None
         type_resource: str = obj.object_properties.type
         if type_resource == "area":
             return self.calculate_area_data_values(obj)
@@ -226,23 +336,39 @@ class ModelConversionPreprocessor:
         constant, a scalar or a single column."""
         if value_content.constant is not None or value_content.column is not None:
             return 1
-        value_content.check_validity()
         data = self._raw_value(value_content)
         return data.shape[1] if isinstance(data, pd.DataFrame) else 1
 
     def calculate_value(
-        self, obj: ConversionValue, component_id: str
+        self,
+        obj: ConversionValue,
+        component_id: str,
+        time_dependent: bool = False,
+        scenario_dependent: bool = False,
     ) -> Union[float, str]:
+        """`time_dependent` and `scenario_dependent` give the expected shape of
+        an external series."""
         self.file_path = Path(f"{self.param_id}_{component_id.replace(' / ','_')}.tsv")
         self.output_file = self.output_folder / "input" / SERIES_FOLDER / self.file_path
 
         data = self._raw_value(obj)
         if not isinstance(data, pd.DataFrame):
             return data
-        values: Union[pd.DataFrame, pd.Series, float, int] = data
+        external = obj.external_data
+        if external is not None and (obj.column or 0) >= data.shape[1]:
+            raise ValueError(
+                f"external-data '{external.file}': no column {obj.column}, "
+                f"it has {data.shape[1]}"
+            )
+        series: Union[pd.DataFrame, pd.Series] = data
         # A single series: the column read, or the only column of the matrix
         if obj.column is not None or data.shape[1] == 1:
-            values = data.iloc[:, obj.column or 0]
+            series = data.iloc[:, obj.column or 0]
+        if external is not None:
+            self._check_external_shape(
+                external.file, series, time_dependent, scenario_dependent
+            )
+        values: Union[pd.DataFrame, pd.Series, float, int] = series
         if obj.operation is not None:
             values = obj.operation.execute(values, self.preprocessed_values)
         if isinstance(values, pd.Series) and values.nunique(dropna=False) == 1:
@@ -255,18 +381,26 @@ class ModelConversionPreprocessor:
         return str(self.file_path).removesuffix(".tsv")
 
     def convert_param_value(
-        self, id: str, value_content: ConversionValue, component_id: str
+        self,
+        id: str,
+        value_content: ConversionValue,
+        component_id: str,
+        time_dependent: bool = False,
+        scenario_dependent: bool = False,
     ) -> Union[str, float]:
         self.param_id = id
         if value_content.constant is not None:
             return value_content.constant
-        value_content.check_validity()
-        return self.calculate_value(value_content, component_id)
+        if value_content.is_table_cell:
+            return self._cell_value(value_content)
+        return self.calculate_value(
+            value_content, component_id, time_dependent, scenario_dependent
+        )
 
     def check_timeseries_validity(self, value_content: ConversionValue) -> bool:
-        if value_content.constant is not None:
+        # Only the series of the study are checked
+        if value_content.constant is not None or value_content.external_data:
             return True
-        value_content.check_validity()
         if value_content.object_properties.type in [  # type: ignore
             "load",
             "wind",

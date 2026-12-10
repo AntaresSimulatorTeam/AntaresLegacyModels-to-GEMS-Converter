@@ -25,7 +25,10 @@ ACCURATE_TEMPLATE_PATH = Path(
 
 
 def convert_study(
-    study_dir: Path, study_name: str, model_list: list[str]
+    study_dir: Path,
+    study_name: str,
+    model_list: list[str],
+    external_data_folder: Optional[Path] = None,
 ) -> tuple[Path, Path]:
     """Take the study study_dir / study_name and generate a hybrid study where all the components of the listed models are converted in GEMS format, according library ANTARES_LEGACY_MODELS_PATH."""
     log_path = ""
@@ -39,6 +42,7 @@ def convert_study(
         "output_folder": converter_output_folder,
         "lib_paths": ANTARES_LEGACY_MODELS_PATH,
         "models_to_convert": model_list,
+        "external_data_folder": external_data_folder,
     }
     converter = AntaresStudyConverter(**params)  # type: ignore
     converter.process_all()

@@ -150,6 +150,14 @@ def main() -> None:
                 PathType(exists=True, file_ok=True)(path)
         except ArgumentTypeError as e:
             sys.exit(f"Aborting: Invalid lib_paths in configuration file: {e}")
+        raw_external_data_folder = config_parser.get(
+            "study", "external_data_folder", fallback=""
+        ).strip()
+        external_data_folder = (
+            path_validator(raw_external_data_folder)
+            if raw_external_data_folder
+            else None
+        )
     except ArgumentTypeError as e:
         sys.exit(f"Aborting: Invalid path in configuration file: {e}")
     except NoOptionError as e:
@@ -182,6 +190,7 @@ def main() -> None:
         output_folder=output_folder,
         lib_paths=lib_paths,
         models_to_convert=models_to_convert,
+        external_data_folder=external_data_folder,
     )
     converter.process_all()
 

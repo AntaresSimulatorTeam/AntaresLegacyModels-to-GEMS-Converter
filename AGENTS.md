@@ -36,7 +36,7 @@ src/antares_gems_converter/
 
       parsing.py - Pydantic models for YAML conversion templates
 - ConversionTemplate / TemplateInstance / ObjectKind - see "Template loop"; templates are validated at load
-- ParameterConversionConfig - parameter source: constant (float), matrix column, or object + optional operation
+- ParameterConversionConfig - parameter source: constant (float), object (optional column), or external data (`ExternalData`: a series file, optional column, or a `TableCell` of a keyed table), + optional operation; exactly one source, a known object type and a column >= 0, checked at load
 - PropertyConversionConfig - property source (similar to ParameterConversionConfig; result always converted to string)
 - Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values)
 - parse_conversion_template() - YAML file → ConversionTemplate
@@ -67,6 +67,7 @@ src/antares_gems_converter/
 - `convert_param_value(id, value_content, component_id)` - entry point: returns a constant directly, or delegates to `calculate_value()`
 - `calculate_value(obj, component_id)` - dispatches by object type: area, matrix (load/wind/solar/misc_gen), binding constraint, link, cluster, or hydro; builds the output `.tsv` path as `{param_id}_{component_id}.tsv`
 - Each `calculate_*` method fetches the relevant timeseries/scalar from antares-craft and optionally applies an `Operation`
+- External data (`[study] external_data_folder`): each file is read once (`_read_external`); series files go through the same path as study series (`_raw_value`), table cells are returned inline (`_cell_value`); a bad file, key, column, value, missing value or shape raises a `ValueError`
 - Timeseries are saved to `output/input/data-series/` as `.tsv`, scalars are returned directly; a single series (the `column` read, or a matrix of one column) that is constant is returned as a scalar, and the converter then writes the parameter time- and scenario-independent
 - `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component
 
@@ -212,13 +213,18 @@ template:
           time-dependent: true|false
           scenario-dependent: true|false
           value:
-            constant: <number>            # OR object-properties reference below
+            constant: <number>            # OR object-properties reference OR external-data below
             object-properties:
               type: area|thermal|link|load|solar|wind|st_storage|binding_constraint|hydro|misc_gen
               area: ${area}
               cluster: ${thermal}         # for cluster types
               field: <antares_craft_field>
-            column: <int>                 # optional: extract specific column from matrix
+            external-data:                # a .csv/.tsv file of [study] external_data_folder
+              file: ${area}/<file>.csv    # series: no header, rows = 8760 hours (1 if not time-dependent), columns = series
+              cell:                       # optional: one value of a keyed table (header row, first column = key);
+                key: ${area}              #   parameter neither time- nor scenario-dependent, or property
+                field: <column_header>
+            column: <int>                 # optional: extract specific column from matrix (not with cell)
             operation:                    # optional: transform after extraction
               type: max                   # OR multiply_by: <value> OR divide_by: <param_ref>
       properties:                         # optional: component properties (string values)
@@ -243,6 +249,7 @@ template:
 - **Binding constraint fields**: use `%` and `.` separators (e.g., `${area}%z_batteries`, `${area}.${area}_batteries_inj`).
 - **Column indexing**: 0-based, references actual columns in Antares data matrices.
 - **Operations**: `divide_by` can reference another parameter by name (e.g., `divide_by: reservoir_capacity`).
+- **External data**: files are read and rewritten (series to `data-series/`, cells inline), never copied. A bare `${link}` is rejected in `file` and `cell.key` (link ids contain `" / "`): use `${link}.area_from_id` / `.area_to_id`. An external series reads no legacy object, so its scenario group cannot come from the legacy SB.
 - **Constant series**: a single series (the `column` read, or a matrix of one column) that is constant is written as a scalar, time- and scenario-independent, whatever the template declares.
 - **Electricity carrier assumption**: all current templates assume components belong to the electricity system (`carrier: electricity`). Multi-energy support would require revisiting this assumption in every template.
 - **Identifier naming** (components, parameters, properties): `snake_case`; qualifier first (adjective before noun); `is_` prefix for booleans; units in schema metadata, not names. Component IDs start with the area: `${area}_<detail>` (e.g. `${area}_node`, `${area}_hydro_storage`) — never `<detail>_${area}`. Abbreviations whitelist: `gen` (generation), `prop` (proportional), `abs` (absolute), `alg` (algebraic), `min` (minimum), `max` (maximum), `num` (number), pollutant codes (`co2`, `nh3`, `so2`, `nox`, `pm2_5`, `pm5`, `pm10`, `nmvoc`, `op1`–`op5`). Everything else spelled out in full.
