@@ -22,6 +22,7 @@ from antares.craft.model.study import Study
 from antares_gems_converter.input_converter.src.config import (
     HYDRO_SB_SHARED_FIELDS,
     HYDRO_TYPE_TO_SET_METHOD,
+    MATRIX_TYPES_TO_GET_METHOD,
     MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR,
     MATRIX_TYPES_TO_SET_METHOD,
     STUDY_LEVEL_DELETION,
@@ -81,11 +82,27 @@ def delete_legacy_objects(
                 legacy_component.type in MATRIX_TYPES_TO_SET_METHOD
                 and legacy_component.area is not None
             ):
-                # To "delete" legacy wind, solar or load object, we simply set an empty timeseries
-                getattr(
-                    areas[legacy_component.area],
-                    MATRIX_TYPES_TO_SET_METHOD[legacy_component.type],
-                )(pd.DataFrame())
+                legacy_area = areas[legacy_component.area]
+                if legacy_component.column is None:
+                    # To "delete" legacy wind, solar or load object, we simply set an empty timeseries
+                    matrix = pd.DataFrame()
+                else:
+                    # Only this column is converted, e.g. one misc_gen technology
+                    matrix = getattr(
+                        legacy_area, MATRIX_TYPES_TO_GET_METHOD[legacy_component.type]
+                    )().copy()
+                    # An absent column must be excluded by the template's filter
+                    if legacy_component.column >= matrix.shape[1]:
+                        raise ValueError(
+                            f"Area '{legacy_component.area}': its "
+                            f"{legacy_component.type} matrix has no column "
+                            f"{legacy_component.column}; exclude this area with a "
+                            f"filter in the template"
+                        )
+                    matrix.iloc[:, legacy_component.column] = 0
+                getattr(legacy_area, MATRIX_TYPES_TO_SET_METHOD[legacy_component.type])(
+                    matrix
+                )
                 if legacy_component.type in MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR:
                     sb_cleanups.append((legacy_component.area, legacy_component.type))
             elif (

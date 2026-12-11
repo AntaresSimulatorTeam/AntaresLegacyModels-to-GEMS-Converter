@@ -12,7 +12,6 @@
 
 import json
 import re
-from dataclasses import fields as dataclass_fields
 from enum import StrEnum
 from pathlib import Path
 from typing import Mapping, Optional, TextIO, Union
@@ -23,7 +22,10 @@ from pydantic import BaseModel, Field, model_validator
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.config import (
-    OBJECT_KIND_TO_PROPERTIES_CLASS,
+    ENTRY_FILTER_KEYS,
+    MATRIX_TYPES_TO_GET_METHOD,
+    is_area_datum,
+    is_series_key,
 )
 
 
@@ -47,6 +49,8 @@ PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
+    "hydro": ("area",),
+    **{matrix_type: ("area", "column") for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
 
 
@@ -68,14 +72,18 @@ class ObjectProperties(ModifiedBaseModel):
     cluster: Optional[str] = None
     binding_constraint_id: Optional[str] = None
     field: Optional[str] = None
+    # A column of a matrix: in include, exclude and legacy-objects-to-delete
+    # entries (a parameter value gives it beside its object-properties)
+    column: Optional[int] = None
 
 
 class ObjectSelector(ObjectProperties):
     """The objects an include or exclude entry matches."""
 
-    # The values of the antares-craft properties of the objects matched,
-    # e.g. {must_run: true}
-    filter: Optional[dict[str, Union[bool, float, str]]] = None
+    # The values of the properties of the objects matched, e.g. {must_run: true}
+    # (null: unset), or null for a series empty or all zeros, e.g. {ror: null}
+    # (see ENTRY_FILTER_KEYS)
+    filter: Optional[dict[str, Union[bool, float, str, None]]] = None
 
 
 Operand = Union[float, str, ObjectProperties]
@@ -306,6 +314,16 @@ class ConversionTemplate(TemplateBody):
             )
         self._check_entries("include", parameter.include or [])
         self._check_entries("exclude", parameter.exclude or [])
+        for item in self.legacy_objects_to_delete:
+            deleted = item.object_properties
+            if (
+                deleted.column is not None
+                and deleted.type not in MATRIX_TYPES_TO_GET_METHOD
+            ):
+                raise ValueError(
+                    f"Template '{self.name}': legacy object '{item.id}' can set "
+                    f"column only on {', '.join(MATRIX_TYPES_TO_GET_METHOD)}"
+                )
         return self
 
     def _check_entries(self, key: str, entries: list[SelectionEntry]) -> None:
@@ -324,13 +342,13 @@ class ConversionTemplate(TemplateBody):
             )
             given = set(set_fields) - {"type"}
             if (
-                properties.type not in list(ObjectKind)
+                properties.type not in ENTRY_FILTER_KEYS
                 or not given
                 or given - {*fields}
             ):
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, its type must be "
-                    f"one of {', '.join(ObjectKind)} and it must set only "
+                    f"one of {', '.join(ENTRY_FILTER_KEYS)} and it must set only "
                     f"some of {', '.join(fields)}"
                 )
             # filter: {} would match every object of the type
@@ -339,37 +357,54 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': invalid {label}, filter must not "
                     f"be empty"
                 )
-            # A misspelt property name would match nothing
-            properties_class = OBJECT_KIND_TO_PROPERTIES_CLASS[properties.type]
-            known = {f.name for f in dataclass_fields(properties_class)}
+            # A misspelt key would match nothing
+            known = ENTRY_FILTER_KEYS[properties.type]
             if unknown := sorted(set(properties.filter or {}) - known):
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, unknown "
-                    f"{properties.type} properties {unknown}"
+                    f"{properties.type} filter keys {unknown}"
                 )
+            # A series is only filtered on being empty or all zeros (null)
+            for filter_key, value in (properties.filter or {}).items():
+                if is_series_key(filter_key) and value is not None:
+                    raise ValueError(
+                        f"Template '{self.name}': invalid {label}, a series key "
+                        f"of filter only takes null (empty or all zeros): "
+                        f"'{filter_key}' got {value!r}"
+                    )
+            # An area datum (load, hydro...) is not an object: it is read, as
+            # in a parameter value, on its area (${area}: the object's), and
+            # only filters it
+            is_datum = is_area_datum(properties.type)
+            if is_datum and (properties.filter is None or properties.area is None):
+                raise ValueError(
+                    f"Template '{self.name}': invalid {label}, an entry of type "
+                    f"{properties.type} must set area and filter"
+                )
+            kind = ObjectKind.AREA if is_datum else properties.type
             # Only an area entry or one of the kind the template is
             # instantiated for can match
             allowed = dict.fromkeys((ObjectKind.AREA, self.for_each))
-            if properties.type not in allowed:
+            if kind not in allowed:
                 raise ValueError(
                     f"Template '{self.name}': {label} never matches, the "
                     f"template is instantiated for each {self.for_each}: only "
                     f"{' and '.join(allowed)} entries apply"
                 )
-            # filter applies to the objects the template is instantiated for:
-            # an area entry cannot filter clusters or links on its area's
-            if properties.filter is not None and properties.type != self.for_each:
+            # filter reads the objects the template is instantiated for: an
+            # area entry cannot filter clusters or links on their area's
+            if properties.filter is not None and kind != self.for_each:
                 raise ValueError(
                     f"Template '{self.name}': {label} never matches, the "
                     f"template is instantiated for each {self.for_each}: only "
                     f"{self.for_each} entries can set filter"
                 )
-            # ${area} is the only placeholder, substituted in a cluster entry
-            # only: {type: area, area: ${area}} matches no area
+            # ${area} is the only placeholder, substituted in a cluster or
+            # area datum entry only: {type: area, area: ${area}} matches no area
             ids = " ".join(
                 v for v in (properties.area, properties.link, properties.cluster) if v
             )
-            if properties.type in CLUSTER_KINDS:
+            if properties.type in CLUSTER_KINDS or is_datum:
                 ids = ids.replace("${area}", "")
             if leftover := PLACEHOLDER_PATTERN.search(ids):
                 raise ValueError(

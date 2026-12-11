@@ -18,7 +18,12 @@ template:
   template-parameters:
     - name: area
       description: "Area identifier for the load component"
-      # exclude:
+      exclude:
+        - id: no_load
+          object-properties:
+            type: load
+            area: ${area}
+            filter: {value: null} # empty or all zeros
 
   components:
     - id: ${area}_load

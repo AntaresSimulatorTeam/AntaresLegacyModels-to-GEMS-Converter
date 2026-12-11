@@ -18,7 +18,12 @@ template:
   template-parameters:
     - name: area
       description: "Area identifier for the wind component"
-      # exclude:
+      exclude:
+        - id: no_wind
+          object-properties:
+            type: wind
+            area: ${area}
+            filter: {value: null} # empty or all zeros
 
   components:
     - id: ${area}_wind

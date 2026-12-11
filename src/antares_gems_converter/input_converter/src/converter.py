@@ -24,7 +24,6 @@ from antares_gems_converter.input_converter.src.checks import (
 )
 from antares_gems_converter.input_converter.src.config import (
     BLANKED_LEGACY_OBJECT_TYPES,
-    MATRIX_TYPES,
     MODEL_NAME_TO_FILE_NAME,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
@@ -51,6 +50,7 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
 )
 from antares_gems_converter.input_converter.src.templates import (
     check_include_matches_study,
+    expand_models,
     load_conversion_templates,
     study_objects,
 )
@@ -125,10 +125,11 @@ class AntaresStudyConverter:
                 f"Invalid conversion mode: {mode}, possible values are {[conv_mode.value for conv_mode in ConversionMode]}"
             )
 
-        self.models_to_convert = list(
-            models_to_convert
+        # Names or fnmatch patterns, e.g. misc_gen_* for every misc_gen template
+        self.models_to_convert = (
+            expand_models(models_to_convert, list(MODEL_NAME_TO_FILE_NAME))
             if models_to_convert is not None
-            else [m for m in MODEL_NAME_TO_FILE_NAME.keys() if m != "area"]
+            else [m for m in MODEL_NAME_TO_FILE_NAME if m != "area"]
         )
         if self.mode == ConversionMode.FULL and "area" not in self.models_to_convert:
             self.logger.warning(
@@ -188,11 +189,8 @@ class AntaresStudyConverter:
         entries for the object (`year_ts`: {year: ts index}, None when there
         is no SB information). When it has none, Antares draws the series at
         random: a ValueError is raised if the object has several series, else
-        its parameters are made scenario-independent. Components of a matrix
-        type whose time series are empty or all zeros are skipped, with their
-        connections.
+        its parameters are made scenario-independent.
         """
-        skipped_components: set[str] = set()
         for comp in instance.components:
             scenario_group = None
             scenario_independent = False
@@ -216,11 +214,6 @@ class AntaresStudyConverter:
                         "random, which GEMS cannot reproduce. Set all MC years."
                     )
                 scenario_independent = True
-            if instance.name in MATRIX_TYPES and not all(
-                mp.check_timeseries_validity(param.value) for param in comp.parameters
-            ):
-                skipped_components.add(comp.id)
-                continue
             fragment.components.append(
                 self._component_schema(
                     comp,
@@ -234,8 +227,6 @@ class AntaresStudyConverter:
 
         if self.mode == ConversionMode.HYBRID:
             for area_connection in instance.area_connections:
-                if area_connection.component in skipped_components:
-                    continue
                 fragment.area_connections.append(
                     AreaConnectionsSchema(
                         component=self._output_component_id(
@@ -250,8 +241,6 @@ class AntaresStudyConverter:
             )
         else:
             for connection in instance.connections:
-                if skipped_components & {connection.component1, connection.component2}:
-                    continue
                 fragment.connections.append(
                     PortConnectionsSchema(
                         component1=self._output_component_id(
