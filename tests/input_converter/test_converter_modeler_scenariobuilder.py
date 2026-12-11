@@ -799,6 +799,27 @@ class TestScenarioGroupRules:
         ]
         assert len(infos) == 1 and "'thermal'" in infos[0].message
 
+    def test_user_group_with_a_single_series(self, fr_wind: Study, tmp_path: Path):
+        # The user file overrides the single-series rule: the group is kept,
+        # and the parameters stay scenario-dependent
+        gaz = fr_wind.get_areas()["fr"].get_thermals()["gaz"]
+        gaz.set_series(pd.DataFrame(np.arange(8760.0)))
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("thermal_fr_gaz_group, 0 = 0")
+        converter = self._converter(fr_wind, sb_file)
+        system, groups = converter.system_and_scenario_groups(
+            {"thermal": self._template("thermal")}
+        )
+        assert groups == {}
+        [gaz_component] = system.components
+        assert gaz_component.scenario_group == "thermal_fr_gaz_group"
+        parameters = {p.id: p for p in gaz_component.parameters}
+        assert parameters["cluster_max_generation"].scenario_dependent
+        converter.process_all()
+        assert self._written(converter).read_text().splitlines() == [
+            "thermal_fr_gaz_group, 0 = 0"
+        ]
+
     def test_legacy_sb_read_only_when_needed(
         self, fr_wind: Study, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
