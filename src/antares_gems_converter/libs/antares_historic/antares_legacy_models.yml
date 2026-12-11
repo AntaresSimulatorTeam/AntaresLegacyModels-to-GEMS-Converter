@@ -12,7 +12,7 @@
 library:
   id: antares_legacy_models
   description: Antares historic model library
-  version: "2.5.0"
+  version: "2.6.0"
   taxonomy: antares_legacy_taxonomy
 
   port-types:
@@ -27,6 +27,7 @@ library:
         injection-to-balance: flow
         spillage-bound: spillage_bound
         unsupplied-energy-bound: unsupplied_energy_bound
+        price: price
 
   models:
     - id: area
@@ -366,6 +367,99 @@ library:
           expression: generation_power * op5_emissions_rate
         - id: profit
           expression: (sum_connections(balance_port.price) - generation_cost)* max(generation_power - cluster_min_gen_modulation * num_units * max_power_per_unit, 0)
+
+    - id: thermal_must_run
+      taxonomy-category: must_run_generation
+      parameters:
+        - id: cluster_min_gen_modulation
+          scenario-dependent: true
+          time-dependent: true
+        - id: available_power # Timeseries that takes outages into account, before spinning. Generation is max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)), as legacy Antares does with spinning then min stable power.
+          scenario-dependent: true
+          time-dependent: true
+        - id: min_power_per_unit # Assumed <= max_power_per_unit*(1-spinning/100): otherwise legacy Antares uses max_power_per_unit*(1-spinning/100) in its place.
+        - id: max_power_per_unit
+        - id: generation_cost
+        - id: market_bid_cost
+        - id: startup_cost
+        - id: fixed_cost
+        - id: min_up_duration
+          time-dependent: false
+          scenario-dependent: false
+        - id: min_down_duration
+          time-dependent: false
+          scenario-dependent: false
+        - id: num_units
+        - id: spinning # in percentage
+        - id: co2_emissions_rate
+        - id: nh3_emissions_rate
+        - id: so2_emissions_rate
+        - id: nox_emissions_rate
+        - id: pm2_5_emissions_rate
+        - id: pm5_emissions_rate
+        - id: pm10_emissions_rate
+        - id: nmvoc_emissions_rate
+        - id: op1_emissions_rate
+        - id: op2_emissions_rate
+        - id: op3_emissions_rate
+        - id: op4_emissions_rate
+        - id: op5_emissions_rate
+      ports:
+        - id: balance_port
+          type: flow
+      port-field-definitions:
+        - port: balance_port
+          field: flow
+          definition: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - port: balance_port
+          field: spillage_bound
+          definition: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - port: balance_port
+          field: unsupplied_energy_bound
+          definition: 0
+      properties:
+        - id: carrier
+        - id: technology
+        - id: name
+      extra-outputs:
+        - id: generation_power
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: minus_generation
+          expression: -max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: prop_cost
+          expression: generation_cost * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: actual_num_units_on
+          expression: ceil(available_power / max_power_per_unit)
+        - id: non_prop_cost # At t=0, [t-1] is the last hour of the same week, while legacy Antares uses the previous hour of the year: only the reported startup cost differs.
+          expression: startup_cost * max(0, ceil(available_power / max_power_per_unit) - (ceil(available_power / max_power_per_unit))[t-1]) + fixed_cost * ceil(available_power / max_power_per_unit)
+        - id: profit
+          expression: (sum_connections(balance_port.price) - generation_cost) * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: co2_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * co2_emissions_rate
+        - id: nh3_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * nh3_emissions_rate
+        - id: so2_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * so2_emissions_rate
+        - id: nox_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * nox_emissions_rate
+        - id: pm2_5_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * pm2_5_emissions_rate
+        - id: pm5_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * pm5_emissions_rate
+        - id: pm10_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * pm10_emissions_rate
+        - id: nmvoc_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * nmvoc_emissions_rate
+        - id: op1_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op1_emissions_rate
+        - id: op2_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op2_emissions_rate
+        - id: op3_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op3_emissions_rate
+        - id: op4_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op4_emissions_rate
+        - id: op5_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op5_emissions_rate
 
     - id: short_term_storage
       taxonomy-category: short_term_storage

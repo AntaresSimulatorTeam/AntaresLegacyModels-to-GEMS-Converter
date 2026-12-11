@@ -10,6 +10,13 @@ Versioning follows the rules defined in `COMPATIBILITY.md`:
 
 ---
 
+## [2.6.0]
+
+- Thermal model extended to must-run clusters, with the `thermal_must_run` model (taxonomy category `must_run_generation`): same parameters as `thermal`, with `available_power` in place of `cluster_max_generation`. No variable: it generates its whole availability. No objective contribution, as in legacy Antares; its extra-outputs match the legacy outputs, except `cluster_availability`, which equals `generation_power`, and `min_gen_power`, which is always 0 in legacy Antares for must-run clusters.
+- `flow` port-type: the `price` field is mapped to the `price` of the hybrid `area-connection`.
+
+---
+
 ## [2.5.0]
 
 - `short_term_storage` model: added `is_initial_level_optimized` parameter (Antares `initial_level_optim`). When it is `1`, `initial_level_constraint` is relaxed: the level stays cyclic over the week but its initial value is optimized.
