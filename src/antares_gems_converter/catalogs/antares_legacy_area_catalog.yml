@@ -15,7 +15,13 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: prop_cost
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: prop_cost
+          location-port: balance_port
         - taxonomy-category: dispatchable_generation
+          output-id: non_prop_cost
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: non_prop_cost
           location-port: balance_port
       terms-operator: sum
@@ -26,7 +32,13 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: prop_cost
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: prop_cost
+          location-port: balance_port
         - taxonomy-category: dispatchable_generation
+          output-id: non_prop_cost
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: non_prop_cost
           location-port: balance_port
       terms-operator: sum
@@ -45,12 +57,18 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: co2_emissions
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: co2_emissions
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: NH3_EMIS
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: nh3_emissions
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: nh3_emissions
           location-port: balance_port
       terms-operator: sum
@@ -61,12 +79,18 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: so2_emissions
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: so2_emissions
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: NOX_EMIS
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: nox_emissions
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: nox_emissions
           location-port: balance_port
       terms-operator: sum
@@ -77,12 +101,18 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: pm2_5_emissions
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: pm2_5_emissions
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: PM5_EMIS
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: pm5_emissions
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: pm5_emissions
           location-port: balance_port
       terms-operator: sum
@@ -93,12 +123,18 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: pm10_emissions
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: pm10_emissions
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: NMVOC_EMIS
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: nmvoc_emissions
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: nmvoc_emissions
           location-port: balance_port
       terms-operator: sum
@@ -109,12 +145,18 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: op1_emissions
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: op1_emissions
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: OP2_EMIS
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: op2_emissions
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: op2_emissions
           location-port: balance_port
       terms-operator: sum
@@ -125,6 +167,9 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: op3_emissions
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: op3_emissions
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
@@ -133,12 +178,18 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: op4_emissions
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: op4_emissions
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: OP5_EMIS
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: op5_emissions
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: op5_emissions
           location-port: balance_port
       terms-operator: sum
@@ -163,12 +214,18 @@ catalog:
         - taxonomy-category: miscellaneous_fatal_generation
           output-id: minus_generation
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: minus_generation
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: DTG_BY_TECHNOLOGY
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: generation_power
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: generation_power
           location-port: balance_port
       terms-operator: sum
@@ -248,12 +305,18 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: actual_num_units_on
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: actual_num_units_on
+          location-port: balance_port
       terms-operator: sum
       time-operator: sum
 
     - id: NP_COST
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: non_prop_cost
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: non_prop_cost
           location-port: balance_port
       terms-operator: sum
@@ -263,6 +326,9 @@ catalog:
       terms:
         - taxonomy-category: dispatchable_generation
           output-id: cluster_availability
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: generation_power
           location-port: balance_port
       terms-operator: sum
       time-operator: sum

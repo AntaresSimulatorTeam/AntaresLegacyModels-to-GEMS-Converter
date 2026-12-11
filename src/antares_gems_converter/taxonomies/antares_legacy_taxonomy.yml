@@ -34,17 +34,12 @@ taxonomy:
       ports:
         - id: balance_port
 
-    - id: dispatchable_generation
+    - id: thermal_generation
       parent-category: generation
-      variables: 
-        - id: generation_power
       extra-outputs:
         - id: prop_cost
         - id: non_prop_cost
         - id: actual_num_units_on
-        - id: cluster_availability
-        - id: min_gen_power
-        - id: up_margin
         - id: co2_emissions
         - id: nh3_emissions
         - id: so2_emissions
@@ -63,6 +58,23 @@ taxonomy:
         - id: technology
         - id: name
 
+    - id: dispatchable_generation
+      parent-category: thermal_generation
+      variables:
+        - id: generation_power
+      extra-outputs:
+        - id: cluster_availability
+        - id: min_gen_power
+        - id: up_margin
+
+    - id: must_run_generation
+      parent-category: thermal_generation
+      parameters:
+        - id: available_power
+      extra-outputs:
+        - id: generation_power
+        - id: minus_generation
+
     - id: fatal_generation
       parent-category: generation
       parameters:
@@ -80,7 +92,7 @@ taxonomy:
     - id: miscellaneous_fatal_generation
       parent-category: fatal_generation
       properties:
-        - id: technology 
+        - id: technology
         - id: miscellaneous_type
 
     - id: consumption

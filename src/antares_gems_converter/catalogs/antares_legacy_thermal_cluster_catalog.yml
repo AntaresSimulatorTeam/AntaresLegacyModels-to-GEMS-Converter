@@ -12,6 +12,9 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: generation_power
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: generation_power
+          location-port: balance_port
       breakdown:
         - key: name
       terms-operator: sum
@@ -32,6 +35,9 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: profit
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: profit
+          location-port: balance_port
       breakdown:
         - key: name
       terms-operator: sum
@@ -42,6 +48,9 @@ catalog:
         - taxonomy-category: dispatchable_generation
           output-id: actual_num_units_on
           location-port: balance_port
+        - taxonomy-category: must_run_generation
+          output-id: actual_num_units_on
+          location-port: balance_port
       breakdown:
         - key: name
       terms-operator: sum
@@ -50,6 +59,9 @@ catalog:
     - id: NP_COST
       terms:
         - taxonomy-category: dispatchable_generation
+          output-id: non_prop_cost
+          location-port: balance_port
+        - taxonomy-category: must_run_generation
           output-id: non_prop_cost
           location-port: balance_port
       breakdown:

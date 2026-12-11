@@ -10,6 +10,12 @@
 #
 # This file is part of the Antares project.
 
+from antares.craft.model.area import AreaProperties
+from antares.craft.model.link import LinkProperties
+from antares.craft.model.renewable import RenewableClusterProperties
+from antares.craft.model.st_storage import STStorageProperties
+from antares.craft.model.thermal import ThermalClusterProperties
+
 TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD = {
     "thermal": "get_thermals",
     "renewable": "get_renewables",
@@ -135,6 +141,7 @@ MODEL_NAME_TO_FILE_NAME = {
     "solar": "solar.yaml",
     "short-term-storage": "st-storage.yaml",
     "thermal": "thermal.yaml",
+    "thermal_must_run": "thermal_must_run.yaml",
     "renewable": "renewable.yaml",
     "wind": "wind.yaml",
     "misc_gen": "misc_gen.yaml",
@@ -143,3 +150,12 @@ MODEL_NAME_TO_FILE_NAME = {
 }
 
 MATRIX_TYPES = ["load", "solar", "wind", "misc_gen", "ror"]
+
+# Properties an include or exclude entry can filter on, by entry type
+OBJECT_KIND_TO_PROPERTIES_CLASS: dict[str, type] = {
+    "area": AreaProperties,
+    "link": LinkProperties,
+    "thermal": ThermalClusterProperties,
+    "renewable": RenewableClusterProperties,
+    "st_storage": STStorageProperties,
+}
