@@ -115,7 +115,7 @@ The nested part is the template loop (see below).
 
 ```mermaid
 flowchart TD
-    init["<b>AntaresStudyConverter()</b><br/>reads the user modeler-scenariobuilder.dat, if given:<br/>unreadable: warning, as without it<br/>malformed line, or group missing MC years: ValueError"]
+    init["<b>AntaresStudyConverter()</b><br/>reads the user modeler-scenariobuilder.dat, if given:<br/>unreadable: warning, as without it<br/>malformed line, MC year out of the study<br/>or set twice, or group missing MC years: ValueError"]
     setup["<b>Setup</b><br/>copy the libs to model-libraries/<br/>create data-series/"]
     load["<b>load_and_check_templates()</b><br/>YAML to ConversionTemplate, one per model<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include,<br/>scenario-dependent parameters without scenario-group<br/>then checked against the lib files and the study"]
 

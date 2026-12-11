@@ -9,7 +9,7 @@ The converter never reproduces a random draw of Antares: a component either gets
 Before any conversion:
 
 - **Templates:** a component with `scenario-dependent: true` parameters and no `scenario-group` is rejected when the template is loaded. Without a group, GemsPy would map MC year *k* to column *k*, unlike the legacy scenario builder.
-- **User file:** each group of the user `modeler-scenariobuilder.dat` must have an entry for every MC year of the study; a group missing some, or a malformed line, raises a `ValueError`.
+- **User file:** each group of the user `modeler-scenariobuilder.dat` must have exactly one entry for every MC year of the study, with integer MC years and series. A malformed line, an MC year out of the study, an MC year set twice, or a group missing some MC years raises a `ValueError`.
 
 Then, for each component of each template instance:
 

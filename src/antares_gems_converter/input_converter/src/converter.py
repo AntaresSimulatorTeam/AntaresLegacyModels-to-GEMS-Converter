@@ -204,13 +204,12 @@ class AntaresStudyConverter:
         self.user_sb_lines = read_user_scenario_builder(
             modeler_scenario_builder_file, logger
         )
+        nb_years = self.study.get_settings().general_parameters.nb_years
         group_years = user_group_years(
-            self.user_sb_lines or [], str(modeler_scenario_builder_file)
+            self.user_sb_lines or [], nb_years, str(modeler_scenario_builder_file)
         )
         check_user_groups_cover(
-            group_years,
-            self.study.get_settings().general_parameters.nb_years,
-            str(modeler_scenario_builder_file),
+            group_years, nb_years, str(modeler_scenario_builder_file)
         )
         self.user_scenario_groups = set(group_years)
 

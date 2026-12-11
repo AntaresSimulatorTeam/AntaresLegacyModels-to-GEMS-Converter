@@ -845,6 +845,21 @@ class TestScenarioGroupRules:
             ("g, 0 = 1", r"\{'g': \[1, 2\]\}"),
             ("g, 0 = 1\ng 1 = 1", "line 2: expected"),
             ("g, x = 1", "line 1: expected"),
+            ("g, 0 = abc", "line 1: expected"),
+            ("g, 0 = ", "line 1: expected"),
+            (", 0 = 1", "line 1: expected"),
+            # MC years out of the study's 3
+            (
+                "g, 0 = 1\ng, 1 = 1\ng, 2 = 1\ng, 3 = 1",
+                r"line 4: MC year 3 .*\(0 to 2\)",
+            ),
+            ("g, -1 = 1", "line 1: MC year -1"),
+            # An MC year set twice, even to the same series
+            (
+                "g, 0 = 1\ng, 1 = 1\ng, 2 = 1\ng, 1 = 2",
+                "line 4: .*already set on line 2",
+            ),
+            ("g, 0 = 1\ng, 0 = 1", "line 2: .*already set on line 1"),
         ],
     )
     def test_user_file_must_cover_every_mc_year(

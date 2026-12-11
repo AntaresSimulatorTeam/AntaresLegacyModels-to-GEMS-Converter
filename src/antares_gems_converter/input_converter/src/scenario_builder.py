@@ -130,26 +130,44 @@ def read_user_scenario_builder(
         return None
 
 
-def user_group_years(sb_lines: list[str], sb_file: Path | str) -> dict[str, set[int]]:
+def user_group_years(
+    sb_lines: list[str], nb_years: int, sb_file: Path | str
+) -> dict[str, set[int]]:
     """Return {scenario group: its MC years} for the lines of `sb_file`, a
     modeler-scenariobuilder.dat: `<group>, <MC year> = <series>` per line,
-    blank lines and `#` comments aside. A malformed line raises a ValueError."""
+    blank lines and `#` comments aside. Raise a ValueError for a malformed
+    line (the MC year and the series must be integers), an MC year out of
+    the `nb_years` of the study, or an MC year a group already has."""
     group_years: dict[str, set[int]] = {}
+    first_line: dict[tuple[str, int], int] = {}
     for number, line in enumerate(sb_lines, start=1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        group, _, entry = line.partition(",")
-        year, equals, _ = entry.partition("=")
+        group, comma, entry = line.partition(",")
+        group = group.strip()
+        raw_year, equals, raw_ts = entry.partition("=")
         try:
-            if not equals:
+            if not (group and comma and equals):
                 raise ValueError
-            group_years.setdefault(group.strip(), set()).add(int(year))
+            year, _ = int(raw_year), int(raw_ts)
         except ValueError:
             raise ValueError(
                 f"{sb_file}, line {number}: expected '<group>, <MC year> = "
-                f"<series>', got '{line}'"
+                f"<series>' with integer MC year and series, got '{line}'"
             ) from None
+        if not 0 <= year < nb_years:
+            raise ValueError(
+                f"{sb_file}, line {number}: MC year {year} of group '{group}' is "
+                f"not one of the {nb_years} MC years of the study (0 to "
+                f"{nb_years - 1})"
+            )
+        if (previous := first_line.setdefault((group, year), number)) != number:
+            raise ValueError(
+                f"{sb_file}, line {number}: MC year {year} of group '{group}' is "
+                f"already set on line {previous}"
+            )
+        group_years.setdefault(group, set()).add(year)
     return group_years
 
 
