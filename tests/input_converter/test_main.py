@@ -84,6 +84,22 @@ def test_main_full_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     assert (output / "input" / "system.yml").is_file()
 
 
+def test_main_user_scenario_builder_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The user file is passed to the converter, and written with the output
+    sb_file = tmp_path / "user.dat"
+    sb_file.write_text("my_group, 0 = 1")
+    output = _run_main(
+        tmp_path,
+        monkeypatch,
+        "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+        f"lib_paths = {{libs}}\nmodeler_scenario_builder_file = {sb_file}\n",
+    )
+    written = output / "input" / "data-series" / "modeler-scenariobuilder.dat"
+    assert written.read_text().splitlines()[0] == "my_group, 0 = 1"
+
+
 @pytest.mark.parametrize(
     "config, message",
     [
@@ -100,6 +116,11 @@ def test_main_full_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         (
             "[study]\nstudy_path = {study}\noutput_folder = {output}\n",
             "No option 'lib_paths'",
+        ),
+        (
+            "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+            "lib_paths = {libs}\nmodeler_scenario_builder_file = absent.dat\n",
+            "Invalid path in configuration file.*absent.dat",
         ),
     ],
 )

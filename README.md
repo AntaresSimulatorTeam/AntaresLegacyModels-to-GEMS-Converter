@@ -47,6 +47,12 @@ lib_paths     = /path/to/antares_legacy_models.yml
 mode          = FULL
 ```
 
+To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add to `[study]`:
+
+```ini
+modeler_scenario_builder_file = /path/to/modeler-scenariobuilder.dat
+```
+
 For **HYBRID** mode, also add:
 
 ```ini
@@ -64,7 +70,7 @@ The `--conf` and `--logging` arguments are optional — they default to `data/co
 
 ## Documentation
 
-- [Scenario groups](docs/scenario-groups.md): how the converter gives each GEMS component its scenario group, from the legacy scenario builder or, through the Python API only, from your own `modeler-scenariobuilder.dat`.
+- [Scenario groups](docs/scenario-groups.md): how the converter gives each GEMS component its scenario group, from the legacy scenario builder or from your own `modeler-scenariobuilder.dat`.
 
 ## Related projects
 
