@@ -38,7 +38,7 @@ src/antares_gems_converter/
 - ConversionTemplate / TemplateInstance / ObjectKind - see "Template loop"; templates are validated at load
 - ParameterConversionConfig - parameter source: constant (float), matrix column, or object + optional operation
 - PropertyConversionConfig - property source (similar to ParameterConversionConfig; result always converted to string)
-- Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values); the operand is a constant, another parameter id, or an `object-properties` scalar read from the study
+- Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values); the operand is a constant, another parameter id, or an `object-properties` scalar read from the study, or a list of these applied in turn
 - parse_conversion_template() - YAML file → ConversionTemplate
 - parse_library() - GEMS library YAML file → LibrarySchema (raises ValueError naming the file)
       config.py  - lookup dictionaries used by the converter
@@ -174,6 +174,7 @@ Reading the legacy SB, the template loop and the merge run in `system_and_scenar
   `${area}` is the only placeholder in an entry, and only in a cluster entry (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected.
 - **Checked against the study** (`check_include_matches_study()`, called by `load_and_check_templates()`, before anything is converted): an `include` entry matching no object of the study, before `exclude`, is a `ValueError`; an `${area}` entry fails only if no area has such a cluster. An unmatched `exclude` entry is allowed: it excludes nothing.
 - **Must-run split:** `thermal` excludes `{type: thermal, filter: {must_run: true}}`, `thermal_must_run` `{must_run: false}`: convert both to convert every thermal cluster. Both use `exclude`, not `include`: an `include` entry must match the study, and a user `include` keeps the split. Keep these entries when editing their `exclude`.
+- **Production-factor split:** likewise, `renewable` excludes `{type: renewable, filter: {ts_interpretation: production-factor}}` and `renewable_production_factor` `{ts_interpretation: power-generation}`; the latter multiplies the series (in [0, 1]) by `nominal_capacity` and `unit_count`.
 - **Objects not converted** stay legacy in hybrid mode (not converted, hence not deleted). In full mode they are absent from the system, but the other templates are not restricted with them: leaving an area out of one template leaves the components of the others connected to its missing node, and nothing checks it. Restrict the templates consistently.
 - **Filling `exclude` is the user's responsibility:** the reference templates only exclude what they cannot convert themselves (battery excludes the `z_batteries` areas). To keep e.g. the battery legacy artefacts from being converted by the area, thermal or link templates as well, the user declares them in the `exclude` of those templates (see `exclude_battery_artefacts` in `tests/input_converter/conftest.py`). Examples: see "`include` and `exclude` examples" below.
 - **`include`/`exclude` and `legacy-objects-to-delete` are distinct**: the former decide which objects are iterated over (both modes); the latter lists what hybrid mode removes from the study copy after the conversion.
@@ -222,7 +223,7 @@ template:
               field: <antares_craft_field>
             column: <int>                 # optional: extract specific column from matrix
             operation:                    # optional: transform after extraction
-              type: max                   # OR multiply_by / divide_by: <value>, <param_ref> or {type, area, cluster, field} (a study scalar)
+              type: max                   # OR multiply_by / divide_by: <value>, <param_ref> or {type, area, cluster, field} (a study scalar), or a list of these, applied in turn
       properties:                         # optional: component properties (string values)
         - id: <property_id>
           value:
@@ -244,7 +245,7 @@ template:
 - **Link attribute access**: `${link}.area_from_id`, `${link}.area_to_id` are replaced by the link's areas; a following `.` is dropped (`${link}.area_from_id._node` → `at_node`). No other link attribute is allowed.
 - **Binding constraint fields**: use `%` and `.` separators (e.g., `${area}%z_batteries`, `${area}.${area}_batteries_inj`).
 - **Column indexing**: 0-based, references actual columns in Antares data matrices.
-- **Operations**: `divide_by` can reference another parameter by name (e.g., `divide_by: reservoir_capacity`). An `object-properties` operand reads a scalar from the study: the thermal costs are the cluster cost times its modulation column (`multiply-by: {type: thermal, …, field: marginal_cost}` on column 0, `market_bid_cost` on column 1).
+- **Operations**: `divide_by` can reference another parameter by name (e.g., `divide_by: reservoir_capacity`). An `object-properties` operand reads a scalar from the study: the thermal costs are the cluster cost times its modulation column (`multiply-by: {type: thermal, …, field: marginal_cost}` on column 0, `market_bid_cost` on column 1). A list of operands applies each in turn (`renewable_production_factor`: `multiply-by: [nominal_capacity, unit_count]` as two `object-properties`).
 - **Constant series**: a single series (the `column` read, or a matrix of one column) that is constant is written as a scalar, time- and scenario-independent, whatever the template declares.
 - **Electricity carrier assumption**: all current templates assume components belong to the electricity system (`carrier: electricity`). Multi-energy support would require revisiting this assumption in every template.
 - **Identifier naming** (components, parameters, properties): `snake_case`; qualifier first (adjective before noun); `is_` prefix for booleans; units in schema metadata, not names. Component IDs start with the area: `${area}_<detail>` (e.g. `${area}_node`, `${area}_hydro_storage`) — never `<detail>_${area}`. Abbreviations whitelist: `gen` (generation), `prop` (proportional), `abs` (absolute), `alg` (algebraic), `min` (minimum), `max` (maximum), `num` (number), pollutant codes (`co2`, `nh3`, `so2`, `nox`, `pm2_5`, `pm5`, `pm10`, `nmvoc`, `op1`–`op5`). Everything else spelled out in full.
