@@ -464,7 +464,7 @@ Runs on every push to any branch:
 6. Run the other tests (`--ignore=tests/consistency`)
 7. Upload test failure artifacts on failure (logs)
 
-The steps live in the reusable `run-tests.yml`, also used by the weekly dependency-update workflows (code quality steps excepted).
+The steps live in the reusable `run-tests.yml`, also used by the weekly dependency-update workflows (code quality steps excepted). When `check-antares-update` passes `antares_version`, `run-tests.yml` writes it into the CI checkout's `dependencies.json`, so the tests use the downloaded binary; the standard CI passes no version and is unaffected.
 
 ---
 

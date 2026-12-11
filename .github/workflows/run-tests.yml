@@ -103,6 +103,18 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # The tests read the binary folder name from dependencies.json. When a version is
+      # requested (only check-antares-update passes one), write it into this CI checkout
+      # so the tests use the binary downloaded below. Nothing is committed.
+      - name: Point tests at the requested Antares version
+        if: inputs.antares_version != ''
+        env:
+          VERSION: ${{ inputs.antares_version }}
+        run: |
+          jq --arg v "$VERSION" '.antares_simulator_version = $v' dependencies.json > dependencies.json.tmp
+          mv dependencies.json.tmp dependencies.json
+          echo "Tests will use Antares v$(jq -r '.antares_simulator_version' dependencies.json)"
+
       - name: Download Antares release
         run: |
           VERSION="${{ steps.resolve_version.outputs.version }}"
