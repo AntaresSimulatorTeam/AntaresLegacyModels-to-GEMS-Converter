@@ -843,6 +843,33 @@ class TestScenarioGroupRules:
         with pytest.raises(OSError, match="unreadable legacy SB"):
             converter.system_and_scenario_groups(templates)
 
+    def test_hybrid_with_user_file(self, fr_wind: Study, tmp_path: Path):
+        several_series(fr_wind)
+        self._set_sb(fr_wind, wind=[2], gaz=[3])
+        sb_file = tmp_path / "user.dat"
+        sb_file.write_text("wind_fr_group, 0 = 1")
+        converter = AntaresStudyConverter(
+            study_input=fr_wind,
+            logger=Logger(__name__, fr_wind.path),
+            mode="hybrid",
+            lib_paths=LIB_PATHS,
+            models_to_convert=["wind", "thermal"],
+            output_folder=fr_wind.path.parent / "converter_output",
+            modeler_scenario_builder_file=sb_file,
+        )
+        converter.process_all()
+
+        # The user file's lines, then the generated lines of the other groups
+        assert self._written(converter).read_text().splitlines() == [
+            "wind_fr_group, 0 = 1",
+            "thermal_fr_gaz_group, 0 = 3",
+        ]
+        # The legacy SB entries of the blanked wind are cleared, even though
+        # its group came from the user file; the converted cluster is deleted
+        hybrid_sb = converter.study.get_scenario_builder()
+        assert all(ts is None for ts in hybrid_sb.wind.get_area("fr").get_scenario())
+        assert "gaz" not in converter.study.get_areas()["fr"].get_thermals()
+
     def test_user_file_written_without_generated_groups(
         self, fr_wind: Study, tmp_path: Path
     ):
