@@ -155,22 +155,19 @@ class TestConverterScenarioBuilder:
     # filled, or empty with several series): the conversion fails
     # -------------------------------------------------------------------------
 
-    @pytest.mark.parametrize(
-        "scenario, message",
-        [([2, None, 3], r"MC years \[1\]"), ([None] * 3, "2 time series")],
-    )
-    def test_random_legacy_sb_raises(self, fr_wind: Study, scenario, message):
+    def test_random_legacy_sb_raises(self, fr_wind: Study):
+        # The wiring only: test_year_ts_raises_on_random_draws covers the cases
         fr_wind.update_settings(
             StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
         )
         gaz = fr_wind.get_areas()["fr"].get_thermals()["gaz"]
         gaz.set_series(pd.DataFrame(np.ones((8760, 2))))
         sb = fr_wind.get_scenario_builder()
-        sb.thermal.get_cluster("fr", "gaz").set_new_scenario(scenario)
+        sb.thermal.get_cluster("fr", "gaz").set_new_scenario([2, None, 3])
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
-        with pytest.raises(ValueError, match=message):
+        with pytest.raises(ValueError, match=r"thermal fr / gaz.*MC years \[1\]"):
             converter.system_and_scenario_groups(converter.load_and_check_templates())
 
     @pytest.mark.parametrize("scenario", [[2, None, 3], [None] * 3, [1, 1, 1]])
