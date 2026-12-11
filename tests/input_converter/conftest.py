@@ -111,7 +111,11 @@ def exclude_battery_artefacts(
             else with_entries(
                 template,
                 exclude=BATTERY_AREAS_EXCLUDE
-                + (INJECTION_CLUSTERS_EXCLUDE if model == "thermal" else []),
+                + (
+                    INJECTION_CLUSTERS_EXCLUDE
+                    if model in ("thermal", "thermal_must_run")
+                    else []
+                ),
             )
         )
         for model, template in templates.items()
