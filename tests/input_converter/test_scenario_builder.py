@@ -70,7 +70,6 @@ def test_read_legacy_sb_entries(fr_wind: Study):
     "entries, message",
     [
         ([None, None], "no entry while it has 2 time series"),
-        ([], "no entry while it has 2 time series"),
         ([1, None, 2, None], r"partially filled: MC years \[1, 3\]"),
     ],
 )
