@@ -11,11 +11,13 @@
 # This file is part of the Antares project.
 """Template values read from the external data folder (external-data)."""
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 import numpy as np
 import pandas as pd
 import pytest
+from antares.craft.model.settings.general import GeneralParametersUpdate
+from antares.craft.model.settings.study_settings import StudySettingsUpdate
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
@@ -33,19 +35,22 @@ def _template(
     parameters: list[dict],
     properties: Optional[list[dict]] = None,
     parameter_name: str = "area",
+    name: str = "external",
+    scenario_group: Optional[str] = None,
 ) -> ConversionTemplate:
+    component: dict = {
+        "id": f"${{{parameter_name}}}_external",
+        "parameters": parameters,
+        "properties": properties or [],
+    }
+    if scenario_group is not None:
+        component["scenario-group"] = scenario_group
     return ConversionTemplate.model_validate(
         {
-            "name": "external",
+            "name": name,
             "model": "lib.model",
             "template-parameters": [{"name": parameter_name}],
-            "components": [
-                {
-                    "id": f"${{{parameter_name}}}_external",
-                    "parameters": parameters,
-                    "properties": properties or [],
-                }
-            ],
+            "components": [component],
         }
     )
 
@@ -69,7 +74,7 @@ def _external(file: str, key: Optional[str] = None, field: Optional[str] = None)
     return {"external-data": external}
 
 
-def _converter(study: Study, external_data_folder: Optional[Path]):
+def _converter(study: Study, external_data_folder: Optional[Union[Path, str]]):
     return AntaresStudyConverter(
         study_input=study,
         logger=Logger(__name__, study.path),
@@ -181,6 +186,16 @@ def _error(
         _error(_external("absent.csv"), "not found", id="absent"),
         _error(_external("series.txt"), ".csv or .tsv", id="extension"),
         _error(_external("text.csv"), "text.csv", False, id="not a number"),
+        _error(_external("semicolon.csv"), "';' separator", False, id="semicolon"),
+        _error(
+            _external("comma.tsv"), "decimal separator must be '.'", False, id="comma"
+        ),
+        _error(
+            _external("t.tsv", "fr", "cost"),
+            "decimal separator must be '.'",
+            False,
+            id="cell comma",
+        ),
         _error(_external("holes.csv"), "missing values", False, True, id="holes"),
         _error(_external("short.csv"), "expected 8760", id="rows"),
         _error(_external("series.csv"), "and 1 column", id="columns"),
@@ -212,6 +227,9 @@ def test_conversion_errors(
     )
     (folder / "series.txt").write_text("1\n")
     (folder / "text.csv").write_text("a\n")
+    (folder / "semicolon.csv").write_text("1;2,5\n")
+    (folder / "comma.tsv").write_text("2,5\n")
+    (folder / "t.tsv").write_text("area\tcost\nfr\t12,5\n")
     (folder / "holes.csv").write_text("1,2\n3\n")
     (folder / "short.csv").write_text("1\n2\n3\n")
     (folder / "t.csv").write_text(TABLE)
@@ -280,13 +298,85 @@ def test_scenario_dependent_series(
     )
 
 
-def test_single_value_series_is_a_scalar(local_study_w_areas: Study, folder: Path):
+def _three_mc_years_with_load_sb(study: Study, load_sb: list[int | None]) -> None:
+    """3 MC years; each area has 3 load series and the legacy SB `load_sb`."""
+    study.update_settings(
+        StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
+    )
+    sb = study.get_scenario_builder()
+    for area in AREAS:
+        study.get_areas()[area].set_load(pd.DataFrame(np.ones((8760, 3))))
+        sb.load.get_area(area).set_new_scenario(load_sb)
+    study.set_scenario_builder(sb)
+
+
+def _load_and_external(file: str) -> list[dict]:
+    """A legacy load parameter and an external series, in one component."""
+    return [
+        _parameter(
+            {"object-properties": {"type": "load", "area": "${area}"}},
+            True,
+            True,
+            id="legacy",
+        ),
+        _parameter(_external(file), True, True, id="external"),
+    ]
+
+
+@pytest.mark.parametrize("columns, valid", [(3, True), (2, False)])
+def test_scenario_group_columns(
+    local_study_w_areas: Study, folder: Path, columns, valid
+):
+    # The external columns are drawn with the legacy SB series numbers of the load
+    _three_mc_years_with_load_sb(local_study_w_areas, [3, 1, 2])
+    data = np.random.default_rng(0).random((8760, columns))
+    pd.DataFrame(data).to_csv(folder / "series.csv", header=False, index=False)
+    template = _template(
+        _load_and_external("series.csv"),
+        name="load",
+        scenario_group="load_${area}_group",
+    )
+    converter = _converter(local_study_w_areas, folder)
+    legacy_sb = local_study_w_areas.get_scenario_builder()
+
+    if not valid:
+        with pytest.raises(ValueError, match="2 columns, 3 needed"):
+            converter.apply_conversion_template(template, legacy_sb)
+        return
+    fragment = converter.apply_conversion_template(template, legacy_sb)
+
+    component = fragment.components[0]
+    assert component.scenario_group == "load_fr_group"
+    assert fragment.group_data["load_fr_group"] == {0: 3, 1: 1, 2: 2}
+    assert component.parameters[1].scenario_dependent
+
+
+def test_no_scenario_group_needs_a_column_per_mc_year(
+    local_study_w_areas: Study, folder: Path
+):
+    local_study_w_areas.update_settings(
+        StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
+    )
+    pd.DataFrame(np.ones((1, 2)) * [1, 2]).to_csv(
+        folder / "series.csv", header=False, index=False
+    )
+    template = _template([_parameter(_external("series.csv"), False, True)])
+
+    with pytest.raises(ValueError, match="2 columns, 3 needed"):
+        _converter(local_study_w_areas, folder).apply_conversion_template(template)
+
+
+@pytest.mark.parametrize("as_type", [Path, str])
+def test_single_value_series_is_a_scalar(
+    local_study_w_areas: Study, folder: Path, as_type
+):
+    # The folder can also be given as a str
     (folder / "value.csv").write_text("5\n")
     template = _template([_parameter(_external("value.csv"))])
 
-    fragment = _converter(local_study_w_areas, folder).apply_conversion_template(
-        template
-    )
+    fragment = _converter(
+        local_study_w_areas, as_type(folder)
+    ).apply_conversion_template(template)
 
     assert [c.parameters[0].value for c in fragment.components] == [5.0, 5.0]
 

@@ -20,6 +20,7 @@ from antares_gems_converter.input_converter.src.parsing import (
     ExternalData,
     ObjectProperties,
     Operation,
+    PropertyConversionValue,
 )
 from antares_gems_converter.input_converter.src.utils import (
     check_dataframe_validity,
@@ -29,6 +30,12 @@ from antares_gems_converter.input_converter.src.utils import (
 SERIES_FOLDER = "data-series"
 HOURS_PER_YEAR = 8760
 EXTERNAL_DATA_SEPARATORS = {".csv": ",", ".tsv": "\t"}
+EXTERNAL_DATA_SEPARATOR_NAMES = {",": "','", "\t": "tab"}
+
+
+def _decimal_hint(text: str) -> str:
+    """A hint when a value that is not a number has a decimal comma."""
+    return " (the decimal separator must be '.')" if "," in text else ""
 
 
 class ModelConversionPreprocessor:
@@ -75,6 +82,14 @@ class ModelConversionPreprocessor:
         path, sep = self._external_path(file)
         if (path, is_table) in self._external_files:
             return self._external_files[(path, is_table)]
+        # A ';' export (French locale, decimal comma) would be misread
+        with path.open() as f:
+            first_line = f.readline()
+        if ";" in first_line:
+            raise ValueError(
+                f"external-data '{file}': ';' separator, expected "
+                f"{EXTERNAL_DATA_SEPARATOR_NAMES[sep]} and '.' as decimal separator"
+            )
         if is_table:
             data = pd.read_csv(
                 path, sep=sep, index_col=0, dtype=str, skipinitialspace=True
@@ -88,7 +103,9 @@ class ModelConversionPreprocessor:
             try:
                 data = data.apply(pd.to_numeric)
             except ValueError as e:
-                raise ValueError(f"external-data '{file}': {e}") from e
+                raise ValueError(
+                    f"external-data '{file}': {e}{_decimal_hint(str(e))}"
+                ) from e
             # An empty cell or a short row
             if data.isna().any().any():
                 raise ValueError(f"external-data '{file}': missing values")
@@ -112,7 +129,9 @@ class ModelConversionPreprocessor:
         try:
             return float(value)
         except ValueError:
-            raise ValueError(f"{label}: '{value}' is not a number") from None
+            raise ValueError(
+                f"{label}: '{value}' is not a number{_decimal_hint(str(value))}"
+            ) from None
 
     def _cell_value(self, obj: ConversionValue) -> Union[float, str]:
         """The value of an external-data cell: a number for a parameter, the

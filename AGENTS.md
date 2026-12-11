@@ -64,12 +64,12 @@ src/antares_gems_converter/
       data_preprocessing/
         preprocessing.py - `ModelConversionPreprocessor`: extracts raw data from the study and converts it to GEMS parameter values
 
-- `convert_param_value(id, value_content, component_id)` - entry point: returns a constant directly, or delegates to `calculate_value()`
-- `calculate_value(obj, component_id)` - dispatches by object type: area, matrix (load/wind/solar/misc_gen), binding constraint, link, cluster, or hydro; builds the output `.tsv` path as `{param_id}_{component_id}.tsv`
+- `convert_param_value(id, value_content, component_id, time_dependent, scenario_dependent)` - entry point: returns a constant directly, an external-data cell, or delegates to `calculate_value()`
+- `calculate_value(obj, component_id, time_dependent, scenario_dependent)` - the two flags give the expected shape of an external series; dispatches by object type: area, matrix (load/wind/solar/misc_gen), binding constraint, link, cluster, or hydro; builds the output `.tsv` path as `{param_id}_{component_id}.tsv`
 - Each `calculate_*` method fetches the relevant timeseries/scalar from antares-craft and optionally applies an `Operation`
 - External data (`[study] external_data_folder`): each file is read once (`_read_external`); series files go through the same path as study series (`_raw_value`), table cells are returned inline (`_cell_value`); a bad file, key, column, value, missing value or shape raises a `ValueError`
 - Timeseries are saved to `output/input/data-series/` as `.tsv`, scalars are returned directly; a single series (the `column` read, or a matrix of one column) that is constant is returned as a scalar, and the converter then writes the parameter time- and scenario-independent
-- `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component
+- `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component; external data is not checked (an all-zero external series in a matrix template is not skipped)
 
         data_classes.py        # ConversionMode enum (FULL, HYBRID)
     data/
@@ -115,7 +115,7 @@ The nested part is the template loop (see below).
 ```mermaid
 flowchart TD
     setup["<b>Setup</b><br/>copy the libs to model-libraries/<br/>copy the user modeler SB file, if given<br/>create data-series/"]
-    load["<b>load_and_check_templates()</b><br/>YAML to ConversionTemplate, one per model<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include<br/>then checked against the lib files and the study"]
+    load["<b>load_and_check_templates()</b><br/>YAML to ConversionTemplate, one per model<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include,<br/>value without exactly one source, negative column,<br/>column with an external-data cell, cell on a time- or scenario-dependent parameter,<br/>property external-data without cell, bare ${link} in external-data<br/>then checked against the lib files and the study"]
     sb["<b>study.get_scenario_builder()</b><br/>legacy scenario builder, read once"]
 
     subgraph perTemplate["For each template: apply_conversion_template() gives a SystemFragment"]
@@ -251,7 +251,7 @@ template:
 - **Binding constraint fields**: use `%` and `.` separators (e.g., `${area}%z_batteries`, `${area}.${area}_batteries_inj`).
 - **Column indexing**: 0-based, references actual columns in Antares data matrices.
 - **Operations**: `divide_by` can reference another parameter by name (e.g., `divide_by: reservoir_capacity`). An `object-properties` operand reads a scalar from the study: the thermal costs are the cluster cost times its modulation column (`multiply-by: {type: thermal, …, field: marginal_cost}` on column 0, `market_bid_cost` on column 1).
-- **External data**: files are read and rewritten (series to `data-series/`, cells inline), never copied. A bare `${link}` is rejected in `file` and `cell.key` (link ids contain `" / "`): use `${link}.area_from_id` / `.area_to_id`. An external series reads no legacy object, so its scenario group cannot come from the legacy SB.
+- **External data**: files are read and rewritten (series to `data-series/`, cells inline), never copied. A bare `${link}` is rejected in `file` and `cell.key` (link ids contain `" / "`): use `${link}.area_from_id` / `.area_to_id`. A `.csv` is separated by `,`, a `.tsv` by tabs, decimals use `.`: a `;` on the first line or a decimal comma raises a `ValueError`. A scenario-dependent external series is drawn like the other parameters of its component: with a scenario group, by the legacy SB series numbers of the template's study object (also when the component mixes external and legacy parameters); without, MC year k reads column k. Its column count is checked (`_check_external_columns`): at least the largest series number, else the number of MC years; a group taken from a user `modeler-scenariobuilder.dat` is not checked.
 - **Constant series**: a single series (the `column` read, or a matrix of one column) that is constant is written as a scalar, time- and scenario-independent, whatever the template declares.
 - **Electricity carrier assumption**: all current templates assume components belong to the electricity system (`carrier: electricity`). Multi-energy support would require revisiting this assumption in every template.
 - **Identifier naming** (components, parameters, properties): `snake_case`; qualifier first (adjective before noun); `is_` prefix for booleans; units in schema metadata, not names. Component IDs start with the area: `${area}_<detail>` (e.g. `${area}_node`, `${area}_hydro_storage`) — never `<detail>_${area}`. Abbreviations whitelist: `gen` (generation), `prop` (proportional), `abs` (absolute), `alg` (algebraic), `min` (minimum), `max` (maximum), `num` (number), pollutant codes (`co2`, `nh3`, `so2`, `nox`, `pm2_5`, `pm5`, `pm10`, `nmvoc`, `op1`–`op5`). Everything else spelled out in full.
