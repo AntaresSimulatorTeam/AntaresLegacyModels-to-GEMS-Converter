@@ -45,6 +45,8 @@ study_path    = /path/to/your/antares-study
 output_folder = /path/to/output
 lib_paths     = /path/to/antares_legacy_models.yml
 mode          = FULL
+# Optional: folder of the files that templates read with external-data
+external_data_folder = /path/to/external-data
 ```
 
 For **HYBRID** mode, also add:

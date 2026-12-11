@@ -41,6 +41,7 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 # Attributes of a link that templates can reference as ${link}.<attribute>
 LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
 LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
+BARE_LINK_PATTERN = re.compile(r"\$\{link\}(?!\.)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
 # Fields an entry of include or exclude can set besides filter, by type
 # (area and cluster for a cluster type)
@@ -142,22 +143,64 @@ ALLOWED_TYPES: list = [
 ]
 
 
+class TableCell(ModifiedBaseModel):
+    """One value of a keyed table: the row `key` (first column) and the column
+    `field` (header)."""
+
+    key: str
+    field: str
+
+
+class ExternalData(ModifiedBaseModel):
+    """A file of the external data folder: a series file (no header, rows are
+    time steps, columns are series), or a keyed table when `cell` is set."""
+
+    file: str
+    cell: Optional[TableCell] = None
+
+
 class ConversionValue(ModifiedBaseModel):
     object_properties: Optional[ObjectProperties] = None
-    column: Optional[int] = None
+    external_data: Optional[ExternalData] = None
+    column: Optional[int] = Field(default=None, ge=0)
     operation: Optional[Operation] = None
     constant: Optional[float] = None
 
-    def check_validity(self) -> bool:
-        if not self.object_properties:
-            raise ValueError(f"Object properties from {self} must not be None")
-        if self.object_properties.type not in ALLOWED_TYPES:
+    @model_validator(mode="after")
+    def _check_source(self) -> "ConversionValue":
+        sources = [
+            name
+            for name in ("constant", "object_properties", "external_data")
+            if getattr(self, name) is not None
+        ]
+        if len(sources) != 1:
+            raise ValueError(
+                f"A value must have exactly one of constant, object-properties "
+                f"and external-data, got {sources or 'none'}"
+            )
+        if (
+            self.object_properties is not None
+            and self.object_properties.type not in ALLOWED_TYPES
+        ):
             raise ValueError(f"Unknown value type: {self.object_properties.type}")
-        return True
+        if self.is_table_cell and self.column is not None:
+            raise ValueError("column does not apply to an external-data cell")
+        return self
+
+    @property
+    def is_table_cell(self) -> bool:
+        return self.external_data is not None and self.external_data.cell is not None
 
 
 class PropertyConversionValue(ConversionValue):
     constant: Optional[Union[float, str]] = None  # type: ignore[assignment]
+
+    @model_validator(mode="after")
+    def _check_property_source(self) -> "PropertyConversionValue":
+        # A property is a single value
+        if self.external_data is not None and self.external_data.cell is None:
+            raise ValueError("external-data of a property must set a cell")
+        return self
 
 
 class ParameterConversionConfig(ModifiedBaseModel):
@@ -165,6 +208,17 @@ class ParameterConversionConfig(ModifiedBaseModel):
     time_dependent: bool = False
     scenario_dependent: bool = False
     value: ConversionValue
+
+    @model_validator(mode="after")
+    def _check_dependencies(self) -> "ParameterConversionConfig":
+        if self.value.is_table_cell and (
+            self.time_dependent or self.scenario_dependent
+        ):
+            raise ValueError(
+                f"Parameter '{self.id}': an external-data cell is a single value, "
+                f"the parameter must be neither time- nor scenario-dependent"
+            )
+        return self
 
 
 class PropertyConversionConfig(ModifiedBaseModel):
@@ -289,6 +343,21 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': unknown placeholder "
                     f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
+        # A link id contains " / ", which breaks a file path or a table key
+        for comp in self.components:
+            items: list[Union[ParameterConversionConfig, PropertyConversionConfig]]
+            items = [*comp.parameters, *comp.properties]
+            for item in items:
+                external = item.value.external_data
+                if external is None:
+                    continue
+                key = external.cell.key if external.cell else ""
+                if BARE_LINK_PATTERN.search(f"{external.file} {key}"):
+                    raise ValueError(
+                        f"Template '{self.name}', component '{comp.id}': '${{link}}' "
+                        f"in the external-data of '{item.id}', use "
+                        f"'${{link}}.area_from_id' and '${{link}}.area_to_id'"
+                    )
         # `include:` with its entries commented out would convert every object
         if "include" in parameter.model_fields_set and not parameter.include:
             raise ValueError(

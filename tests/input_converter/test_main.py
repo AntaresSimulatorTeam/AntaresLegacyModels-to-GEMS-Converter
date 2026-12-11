@@ -21,13 +21,19 @@ from antares_gems_converter.input_converter.src.data_preprocessing.data_classes 
 from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
     ModelConversionPreprocessor,
 )
+from antares_gems_converter.input_converter.src import main as main_module
 from antares_gems_converter.input_converter.src.main import main
 
 RESOURCES = Path(__file__).parent / "resources"
 STUDY_NAME = "mini_test_batterie_BP23"
+# Absolute: some tests change the working directory
 LIB_PATHS = [
-    Path("src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml"),
-    Path("src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml"),
+    Path(
+        "src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml"
+    ).absolute(),
+    Path(
+        "src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml"
+    ).absolute(),
 ]
 
 
@@ -101,6 +107,12 @@ def test_main_full_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "[study]\nstudy_path = {study}\noutput_folder = {output}\n",
             "No option 'lib_paths'",
         ),
+        (
+            "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+            "lib_paths = {libs}\nmode = FULL\n"
+            "external_data_folder = {output}/absent\n",
+            "absent",
+        ),
     ],
 )
 def test_main_invalid_config_exits(
@@ -108,6 +120,36 @@ def test_main_invalid_config_exits(
 ) -> None:
     with pytest.raises(SystemExit, match=message):
         _run_main(tmp_path, monkeypatch, config)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("", None), ("external", Path("external"))],
+    ids=["empty", "relative"],
+)
+def test_main_external_data_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected
+) -> None:
+    # A relative folder is relative to the working directory
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "external").mkdir()
+    received = {}
+
+    class SpyConverter:
+        def __init__(self, **kwargs) -> None:
+            received.update(kwargs)
+
+        def process_all(self) -> None:
+            pass
+
+    monkeypatch.setattr(main_module, "AntaresStudyConverter", SpyConverter)
+    _run_main(
+        tmp_path,
+        monkeypatch,
+        "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+        f"lib_paths = {{libs}}\nmode = FULL\nexternal_data_folder = {value}\n",
+    )
+    assert received["external_data_folder"] == expected
 
 
 def test_preprocessed_values_not_shared_between_instances(tmp_path: Path) -> None:

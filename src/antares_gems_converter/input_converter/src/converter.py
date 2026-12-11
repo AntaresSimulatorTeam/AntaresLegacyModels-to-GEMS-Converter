@@ -110,11 +110,16 @@ class AntaresStudyConverter:
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
         modeler_scenario_builder_file: Optional[Path] = None,
+        external_data_folder: Optional[Union[Path, str]] = None,
     ):
         """
         Initialize processor
         """
         self.logger = logger
+        # Where templates read external-data files
+        self.external_data_folder = (
+            Path(external_data_folder) if external_data_folder is not None else None
+        )
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
         self.modeler_scenario_builder_file = modeler_scenario_builder_file
@@ -229,6 +234,7 @@ class AntaresStudyConverter:
                     id_suffix,
                     mp,
                     scenario_independent,
+                    year_ts,
                 )
             )
 
@@ -273,16 +279,36 @@ class AntaresStudyConverter:
         id_suffix: str,
         mp: ModelConversionPreprocessor,
         scenario_independent: bool = False,
+        year_ts: dict[int, int] | None = None,
     ) -> ComponentSchema:
         """The GEMS component, its parameter and property values read from
         the study (time series are written to the data series folder).
         A parameter whose value is a number (e.g. a constant series written as
         a scalar) depends on neither time nor scenario.
-        `scenario_independent` makes all its parameters scenario-independent."""
+        `scenario_independent` makes all its parameters scenario-independent.
+        `year_ts` gives the series numbers of `scenario_group`."""
         parameters = []
         for param in comp.parameters:
-            value = mp.convert_param_value(param.id, param.value, comp.id)
+            value = mp.convert_param_value(
+                param.id,
+                param.value,
+                comp.id,
+                param.time_dependent,
+                param.scenario_dependent,
+            )
             is_series = isinstance(value, str)
+            if (
+                is_series
+                and param.scenario_dependent
+                and not scenario_independent
+                and param.value.external_data is not None
+            ):
+                self._check_external_columns(
+                    comp.id,
+                    param.value.external_data.file,
+                    mp.num_series(param.value),
+                    year_ts if scenario_group is not None else None,
+                )
             parameters.append(
                 ComponentParameterSchema(
                     id=param.id,
@@ -307,6 +333,28 @@ class AntaresStudyConverter:
             ]
             or None,
         )
+
+    def _check_external_columns(
+        self,
+        component_id: str,
+        file: str,
+        columns: int,
+        year_ts: dict[int, int] | None,
+    ) -> None:
+        """Raise a ValueError if the external series `file` has fewer columns
+        than GEMS reads: the largest series number of the group's legacy SB
+        entries (`year_ts`, numbered from 1), else one per MC year."""
+        if year_ts:
+            required = max(year_ts.values())
+            reason = "the largest series number of its legacy scenario builder"
+        else:
+            required = self.study.get_settings().general_parameters.nb_years
+            reason = "one per MC year, as it has no scenario group"
+        if columns < required:
+            raise ValueError(
+                f"Component {component_id}: external-data '{file}' has {columns} "
+                f"columns, {required} needed ({reason})"
+            )
 
     def _component_id_suffix(self, conversion_template: ConversionTemplate) -> str:
         # In hybrid mode, a blanked (not deleted) legacy object stays in the study
@@ -336,7 +384,7 @@ class AntaresStudyConverter:
         """
         fragment = SystemFragment()
         model_preprocessor = ModelConversionPreprocessor(
-            self.study, self.mode, self.output_folder
+            self.study, self.mode, self.output_folder, self.external_data_folder
         )
         id_suffix = self._component_id_suffix(conversion_template)
         try:
