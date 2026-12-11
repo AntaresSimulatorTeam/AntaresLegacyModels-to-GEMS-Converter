@@ -20,9 +20,9 @@ from antares.craft.model.hydro import HydroPropertiesUpdate
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
+    BLANKED_SB_TYPES,
     HYDRO_SB_SHARED_FIELDS,
     HYDRO_TYPE_TO_SET_METHOD,
-    MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR,
     MATRIX_TYPES_TO_SET_METHOD,
     STUDY_LEVEL_DELETION,
     STUDY_LEVEL_GET,
@@ -86,7 +86,7 @@ def delete_legacy_objects(
                     areas[legacy_component.area],
                     MATRIX_TYPES_TO_SET_METHOD[legacy_component.type],
                 )(pd.DataFrame())
-                if legacy_component.type in MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR:
+                if legacy_component.type in BLANKED_SB_TYPES:
                     sb_cleanups.append((legacy_component.area, legacy_component.type))
             elif (
                 legacy_component.type == "hydro"

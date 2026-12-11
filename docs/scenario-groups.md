@@ -1,0 +1,46 @@
+# Scenario groups
+
+In GEMS, the components of a **scenario group** use the same time series column in a given Monte Carlo (MC) year. `input/data-series/modeler-scenariobuilder.dat` gives, for each group and MC year, the column to use: one line `<group>, <MC year> = <column>`, MC years counted from 0. GemsPy requires an entry for every MC year of a group. A template puts a component in a group with `scenario-group`, e.g. `thermal_${area}_${thermal}_group`. The ` / ` of link ids becomes `_` in group names: the group of link `at / fr` is `at_fr_ntc_group`.
+
+The converter never reproduces a random draw of Antares: a component either gets a group whose entries cover every MC year, or reads a single series and is written scenario-independent, or the conversion stops with a `ValueError`.
+
+## How a component gets its group
+
+Before any conversion:
+
+- **Templates:** a component with `scenario-dependent: true` parameters and no `scenario-group` is rejected when the template is loaded. Without a group, GemsPy would map MC year *k* to column *k*, unlike the legacy scenario builder.
+- **User file:** each group of the user `modeler-scenariobuilder.dat` must have exactly one entry for every MC year of the study, with integer MC years and series. A malformed line, an MC year out of the study, an MC year set twice, or a group missing some MC years raises a `ValueError`.
+
+Then, for each component of each template instance:
+
+```mermaid
+flowchart TD
+  E{"Load, solar, wind, misc gen or ror component<br/>with empty or all-zero series?"} -- yes --> S["Component skipped, no group"]
+  E -- no --> F{"The template gives the component a scenario-group?"}
+  F -- no --> N0["No group<br/>(it has no scenario-dependent parameter)"]
+  F -- yes --> K{"Group defined in the user modeler-scenariobuilder.dat?"}
+  K -- yes --> U["Group kept, entries from the user file<br/>(legacy scenario builder not read, info log)"]
+  K -- no --> R["Read the legacy scenario builder entries of the legacy objects<br/>its scenario-dependent parameters read<br/>(object missing from the study: ValueError)"]
+  R --> P{"Its scenario-dependent parameters<br/>read a single series?"}
+  P -- yes --> I["No group, parameters scenario-dependent: false<br/>(no draw, whatever the entries)"]
+  P -- no --> H{"Legacy objects with a legacy scenario builder entry?"}
+  H -- none --> E0["ValueError: nothing gives the group,<br/>define it in the user file"]
+  H -- "several, with different entries" --> E1["ValueError: the group is ambiguous"]
+  H -- "one, or several with the same entries" --> J{"MC years with an entry?"}
+  J -- none --> E3["ValueError: Antares draws the series at random"]
+  J -- some --> E4["ValueError: partially filled, names the missing MC years"]
+  J -- all --> M{"Same entries as the components already in this group?"}
+  M -- no --> E2["ValueError: different legacy scenario builder entries"]
+  M -- yes --> L["Group kept, entries from the legacy scenario builder"]
+```
+
+- **The user file** is the optional `modeler_scenario_builder_file` key of the `[study]` section of the configuration file (the command line stops if the file does not exist), or the `modeler_scenario_builder_file` argument of `AntaresStudyConverter`. Use the group names as written in `system.yml`, e.g. `at_fr_ntc_group`. Without a user file, or if it cannot be read (a warning is logged), "Group defined in the user file?" always answers no. A user file is also the way to convert a component whose legacy scenario builder entries are random or partially filled.
+- **The legacy scenario builder** is read once, when a group first needs it: a user file that defines every group needs none. If it cannot be read when needed, the conversion stops.
+- **Legacy objects with a legacy scenario builder entry** are the thermal and renewable clusters, the load, solar, wind and hydro (ror included) of an area, the links, and the inflows of short-term storages (Antares 9.3+; an older study has no entry for them). Several fields of one object count as one object.
+- **A single series:** the number of series is the largest over the component's scenario-dependent parameters (1 for a constant or a `column`). With one series there is nothing to draw: the component gets no group and its parameters are written scenario-independent, even if the legacy entries are random or partially filled. A group the user file defines is kept even for a single series: the parameters then stay scenario-dependent.
+- **Entries:** an MC year has an entry when the legacy scenario builder gives it a series number; a random year has none. Components share a group only if they get the same entries, within a template or across templates.
+- **Logs:** one info line per template lists the components whose group comes from the user file.
+
+## Output file
+
+`modeler-scenariobuilder.dat` holds the lines of the user file, as they are, then one line per MC year of each other group, sorted by group then MC year. The file is not written when there is no user file and no group.
