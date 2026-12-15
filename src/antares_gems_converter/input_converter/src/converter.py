@@ -231,7 +231,13 @@ class AntaresStudyConverter:
         templates = available_templates(
             self.logger, resolve_path(template_folder) if template_folder else None
         )
-        return select_templates(templates, models)
+        selected = select_templates(templates, models)
+        if self.mode == ConversionMode.HYBRID and "area" in selected:
+            self.logger.warning(
+                "'area' is converted in hybrid mode, where the legacy areas stay "
+                "in the study: its nodes are connected to nothing"
+            )
+        return selected
 
     def _convert_instance(
         self,
@@ -486,7 +492,7 @@ class AntaresStudyConverter:
         dest_dir = self.output_folder / "input" / SERIES_FOLDER
         dest_dir.mkdir(parents=True, exist_ok=True)
 
-    def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
+    def check_templates(self) -> dict[str, ConversionTemplate]:
         """Check the selected templates against the libraries and the study, and
         return them: an entry of `include` that matches nothing fails before
         anything is converted."""
@@ -542,13 +548,15 @@ class AntaresStudyConverter:
 
     @staticmethod
     def _check_connections(system: SystemSchema | HybridSystemSchema) -> None:
-        """Raise a ValueError if a connection refers to a component that is not
-        in `system`."""
+        """Raise a ValueError if a connection, or an area connection (hybrid
+        mode), refers to a component that is not in `system`."""
         connected = {
             id_
             for connection in system.connections or []
             for id_ in (connection.component1, connection.component2)
         }
+        if isinstance(system, HybridSystemSchema):
+            connected |= {c.component for c in system.area_connections or []}
         if missing := sorted(connected - {c.id for c in system.components}):
             raise ValueError(
                 f"Connections to components not in the converted system: {missing}"
@@ -560,7 +568,7 @@ class AntaresStudyConverter:
         self._create_dataseries_dir()
 
         system, scenario_groups = self.system_and_scenario_groups(
-            self.load_and_check_templates()
+            self.check_templates()
         )
         self._check_connections(system)
 

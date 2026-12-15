@@ -31,10 +31,12 @@ from antares_gems_converter.input_converter.src.parsing import (
     SelectionEntry,
 )
 from antares_gems_converter.input_converter.src.templates import (
+    ARTEFACT_TEMPLATE_FOLDER,
     DEFAULT_TEMPLATE_FOLDER,
     StudyObject,
     available_templates,
     check_include_matches_study,
+    discover_templates,
     matches,
     select_templates,
     study_objects,
@@ -79,6 +81,12 @@ EXPECTED_FOR_EACH = {
     "lt_storage": ObjectKind.AREA,
     "ror": ObjectKind.AREA,
 }
+
+
+def test_template_files_are_named_after_their_template():
+    for folder in (DEFAULT_TEMPLATE_FOLDER, ARTEFACT_TEMPLATE_FOLDER):
+        names = set(discover_templates(folder, LOGGER))
+        assert names == {path.stem for path in folder.glob("*.yml")}
 
 
 def test_for_each_covers_every_template():
@@ -231,6 +239,13 @@ def test_entry_that_can_match(template_parameter: dict, object_properties: dict)
     assert template.parameter.exclude and len(template.parameter.exclude) == 1
 
 
+@pytest.mark.parametrize("model", ["load", "lib.", ".load", "a.b.c"])
+def test_invalid_model_reference(model: str):
+    data = load_conversion_template("load").model_dump(exclude_unset=True)
+    with pytest.raises(ValueError, match=f"'<library id>.<model id>', got '{model}'"):
+        ConversionTemplate.model_validate({**data, "model": model})
+
+
 @pytest.mark.parametrize("include", [[], None])
 def test_empty_include(include: Optional[list]):
     # `include:` with its entries commented out is null
@@ -364,7 +379,7 @@ def _converter(
 @pytest.mark.parametrize("excluding", [False, True])
 def test_exclusions_are_local(tmp_path: Path, mode: str, excluding: bool):
     converter = _converter(tmp_path, mode, ["battery", "thermal", "link"])
-    templates = converter.load_and_check_templates()
+    templates = converter.check_templates()
     if excluding:
         templates = exclude_battery_artefacts(templates)
     system, _ = converter.system_and_scenario_groups(templates)
@@ -378,7 +393,7 @@ def test_exclusions_are_local(tmp_path: Path, mode: str, excluding: bool):
 def test_excluded_objects_stay_legacy_in_hybrid_mode(tmp_path: Path):
     converter = _converter(tmp_path, "hybrid", ["thermal", "link"])
     system, _ = converter.system_and_scenario_groups(
-        exclude_battery_artefacts(converter.load_and_check_templates())
+        exclude_battery_artefacts(converter.check_templates())
     )
     assert not {component.id for component in system.components} & BATTERY_ARTEFACTS
     # Not converted, so not deleted: the binding constraints referencing them
@@ -491,18 +506,19 @@ def _user_template(
     (folder / file_name).write_text(text, encoding="utf-8")
 
 
-def test_user_template_converted(fr_load: Study, tmp_path: Path):
+def test_user_template_in_hybrid_mode(fr_load: Study, tmp_path: Path):
     _user_template(tmp_path, "my_load")
-    converter = _study_converter(fr_load, "full", ["my_load"], tmp_path)
-    system, _ = converter.system_and_scenario_groups(
-        converter.load_and_check_templates()
-    )
-    assert [c.id for c in system.components] == ["fr_load"]
+    converter = _study_converter(fr_load, "hybrid", ["my_load"], tmp_path)
+    converter.process_all()
+    assert "fr_load_gems" in converter.output_system_path.read_text()
+    # The legacy load it replaces is blanked
+    load = converter.study.get_areas()["fr"].get_load_matrix()
+    assert load.empty or not load.any(axis=None)
 
 
 def test_user_template_with_built_in_name(tmp_path: Path):
     _user_template(tmp_path, "load")
-    with pytest.raises(ValueError, match=r"\['load'\] .* name of a built-in"):
+    with pytest.raises(ValueError, match=r"\['load'\] .* built-in .* 'my_load'"):
         available_templates(LOGGER, tmp_path)
 
 
@@ -550,6 +566,29 @@ def test_select_templates():
     assert list(selected) == ["wind", "thermal", "thermal_must_run"]
     with pytest.raises(ValueError, match=r"Unknown model 'hydro_\*'"):
         select_templates(BUILT_IN_TEMPLATES, ["wind", "hydro_*"])
+
+
+def test_area_warning_in_hybrid_mode(
+    local_study_w_areas: Study, caplog: pytest.LogCaptureFixture
+):
+    converter = _study_converter(local_study_w_areas, "hybrid", ["area", "load"])
+    assert set(converter.selected_templates) == {"area", "load"}
+    assert "'area' is converted in hybrid mode" in caplog.text
+
+
+def test_area_connection_to_absent_component(fr_load: Study, tmp_path: Path):
+    _user_template(tmp_path, "my_load")
+    template = tmp_path / "user.yml"
+    text = template.read_text(encoding="utf-8")
+    template.write_text(
+        text.replace("- component: ${area}_load", "- component: ${area}_laod"),
+        encoding="utf-8",
+    )
+    converter = _study_converter(fr_load, "hybrid", ["my_load"], tmp_path)
+    with pytest.raises(ValueError, match=r"converted system: \['fr_laod_gems'\]"):
+        converter.process_all()
+    # Stopped before the legacy load is blanked
+    assert converter.study.get_areas()["fr"].get_load_matrix().any(axis=None)
 
 
 def test_connection_to_absent_component(fr_load: Study):
@@ -762,7 +801,7 @@ def test_include_checked_at_load(study_w_clusters: Study):
         "load": _with_include("load", entry("area", area="de"))
     }
     with pytest.raises(ValueError, match="\\['area_de'\\] match no area"):
-        converter.load_and_check_templates()
+        converter.check_templates()
 
 
 def test_area_objects_not_listed_stay_legacy(study_w_clusters: Study):

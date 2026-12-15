@@ -131,7 +131,7 @@ def available_templates(
             raise ValueError(
                 f"The conversion templates {clashes} of {template_folder} have the "
                 f"name of a built-in template: rename them, e.g. "
-                f"'{clashes[0]}_custom'"
+                f"'my_{clashes[0]}'"
             )
         templates.update(user_templates)
     return templates

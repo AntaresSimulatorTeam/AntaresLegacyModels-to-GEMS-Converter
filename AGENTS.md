@@ -22,7 +22,7 @@ src/antares_gems_converter/
       converter.py             # AntaresStudyConverter orchestrator:
 - Reads an Antares study (full or hybrid mode)
 - `apply_conversion_template()` applies one template to the study and returns a `SystemFragment` (see "Template loop")
-- `__init__` selects the templates to convert (`_select_templates()`, see "Two Conversion Modes") before copying the study, so an unknown name fails first; `load_and_check_templates()` checks them against the lib files and the study (`include` entries)
+- `__init__` selects the templates to convert (`_select_templates()`, see "Two Conversion Modes") before copying the study, so an invalid template or unknown name fails first; `check_templates()` checks them against the lib files and the study (`include` entries)
 - `system_and_scenario_groups(templates)` converts the templates and returns the GEMS system with its scenario groups; it writes no output file other than the data series
 - Full: also converts areas themselves into GEMS components
 - `process_all()` copies the libraries, writes modeler-scenariobuilder.dat, deletes the converted legacy objects (hybrid), dumps output/input/system.yml and writes optim-config.yml
@@ -117,8 +117,9 @@ The nested part is the template loop (see below).
 ```mermaid
 flowchart TD
     init["<b>AntaresStudyConverter()</b><br/>reads the user modeler-scenariobuilder.dat, if given:<br/>unreadable: warning, as without it<br/>malformed line, MC year out of the study<br/>or set twice, or group missing MC years: ValueError"]
+    select["<b>_select_templates()</b>, in the constructor, before copying the study<br/>YAML to ConversionTemplate, those of models_to_convert<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>model not of the form library.model,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include,<br/>scenario-dependent parameters without scenario-group"]
     setup["<b>Setup</b><br/>copy the libs to model-libraries/<br/>create data-series/"]
-    load["<b>load_and_check_templates()</b><br/>YAML to ConversionTemplate, one per model<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include,<br/>scenario-dependent parameters without scenario-group<br/>then checked against the lib files and the study"]
+    check["<b>check_templates()</b><br/>the selected templates, against the lib files and the study"]
 
     subgraph perTemplate["For each template: apply_conversion_template() gives a SystemFragment"]
         direction TB
@@ -141,12 +142,13 @@ flowchart TD
     end
 
     merge["<b>Merge the fragments</b><br/>duplicate component ids, or a scenario group<br/>with different entries across templates: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
+    connections["<b>_check_connections()</b><br/>connection or area connection to a component<br/>missing from the system: ValueError"]
     out["<b>Output</b><br/>modeler-scenariobuilder.dat: user file lines + generated groups, if any<br/>delete_legacy_objects(), hybrid only<br/>input/system.yml<br/>optim-config.yml, unless one exists"]
 
-    init --> setup --> load --> perTemplate --> merge --> out
+    select --> init --> setup --> check --> perTemplate --> merge --> connections --> out
 ```
 
-The template loop and the merge run in `system_and_scenario_groups()`, which `process_all()` calls with the templates from `load_and_check_templates()`.
+The template loop and the merge run in `system_and_scenario_groups()`, which `process_all()` calls with the templates from `check_templates()`.
 
 ### Template loop
 
@@ -174,15 +176,15 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
   | clusters of a type | its clusters of that type | rejected | that cluster, if of the template's type, else rejected |
 
   `${area}` is the only placeholder in an entry, and only in a cluster entry (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected.
-- **Checked against the study** (`check_include_matches_study()`, called by `load_and_check_templates()`, before anything is converted): an `include` entry matching no object of the study, before `exclude`, is a `ValueError`; an `${area}` entry fails only if no area has such a cluster. An unmatched `exclude` entry is allowed: it excludes nothing.
+- **Checked against the study** (`check_include_matches_study()`, called by `check_templates()`, before anything is converted): an `include` entry matching no object of the study, before `exclude`, is a `ValueError`; an `${area}` entry fails only if no area has such a cluster. An unmatched `exclude` entry is allowed: it excludes nothing.
 - **Must-run split:** `thermal` excludes `{type: thermal, filter: {must_run: true}}`, `thermal_must_run` `{must_run: false}`: convert both to convert every thermal cluster. Both use `exclude`, not `include`: an `include` entry must match the study, and a user `include` keeps the split. Keep these entries when editing their `exclude`.
-- **Objects not converted** stay legacy in hybrid mode (not converted, hence not deleted). In full mode they are absent from the system, but the other templates are not restricted with them: leaving an area out of one template leaves the components of the others connected to its missing node, and `process_all()` raises a `ValueError` listing the components missing from the system (`_check_connections()`). Restrict the templates consistently.
+- **Objects not converted** stay legacy in hybrid mode (not converted, hence not deleted). In full mode they are absent from the system, but the other templates are not restricted with them: leaving an area out of one template leaves the components of the others connected to its missing node, and `process_all()` raises a `ValueError` listing the components missing from the system (`_check_connections()`, which also checks the area connections of hybrid mode). Restrict the templates consistently.
 - **Filling `exclude` is the user's responsibility:** the reference templates only exclude what they cannot convert themselves (battery excludes the `z_batteries` areas). To keep e.g. the battery legacy artefacts from being converted by the area, thermal or link templates as well, the user declares them in the `exclude` of those templates (see `exclude_battery_artefacts` in `tests/input_converter/conftest.py`). Examples: see "`include` and `exclude` examples" below.
 - **`include`/`exclude` and `legacy-objects-to-delete` are distinct**: the former decide which objects are iterated over (both modes); the latter lists what hybrid mode removes from the study copy after the conversion.
 
 ### Two Conversion Modes
 
-`models_to_convert` (`model_list`) gives the templates to convert, by name or fnmatch pattern (`thermal*`): the converter adds and drops none. Without it, the templates of `model_configuration/antares_historic/` are converted, except `area` in hybrid mode (the legacy areas stay in the study). A `template_folder` without `models_to_convert` is a `ValueError`: which built-in templates the user's replace is not known. A study with batteries needs `battery` listed, with the exclusions of example 6: by default, its artefacts are converted as clusters and links, which fails in hybrid mode (the binding constraints prevent their deletion) and loses these constraints in full mode.
+`models_to_convert` (`model_list`) gives the templates to convert, by name or fnmatch pattern (`thermal*`): the converter adds and drops none, but warns when `area` is listed in hybrid mode, where its nodes are connected to nothing. Without it, the templates of `model_configuration/antares_historic/` are converted, except `area` in hybrid mode (the legacy areas stay in the study). A `template_folder` without `models_to_convert` is a `ValueError`: which built-in templates the user's replace is not known. A study with batteries needs `battery` listed, with the exclusions of example 6: by default, its artefacts are converted as clusters and links, which fails in hybrid mode (the binding constraints prevent their deletion) and loses these constraints in full mode.
 
 - **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections, so an area template must be listed.
 - **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`).

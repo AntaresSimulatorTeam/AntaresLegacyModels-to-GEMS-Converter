@@ -97,9 +97,7 @@ class TestConverterScenarioBuilder:
         converter = self._init_converter_from_study(
             fr_wind, model_list=["area", "wind", "thermal"]
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         wind_components = [c for c in system.components if "wind" in c.id]
@@ -143,7 +141,7 @@ class TestConverterScenarioBuilder:
 
         converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
         with pytest.raises(ValueError, match=r"thermal fr / gaz.*MC years \[1\]"):
-            converter.system_and_scenario_groups(converter.load_and_check_templates())
+            converter.system_and_scenario_groups(converter.check_templates())
 
     @pytest.mark.parametrize("scenario", [[2, None, 3], [None] * 3, [1, 1, 1]])
     def test_single_series_is_scenario_independent(self, fr_wind: Study, scenario):
@@ -160,7 +158,7 @@ class TestConverterScenarioBuilder:
 
         converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
         system, groups = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
+            converter.check_templates()
         )
         assert groups == {}
         gaz_components = [c for c in system.components if "gaz" in c.id]
@@ -206,9 +204,7 @@ class TestConverterScenarioBuilder:
         converter = self._init_converter_from_study(
             fr_wind, model_list=["wind"], mode="hybrid"
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         sb_files = list(converter.output_folder.glob("**/modeler-scenariobuilder.dat"))
@@ -277,9 +273,7 @@ class TestConverterScenarioBuilder:
         converter = self._init_converter_from_study(
             fr_wind, model_list=["area", "link"]
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         link_components = [c for c in system.components if "at_fr" in c.id]
@@ -315,9 +309,7 @@ class TestConverterScenarioBuilder:
         converter = self._init_converter_from_study(
             fr_wind, model_list=["area", "st_storage"]
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         sts_components = [c for c in system.components if "storage_1" in c.id]
@@ -361,9 +353,7 @@ class TestConverterScenarioBuilder:
         converter = self._init_converter_from_study(
             fr_wind, model_list=["area", "lt_storage"]
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         fr_hydro = [c for c in system.components if c.id == "fr_hydro_storage"]
@@ -399,9 +389,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(fr_wind, model_list=["area", "ror"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         fr_ror = [c for c in system.components if c.id == "fr_run_of_river"]
@@ -577,9 +565,7 @@ class TestScenarioBuilderTwoAreas:
         two_area_study.set_scenario_builder(sb)
 
         converter = self._init_converter(two_area_study, ["area", "lt_storage"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -603,9 +589,7 @@ class TestScenarioBuilderTwoAreas:
         two_area_study.set_scenario_builder(sb)
 
         converter = self._init_converter(two_area_study, ["area", "lt_storage"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -630,9 +614,7 @@ class TestScenarioBuilderTwoAreas:
         two_area_study.set_scenario_builder(sb)
 
         converter = self._init_converter(two_area_study, ["area", "link"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -654,9 +636,7 @@ class TestScenarioBuilderTwoAreas:
         two_area_study.set_scenario_builder(sb)
 
         converter = self._init_converter(two_area_study, ["area", "lt_storage", "link"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -682,9 +662,7 @@ class TestScenarioBuilderTwoAreas:
 
     def test_single_series_writes_no_sb_file(self, two_area_study):
         converter = self._init_converter(two_area_study, ["area", "lt_storage", "link"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         assert system.components, "Expected hydro and link components"

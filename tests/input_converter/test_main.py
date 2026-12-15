@@ -80,6 +80,16 @@ def test_main_hybrid_mode_upper_case(
     assert "area-connections" in system
 
 
+def test_main_without_model_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An empty model_list converts the default models, not none
+    output = _run_main(tmp_path, monkeypatch, STUDY_SECTION + "model_list =\n")
+    system = (output / "input" / "system.yml").read_text()
+    assert "id: fr_node" in system and "id: fr_load" in system
+    assert "fr_battery" not in system
+
+
 def test_main_full_mode_with_template_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
