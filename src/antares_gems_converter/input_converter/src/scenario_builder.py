@@ -16,10 +16,14 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from antares.craft.exceptions.exceptions import InvalidRequestForScenarioBuilder
 from antares.craft.model.scenario_builder import ScenarioBuilder
 from antares.craft.model.study import Study
 
-from antares_gems_converter.input_converter.src.config import LEGACY_SB_TYPES
+from antares_gems_converter.input_converter.src.config import (
+    LEGACY_SB_ATTRS,
+    LEGACY_SB_FIELDS,
+)
 from antares_gems_converter.input_converter.src.parsing import (
     ComponentConversionConfig,
     ObjectProperties,
@@ -28,60 +32,87 @@ from antares_gems_converter.input_converter.src.parsing import (
 MODELER_SCENARIO_BUILDER_FILE = "modeler-scenariobuilder.dat"
 
 
-def get_legacy_sb(study: Study, logger: logging.Logger) -> ScenarioBuilder | None:
-    # Returns None (instead of raising) when the study has no SB or it cannot be read,
-    # so the rest of the conversion proceeds without SB data.
-    try:
-        return study.get_scenario_builder()
-    except Exception as e:
-        logger.warning(f"Could not read legacy scenario builder: {e}")
-        return None
+def has_legacy_sb_entry(source: ObjectProperties) -> bool:
+    """Whether the legacy object `source` reads has a legacy SB entry."""
+    field = LEGACY_SB_FIELDS.get(source.type)
+    return source.type in LEGACY_SB_ATTRS and (field is None or source.field == field)
 
 
-def legacy_sb_source(
-    template_name: str, component: ComponentConversionConfig
-) -> Optional[ObjectProperties]:
-    """Return the legacy object with a legacy SB entry that the
-    scenario-dependent parameters of `component` read, or None if they read
-    none. Several such objects raise a ValueError."""
+def legacy_sb_sources(component: ComponentConversionConfig) -> list[ObjectProperties]:
+    """Return the legacy objects with a legacy SB entry that the
+    scenario-dependent parameters of `component` read, each once."""
     sources: dict[tuple, ObjectProperties] = {}
     for parameter in component.parameters:
         source = parameter.value.object_properties
         if (
             parameter.scenario_dependent
             and source is not None
-            and source.type in LEGACY_SB_TYPES
+            and has_legacy_sb_entry(source)
         ):
             # Several fields of one object share its entry
-            sources[(source.type, source.area, source.cluster, source.link)] = source
-    if len(sources) > 1:
-        raise ValueError(
-            f"Template '{template_name}', component '{component.id}': its "
-            f"scenario-dependent parameters read several legacy objects with a "
-            f"legacy scenario builder entry {sorted(sources, key=str)}, so its "
-            f"scenario group is ambiguous"
-        )
-    return next(iter(sources.values()), None)
+            key = (source.type, source.area, source.cluster, source.link)
+            sources.setdefault(key, source)
+    return list(sources.values())
 
 
-def read_year_ts(
-    legacy_sb: ScenarioBuilder | None, source: ObjectProperties
-) -> dict[int, int]:
-    """Return {year_index: ts_index} for the years with an explicit (not
-    random) legacy SB entry for `source`."""
-    if legacy_sb is None:
-        return {}
-    sb_matrices = getattr(legacy_sb, source.type)
+def legacy_sb_label(source: ObjectProperties) -> str:
+    """The legacy object `source` reads, for messages."""
     if source.type == "link":
-        # SB link ids are sorted alphabetically
-        sb_matrix = sb_matrices.get_link(source.link)
-    elif source.cluster is not None:
-        sb_matrix = sb_matrices.get_cluster(source.area, source.cluster)
-    else:
-        sb_matrix = sb_matrices.get_area(source.area)
-    return {
-        year: ts for year, ts in enumerate(sb_matrix.get_scenario()) if ts is not None
-    }
+        return f"link {source.link}"
+    if source.cluster is not None:
+        return f"{source.type} {source.area} / {source.cluster}"
+    return f"{source.type} {source.area}"
+
+
+def read_legacy_sb_entries(
+    legacy_sb: ScenarioBuilder, source: ObjectProperties
+) -> Optional[list[int | None]]:
+    """Return the legacy SB entries of the legacy object `source`, one per MC
+    year: the index of its series, or None when Antares draws it at random.
+    Return None when the study has no legacy SB for its type (short-term
+    storage inflows before v9.3): it gives no entry.
+
+    Raise a ValueError when the object is not in the study: only a
+    misconfigured template can read it.
+    """
+    sb_matrices = getattr(legacy_sb, LEGACY_SB_ATTRS[source.type])
+    if sb_matrices is None:  # storage_inflows only exists for v9.3+ studies
+        return None
+    try:
+        if source.type == "link":
+            # SB link ids are sorted alphabetically
+            sb_matrix = sb_matrices.get_link(source.link)
+        elif source.type == "st_storage":
+            sb_matrix = sb_matrices.get_storage(source.area, source.cluster)
+        elif source.cluster is not None:
+            sb_matrix = sb_matrices.get_cluster(source.area, source.cluster)
+        else:
+            sb_matrix = sb_matrices.get_area(source.area)
+    except InvalidRequestForScenarioBuilder as e:
+        raise ValueError(
+            f"The legacy scenario builder has no {legacy_sb_label(source)}: the "
+            f"template reads a legacy object missing from the study ({e})"
+        ) from e
+    return sb_matrix.get_scenario()
+
+
+def year_ts(entries: list[int | None], label: str, num_series: int) -> dict[int, int]:
+    """Return {year_index: ts_index} from `entries`, the legacy SB entries of
+    `label`, an object with `num_series` series (more than one). Raise a
+    ValueError if some MC years have no entry: GemsPy cannot reproduce the
+    random draw of Antares."""
+    if all(ts is None for ts in entries):
+        raise ValueError(
+            f"Legacy scenario builder of {label} has no entry while it has "
+            f"{num_series} time series: Antares draws them at random, which "
+            "GEMS cannot reproduce. Set all MC years."
+        )
+    if missing := [year for year, ts in enumerate(entries) if ts is None]:
+        raise ValueError(
+            f"Legacy scenario builder of {label} is partially filled: MC years "
+            f"{missing} have no time series. Set all MC years."
+        )
+    return {year: ts for year, ts in enumerate(entries) if ts is not None}
 
 
 def read_user_scenario_builder(
@@ -99,16 +130,64 @@ def read_user_scenario_builder(
         return None
 
 
-def groups_defined_in(sb_lines: list[str]) -> set[str]:
-    """Return the scenario groups that the lines of a modeler-scenariobuilder.dat
-    define: the text before the first comma of each line, blank lines and `#`
-    comments aside."""
-    lines = (line.strip() for line in sb_lines)
-    return {
-        line.split(",", 1)[0].strip()
-        for line in lines
-        if line and not line.startswith("#")
+def user_group_years(
+    sb_lines: list[str], nb_years: int, sb_file: Path | str
+) -> dict[str, set[int]]:
+    """Return {scenario group: its MC years} for the lines of `sb_file`, a
+    modeler-scenariobuilder.dat: `<group>, <MC year> = <series>` per line,
+    blank lines and `#` comments aside. Raise a ValueError for a malformed
+    line (the MC year and the series must be integers), an MC year out of
+    the `nb_years` of the study, or an MC year a group already has."""
+    group_years: dict[str, set[int]] = {}
+    first_line: dict[tuple[str, int], int] = {}
+    for number, line in enumerate(sb_lines, start=1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        group, comma, entry = line.partition(",")
+        group = group.strip()
+        raw_year, equals, raw_ts = entry.partition("=")
+        try:
+            if not (group and comma and equals):
+                raise ValueError
+            year, _ = int(raw_year), int(raw_ts)
+        except ValueError:
+            raise ValueError(
+                f"{sb_file}, line {number}: expected '<group>, <MC year> = "
+                f"<series>' with integer MC year and series, got '{line}'"
+            ) from None
+        if not 0 <= year < nb_years:
+            raise ValueError(
+                f"{sb_file}, line {number}: MC year {year} of group '{group}' is "
+                f"not one of the {nb_years} MC years of the study (0 to "
+                f"{nb_years - 1})"
+            )
+        if (previous := first_line.setdefault((group, year), number)) != number:
+            raise ValueError(
+                f"{sb_file}, line {number}: MC year {year} of group '{group}' is "
+                f"already set on line {previous}"
+            )
+        group_years.setdefault(group, set()).add(year)
+    return group_years
+
+
+def check_user_groups_cover(
+    group_years: dict[str, set[int]], nb_years: int, sb_file: Path | str
+) -> None:
+    """Raise a ValueError if a group of `sb_file`, the user's
+    modeler-scenariobuilder.dat, misses some of the `nb_years` MC years:
+    GemsPy rejects such a group."""
+    missing = {
+        group: sorted(set(range(nb_years)) - years)
+        for group, years in sorted(group_years.items())
+        if not set(range(nb_years)) <= years
     }
+    if missing:
+        raise ValueError(
+            f"{sb_file}: scenario groups without an entry for some of the "
+            f"{nb_years} MC years (0 to {nb_years - 1}), {{group: missing MC "
+            f"years}}: {missing}. Set all MC years."
+        )
 
 
 def clear_legacy_sb_entries(

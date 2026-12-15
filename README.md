@@ -53,6 +53,12 @@ template_folder = /path/to/my_templates
 
 Templates are referred to by their `name` (e.g. `st_storage`, `lt_storage`). User templates cannot reuse a built-in name: to adapt one, copy it under a new name (e.g. `thermal_fr`). Their model libraries go in `lib_paths`. A template with the model of the built-in `area` template is an area template: in full mode, listing one replaces the built-in `area`; in hybrid mode, area templates are dropped.
 
+To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add to `[study]`:
+
+```ini
+modeler_scenario_builder_file = /path/to/modeler-scenariobuilder.dat
+```
+
 Then run the converter:
 
 ```bash
@@ -61,7 +67,9 @@ antares-to-gems --conf path/to/config.ini --logging path/to/output.log
 
 The `--conf` and `--logging` arguments are optional — they default to `data/config.ini` and `data/logging.log` respectively.
 
-How the converter gives each GEMS component its scenario group, from the legacy scenario builder or, through the Python API only, from your own `modeler-scenariobuilder.dat`: see [docs/scenario-groups.md](docs/scenario-groups.md).
+## Documentation
+
+- [Scenario groups](docs/scenario-groups.md): how the converter gives each GEMS component its scenario group, from the legacy scenario builder or from your own `modeler-scenariobuilder.dat`.
 
 ## Related projects
 

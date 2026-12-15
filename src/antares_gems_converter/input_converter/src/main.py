@@ -159,6 +159,14 @@ def main() -> None:
             )
         except ArgumentTypeError as e:
             sys.exit(f"Aborting: Invalid template_folder in configuration file: {e}")
+        # Optional: the user's modeler-scenariobuilder.dat, whose groups
+        # override those inferred from the legacy scenario builder
+        raw_sb_file = config_parser.get(
+            "study", "modeler_scenario_builder_file", fallback=""
+        ).strip()
+        modeler_scenario_builder_file = (
+            PathType(exists=True, file_ok=True)(raw_sb_file) if raw_sb_file else None
+        )
     except ArgumentTypeError as e:
         sys.exit(f"Aborting: Invalid path in configuration file: {e}")
     except NoOptionError as e:
@@ -192,6 +200,7 @@ def main() -> None:
         output_folder=output_folder,
         lib_paths=lib_paths,
         models_to_convert=models_to_convert,
+        modeler_scenario_builder_file=modeler_scenario_builder_file,
         template_folder=template_folder,
     )
     converter.process_all()
