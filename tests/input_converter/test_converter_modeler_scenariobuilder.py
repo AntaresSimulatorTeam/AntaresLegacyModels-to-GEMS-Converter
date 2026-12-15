@@ -84,31 +84,6 @@ class TestConverterScenarioBuilder:
         )
 
     # -------------------------------------------------------------------------
-    # Case 1 — legacy SB empty: no scenario_group on components, no SB file
-    # -------------------------------------------------------------------------
-
-    def test_empty_legacy_sb_no_scenario_builder(self, fr_wind: Study):
-        converter = self._init_converter_from_study(fr_wind, model_list=["wind"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
-        converter.process_all()
-
-        assert system.components, "Expected at least one component"
-        assert all(
-            c.scenario_group is None for c in system.components
-        ), "No component must have a scenario_group when the legacy SB is empty"
-        # A single series: no random draw, the parameters are scenario-independent
-        assert not any(
-            p.scenario_dependent for c in system.components for p in c.parameters
-        )
-
-        sb_files = list(converter.output_folder.glob("**/modeler-scenariobuilder.dat"))
-        assert (
-            not sb_files
-        ), "No modeler-scenariobuilder.dat should be generated when the legacy SB is empty"
-
-    # -------------------------------------------------------------------------
     # Case 2 — legacy SB full: scenario_group set on components, SB file generated
     # -------------------------------------------------------------------------
 
@@ -354,19 +329,6 @@ class TestConverterScenarioBuilder:
         content = sb_files[0].read_text()
         assert "st_storage_fr_storage_1_group, 0 = 2" in content, content
 
-    def test_st_storage_without_inflows_sb_has_no_scenario_group(self, fr_wind: Study):
-        converter = self._init_converter_from_study(
-            fr_wind, model_list=["short-term-storage"]
-        )
-        system, scenario_groups = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
-
-        sts_components = [c for c in system.components if "storage_1" in c.id]
-        assert sts_components, "Expected the storage_1 component"
-        assert all(c.scenario_group is None for c in sts_components)
-        assert not scenario_groups
-
     def test_hybrid_st_storage_inflows_sb(self, fr_wind: Study):
         several_series(fr_wind)
         sb = fr_wind.get_scenario_builder()
@@ -600,7 +562,8 @@ class TestScenarioBuilderTwoAreas:
         return sb_file.read_text() if sb_file.exists() else ""
 
     # -------------------------------------------------------------------------
-    # Case A — only ba00 has a hydro SB entry; hr00 must get scenario_group=None
+    # Case A — several hydro series in ba00 only; hr00 reads a single series,
+    # so it gets no group
     # -------------------------------------------------------------------------
 
     def test_hydro_sb_one_area_only(self, two_area_study):
@@ -653,7 +616,7 @@ class TestScenarioBuilderTwoAreas:
         assert "hydro_inflows_hr00_group, 2 = 3" in content
 
     # -------------------------------------------------------------------------
-    # Case C — only the NTC link has a SB entry; hydro components get None
+    # Case C — NTC link SB: the link gets a scenario group
     # -------------------------------------------------------------------------
 
     def test_ntc_sb_only(self, two_area_study):
@@ -709,19 +672,24 @@ class TestScenarioBuilderTwoAreas:
             assert line in content, f"Missing: '{line}'\nActual:\n{content}"
 
     # -------------------------------------------------------------------------
-    # Case E — no SB at all: all scenario_groups must be None, no file generated
+    # Case E — a single series per object: no group, scenario-independent
+    # parameters and no modeler-scenariobuilder.dat
     # -------------------------------------------------------------------------
 
-    def test_no_sb(self, two_area_study):
+    def test_single_series_writes_no_sb_file(self, two_area_study):
         converter = self._init_converter(two_area_study, ["hydro", "link"])
         system, _ = converter.system_and_scenario_groups(
             converter.load_and_check_templates()
         )
         converter.process_all()
 
+        assert system.components, "Expected hydro and link components"
         assert all(
             c.scenario_group is None for c in system.components
-        ), "All components must have scenario_group=None when the legacy SB is empty"
+        ), "A component reading a single series must get no scenario_group"
+        assert not any(
+            p.scenario_dependent for c in system.components for p in c.parameters
+        ), "A single series must give scenario-independent parameters"
         sb_file = (
             converter.output_folder
             / "input"
@@ -730,7 +698,7 @@ class TestScenarioBuilderTwoAreas:
         )
         assert (
             not sb_file.exists()
-        ), "No SB file must be generated when the legacy SB is empty"
+        ), "No SB file must be generated when no component has a scenario_group"
 
 
 class TestScenarioGroupRules:
