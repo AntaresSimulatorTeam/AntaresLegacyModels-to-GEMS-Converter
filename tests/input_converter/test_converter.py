@@ -2101,13 +2101,13 @@ class TestConverter:
             mp.convert_param_value("generation_cost", value, "c")
 
 
-def _hybrid_converter(
-    study_path: Path, output_path: Path, **kwargs
+def _battery_converter(
+    study_path: Path, output_path: Path, mode: str = "hybrid", **kwargs
 ) -> AntaresStudyConverter:
     return AntaresStudyConverter(
         study_input=study_path,
         logger=Logger(__name__, str(study_path)),
-        mode="hybrid",
+        mode=mode,
         output_path=output_path,
         lib_paths=MODEL_LIST_WITH_BASE,
         models_to_convert=["battery"],
@@ -2123,7 +2123,7 @@ def test_hybrid_copy_minimal(tmp_path: Path):
     (source / "parameters.yml").touch()
 
     copy = tmp_path / "output" / "x_hybrid"
-    converter = _hybrid_converter(source, copy, copy_all=False)
+    converter = _battery_converter(source, copy, copy_all=False)
     converter.process_all()
 
     assert converter.output_folder == copy
@@ -2137,8 +2137,51 @@ def test_hybrid_copy_minimal(tmp_path: Path):
     ) == {"foo"}
 
 
-def test_hybrid_copy_onto_source_raises(tmp_path: Path):
+def _files(folder: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+@pytest.mark.parametrize("output", [".", "input", ".."])
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_source_study_never_overwritten(
+    tmp_path: Path, mode: str, output: str, overwrite: bool
+):
+    # The output is the source study, a folder of it, or its parent
+    source = tmp_path / "studies" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    before = _files(tmp_path)
+    message = "cannot be overwritten" if overwrite else "is not empty"
+    with pytest.raises(ValueError, match=message):
+        _battery_converter(source, source / output, mode, overwrite=overwrite)
+    assert _files(tmp_path) == before
+
+
+def test_hybrid_copy_inside_source_raises(tmp_path: Path):
     source = tmp_path / LOCAL_PATH
     shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
-    with pytest.raises(ValueError, match="onto or inside the source study"):
-        _hybrid_converter(source, source)
+    with pytest.raises(ValueError, match="inside the source study"):
+        _battery_converter(source, source / "hybrid")
+
+
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_convert_again_needs_overwrite(tmp_path: Path, mode: str):
+    source = tmp_path / "input" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    output = tmp_path / "output"
+    _battery_converter(source, output, mode).process_all()
+    stale = output / "input" / "data-series" / "modeler-scenariobuilder.dat"
+    stale.write_text("my_group, 0 = 1")
+
+    with pytest.raises(ValueError, match="is not empty"):
+        _battery_converter(source, output, mode)
+    # An input of the conversion is not deleted
+    with pytest.raises(ValueError, match="cannot be overwritten"):
+        _battery_converter(
+            source, output, mode, overwrite=True, modeler_scenario_builder_file=stale
+        )
+    assert stale.read_text() == "my_group, 0 = 1"
+
+    _battery_converter(source, output, mode, overwrite=True).process_all()
+    assert (output / "input" / "system.yml").is_file()
+    assert not stale.exists() or "my_group" not in stale.read_text()

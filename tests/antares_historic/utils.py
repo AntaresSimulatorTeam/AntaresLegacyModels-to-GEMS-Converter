@@ -39,6 +39,7 @@ def convert_study(
         "output_path": converter_output_folder / study_name,
         "lib_paths": ANTARES_LEGACY_MODELS_PATH,
         "models_to_convert": model_list,
+        "overwrite": True,
     }
     converter = AntaresStudyConverter(**params)  # type: ignore
     converter.process_all()

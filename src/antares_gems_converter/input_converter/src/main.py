@@ -136,6 +136,11 @@ def main() -> None:
     if not config_parser.has_section("study"):
         sys.exit(f"Aborting: missing 'study' section in configuration")
 
+    # An empty path would be the current directory
+    for option in ("study_path", "output_path"):
+        if not config_parser.get("study", option, fallback="missing").strip():
+            sys.exit(f"Aborting: '{option}' is empty in 'study' section")
+
     try:
         path_validator = PathType(exists=True, dir_ok=True)
         study_path = path_validator(config_parser.get("study", "study_path"))
@@ -174,6 +179,11 @@ def main() -> None:
         )
 
     try:
+        overwrite = config_parser.getboolean("study", "overwrite", fallback=False)
+    except ValueError as e:
+        sys.exit(f"Aborting: Invalid 'overwrite' in 'study' section: {e}")
+
+    try:
         copy_all = config_parser.getboolean("hybrid", "copy_all", fallback=True)
     except ValueError as e:
         sys.exit(f"Aborting: Invalid 'copy_all' in 'hybrid' section: {e}")
@@ -198,6 +208,7 @@ def main() -> None:
         models_to_convert=models_to_convert,
         copy_all=copy_all,
         modeler_scenario_builder_file=modeler_scenario_builder_file,
+        overwrite=overwrite,
     )
     converter.process_all()
 

@@ -337,7 +337,7 @@ def _study_converter(
         mode=mode,
         lib_paths=LIB_PATHS,
         models_to_convert=list(models),
-        output_folder=study.path.parent / "converter_output",
+        output_path=study.path.parent / "converter_output" / study.path.name,
     )
 
 

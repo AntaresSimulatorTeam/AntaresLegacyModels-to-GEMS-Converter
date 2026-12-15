@@ -101,6 +101,33 @@ def _minimal_study_ignore(source: Path, directory: str, names: list[str]) -> set
     return set()
 
 
+def _prepare_output_folder(
+    destination: Path, source: Path, other_inputs: list[Path], overwrite: bool
+) -> None:
+    """Check that `destination` is absent or empty; with `overwrite`, delete it,
+    unless an input of the conversion (source study or file) would be lost."""
+    if not destination.exists() or (
+        destination.is_dir() and not any(destination.iterdir())
+    ):
+        return
+    if not overwrite:
+        raise ValueError(
+            f"output_path {destination} is not empty: set the folder of the converted "
+            f"study itself, not its parent, or overwrite = true to delete it first"
+        )
+    destination, source = destination.resolve(), source.resolve()
+    inputs = [source, *(path.resolve() for path in other_inputs)]
+    lost = [path for path in inputs if path.is_relative_to(destination)]
+    if destination.is_relative_to(source):
+        lost = [source]
+    if lost:
+        raise ValueError(
+            f"output_path {destination} cannot be overwritten: this would delete "
+            f"{', '.join(map(str, lost))}, read by the conversion"
+        )
+    shutil.rmtree(destination)
+
+
 # TODO: Move all global variables in a config class, that is used in AntaresStudyConverter constructor
 
 
@@ -156,13 +183,17 @@ class AntaresStudyConverter:
         models_to_convert: Optional[list[str]] = None,
         copy_all: bool = True,
         modeler_scenario_builder_file: Optional[Path | str] = None,
+        overwrite: bool = False,
     ):
         """
         Initialize processor
 
-        output_path: folder of the converted study, /tmp/<source study name> by default
+        output_path: folder of the converted study, /tmp/<source study name> by default;
+        must be absent or empty, unless `overwrite`
         copy_all: hybrid mode, copy the whole study; if False, only what the
         conversion and the simulation need (see `_minimal_study_ignore`)
+        overwrite: delete output_path first if it is not empty, whatever it holds;
+        refused if an input of the conversion would be deleted
         """
         self.logger = logger
         self.period: int = period if period else 168
@@ -197,13 +228,18 @@ class AntaresStudyConverter:
         )
         self.output_folder = output_path or Path("/tmp") / source.stem
 
+        other_inputs = [Path(path) for path in self.lib_paths]
+        if modeler_scenario_builder_file:
+            other_inputs.append(Path(modeler_scenario_builder_file))
+        _prepare_output_folder(self.output_folder, source, other_inputs, overwrite)
+
         if self.mode == ConversionMode.HYBRID:
             # In hybrid mode, the output is the input study from which we replace converted components by Gems ones, hence we copy the original study
             source = source.resolve()
             destination = self.output_folder.resolve()
-            if destination == source or source in destination.parents:
+            if source in destination.parents:
                 raise ValueError(
-                    f"The hybrid study would be copied to {destination}, onto or inside "
+                    f"The hybrid study would be copied to {destination}, inside "
                     f"the source study {source}: set another output_path"
                 )
             shutil.copytree(

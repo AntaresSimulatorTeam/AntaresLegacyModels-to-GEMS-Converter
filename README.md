@@ -42,11 +42,13 @@ First, fill in a configuration file (INI format):
 ```ini
 [study]
 study_path  = /path/to/your/antares-study
-# Folder of the converted study (in HYBRID mode, not the source study itself)
+# Folder of the converted study itself, absent or empty
 output_path = /path/to/output/my_study_converted
 lib_paths   = /path/to/antares_legacy_models.yml
 mode        = FULL
 ```
+
+To convert again into the same folder, add `overwrite = true` to `[study]`. **It first deletes the whole `output_path` folder, whatever it contains** (simulation results, other studies...). It is refused if this would delete the source study, a library or the `modeler-scenariobuilder.dat` given below.
 
 To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add to `[study]`:
 
