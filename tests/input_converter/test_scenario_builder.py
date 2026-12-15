@@ -26,10 +26,8 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     read_legacy_sb_entries,
     year_ts,
 )
-from antares_gems_converter.input_converter.src.templates import (
-    StudyObject,
-    load_conversion_template,
-)
+from antares_gems_converter.input_converter.src.templates import StudyObject
+from tests.input_converter.conftest import load_conversion_template
 
 FR = StudyObject(ObjectKind.AREA, area="fr")
 FR_GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")

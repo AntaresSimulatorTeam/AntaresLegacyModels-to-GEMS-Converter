@@ -31,23 +31,26 @@ from antares_gems_converter.input_converter.src.parsing import (
     SelectionEntry,
 )
 from antares_gems_converter.input_converter.src.templates import (
-    MODEL_TEMPLATE_FOLDER,
+    DEFAULT_TEMPLATE_FOLDER,
     StudyObject,
     available_templates,
     check_include_matches_study,
-    load_conversion_template,
     matches,
+    select_templates,
     study_objects,
 )
 from tests.input_converter.conftest import (
+    BUILT_IN_TEMPLATES,
     LIB_PATHS,
     create_dataframe_from_constant,
     entry,
     exclude_battery_artefacts,
+    load_conversion_template,
     with_entries,
 )
 
 BATTERY_STUDY = Path(__file__).parent / "resources" / "mini_test_batterie_BP23"
+LOGGER = logging.getLogger(__name__)
 
 FR = StudyObject(ObjectKind.AREA, area="fr")
 FR_GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
@@ -79,7 +82,7 @@ EXPECTED_FOR_EACH = {
 
 
 def test_for_each_covers_every_template():
-    assert set(EXPECTED_FOR_EACH) == set(available_templates())
+    assert set(EXPECTED_FOR_EACH) == set(BUILT_IN_TEMPLATES)
 
 
 @pytest.mark.parametrize("model, kind", EXPECTED_FOR_EACH.items())
@@ -475,73 +478,102 @@ def test_study_objects_skip_excluded_and_disabled(
 def _user_template(
     folder: Path, name: str, file_name: str = "user.yml", built_in: str = "load"
 ) -> None:
-    """Write to `folder` the built-in template `built_in`, renamed `name`."""
-    text = (MODEL_TEMPLATE_FOLDER / f"{built_in}.yml").read_text(encoding="utf-8")
-    (folder / file_name).write_text(
-        # The first one only: the template parameter of area.yml is also "area"
-        text.replace(f"name: {built_in}", f"name: {name}", 1)
+    """Write to `folder` the built-in template `built_in`, renamed `name` and
+    converting only fr."""
+    text = (DEFAULT_TEMPLATE_FOLDER / f"{built_in}.yml").read_text(encoding="utf-8")
+    # The first one only: the template parameter of area.yml is also "area"
+    text = text.replace(f"name: {built_in}", f"name: {name}", 1)
+    include = (
+        "    - name: area\n      include:\n"
+        "        - {id: fr, object-properties: {type: area, area: fr}}\n"
     )
+    text = text.replace("    - name: area\n", include)
+    (folder / file_name).write_text(text, encoding="utf-8")
 
 
 def test_user_template_converted(fr_load: Study, tmp_path: Path):
     _user_template(tmp_path, "my_load")
-    converter = AntaresStudyConverter(
-        study_input=fr_load,
-        logger=Logger(__name__, fr_load.path),
-        lib_paths=LIB_PATHS,
-        models_to_convert=["my_load"],
-        output_folder=fr_load.path.parent / "converter_output",
-        template_folder=tmp_path,
-    )
+    converter = _study_converter(fr_load, "full", ["my_load"], tmp_path)
     system, _ = converter.system_and_scenario_groups(
         converter.load_and_check_templates()
     )
-    # Only fr has a load: the other areas are skipped, as with the built-in one
-    assert [c.id for c in system.components if c.id.endswith("_load")] == ["fr_load"]
+    assert [c.id for c in system.components] == ["fr_load"]
 
 
 def test_user_template_with_built_in_name(tmp_path: Path):
     _user_template(tmp_path, "load")
     with pytest.raises(ValueError, match=r"\['load'\] .* name of a built-in"):
-        available_templates(tmp_path)
+        available_templates(LOGGER, tmp_path)
 
 
 def test_invalid_user_template(tmp_path: Path):
     (tmp_path / "broken.yml").write_text("template:\n  name: broken\n")
     with pytest.raises(ValueError, match="broken.yml"):
-        available_templates(tmp_path)
+        available_templates(LOGGER, tmp_path)
 
 
 def test_user_templates_with_same_name(tmp_path: Path):
     _user_template(tmp_path, "my_load", "a.yml")
     _user_template(tmp_path, "my_load", "b.yml")
     with pytest.raises(ValueError, match=r"a\.yml and .*b\.yml .* 'my_load'"):
-        available_templates(tmp_path)
+        available_templates(LOGGER, tmp_path)
 
 
 def test_template_folder_warnings(tmp_path: Path, caplog: pytest.LogCaptureFixture):
     # A .yaml file is not read: the folder has no template
     _user_template(tmp_path, "my_load", "old.yaml")
     with caplog.at_level(logging.WARNING):
-        assert "my_load" not in available_templates(tmp_path)
+        assert "my_load" not in available_templates(LOGGER, tmp_path)
     assert "['old.yaml']" in caplog.text and "has no conversion template" in caplog.text
 
 
 def test_renamed_model_fails_before_copy(tmp_path: Path):
-    with pytest.raises(ValueError, match="'hydro' is now 'lt_storage'"):
+    with pytest.raises(ValueError, match="'hydro' .*renamed 'lt_storage'"):
         _converter(tmp_path, "hybrid", ["hydro"])
     assert not (tmp_path / "input" / "converter_output").exists()
 
 
-@pytest.mark.parametrize("mode", ["full", "hybrid"])
-def test_area_template_recognised_by_model(tmp_path: Path, mode: str):
+def test_template_folder_needs_models(local_study: Study, tmp_path: Path):
+    # Which built-in templates the user's replace is not known
     folder = tmp_path / "templates"
     folder.mkdir()
-    _user_template(folder, "my_area", built_in="area")
-    converter = _converter(tmp_path, mode, ["my_area", "load"], folder)
-    # Full: replaces the built-in area; hybrid: dropped like it
-    expected = ["my_area", "load"] if mode == "full" else ["load"]
-    assert list(converter.load_and_check_templates()) == expected
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="List the models to convert"):
+        AntaresStudyConverter(
+            local_study, LOGGER, output_folder=output, template_folder=folder
+        )
+    assert not output.exists()
+
+
+def test_select_templates():
+    selected = select_templates(BUILT_IN_TEMPLATES, ["wind", "thermal*", "thermal"])
+    assert list(selected) == ["wind", "thermal", "thermal_must_run"]
+    with pytest.raises(ValueError, match=r"Unknown model 'hydro_\*'"):
+        select_templates(BUILT_IN_TEMPLATES, ["wind", "hydro_*"])
+
+
+def test_connection_to_absent_component(fr_load: Study):
+    # No area template listed, and none added: fr_load has no fr_node
+    converter = _study_converter(fr_load, "full", ["load"])
+    with pytest.raises(ValueError, match=r"not in the converted system: \['fr_node'\]"):
+        converter.process_all()
+    assert not converter.output_system_path.exists()
+
+
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_user_area_template(fr_load: Study, tmp_path: Path, mode: str):
+    # Its own model, and only some areas: no built-in area added (full mode),
+    # and it is not dropped (hybrid mode)
+    _user_template(tmp_path, "my_area", built_in="area")
+    template = tmp_path / "user.yml"
+    template.write_text(
+        template.read_text().replace("antares_legacy_models.area", "my_lib.node")
+    )
+    converter = _study_converter(fr_load, mode, ["my_area", "load"], tmp_path)
+    system, _ = converter.system_and_scenario_groups(converter.selected_templates)
+    models = {c.id: c.model for c in system.components}
+    load_id = "fr_load" if mode == "full" else "fr_load_gems"
+    assert models == {load_id: "antares_legacy_models.load", "fr_node": "my_lib.node"}
 
 
 def test_must_run_clusters_go_to_thermal_must_run(local_study_w_thermal: Study):

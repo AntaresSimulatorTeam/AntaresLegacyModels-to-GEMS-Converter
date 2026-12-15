@@ -24,7 +24,7 @@ from antares_gems_converter.input_converter.src.checks import (
 )
 from antares_gems_converter.input_converter.src.config import (
     BLANKED_LEGACY_OBJECT_TYPES,
-    MATRIX_SOURCES,
+    MATRIX_TYPES,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
@@ -54,10 +54,10 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     year_ts,
 )
 from antares_gems_converter.input_converter.src.templates import (
-    AREA_TEMPLATE,
+    DEFAULT_TEMPLATE_FOLDER,
     available_templates,
     check_include_matches_study,
-    is_area_template,
+    discover_templates,
     select_templates,
     study_objects,
 )
@@ -142,14 +142,12 @@ class AntaresStudyConverter:
         """
         Initialize processor
 
+        models_to_convert: the templates to convert, by `name` or fnmatch
+        pattern, and nothing else (default: see `_select_templates`)
         template_folder: folder of user conversion templates, added to the
-        built-in ones; `models_to_convert` names templates by their `name`
+        built-in ones; `models_to_convert` is then required
         """
         self.logger = logger
-        # Read now: an invalid user template fails before anything is copied
-        self.templates = available_templates(
-            resolve_path(template_folder) if template_folder else None, logger
-        )
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
         self.modeler_scenario_builder_file = modeler_scenario_builder_file
@@ -160,39 +158,11 @@ class AntaresStudyConverter:
                 f"Invalid conversion mode: {mode}, possible values are {[conv_mode.value for conv_mode in ConversionMode]}"
             )
 
-        # Selected now: an unknown model name fails before anything is copied
-        self.selected_templates = select_templates(
-            self.templates,
-            (
-                models_to_convert
-                if models_to_convert is not None
-                else [
-                    name
-                    for name, template in self.templates.items()
-                    if not is_area_template(template, self.templates)
-                ]
-            ),
+        # Read now: an invalid template or unknown model name fails before
+        # anything is copied
+        self.selected_templates = self._select_templates(
+            models_to_convert, template_folder
         )
-        # Area templates are recognised by their model, not their name
-        area_templates = [
-            name
-            for name, template in self.selected_templates.items()
-            if is_area_template(template, self.templates)
-        ]
-        if self.mode == ConversionMode.FULL and not area_templates:
-            self.logger.warning(
-                f"No area template in models_to_convert but conversion mode is "
-                f"'full': adding '{AREA_TEMPLATE}' automatically."
-            )
-            self.selected_templates[AREA_TEMPLATE] = self.templates[AREA_TEMPLATE]
-        if self.mode == ConversionMode.HYBRID and area_templates:
-            self.logger.warning(
-                f"Area templates {area_templates} are in models_to_convert but "
-                f"conversion mode is 'hybrid': removing them automatically."
-            )
-            for name in area_templates:
-                del self.selected_templates[name]
-        self.models_to_convert = list(self.selected_templates)
 
         # TODO: The logic is still too complicated, needs more refacto / to understand why thermal preprocessing sometimes needs different paths
         study_input_path = (
@@ -241,6 +211,28 @@ class AntaresStudyConverter:
         )
         self.user_scenario_groups = set(group_years)
 
+    def _select_templates(
+        self, models: Optional[list[str]], template_folder: Optional[Path]
+    ) -> dict[str, ConversionTemplate]:
+        """The templates to convert, by name: those of `models`, and nothing
+        else. By default, the equivalents of the Antares objects, except
+        `area` in hybrid mode."""
+        if models is None:
+            if template_folder is not None:
+                raise ValueError(
+                    f"List the models to convert: with a template folder "
+                    f"({template_folder}), there is no default"
+                )
+            templates = discover_templates(DEFAULT_TEMPLATE_FOLDER, self.logger)
+            if self.mode == ConversionMode.HYBRID:
+                # The legacy areas stay in the study
+                del templates["area"]
+            return templates
+        templates = available_templates(
+            self.logger, resolve_path(template_folder) if template_folder else None
+        )
+        return select_templates(templates, models)
+
     def _convert_instance(
         self,
         instance: TemplateInstance,
@@ -250,12 +242,12 @@ class AntaresStudyConverter:
     ) -> None:
         """Add to `fragment` what `instance` converts its study object to.
 
-        Components reading a series of MATRIX_SOURCES (load, solar...) whose
-        time series are empty or all zeros are skipped, with their connections.
+        Components of a matrix type whose time series are empty or all zeros
+        are skipped, with their connections.
         """
         skipped_components: set[str] = set()
         for comp in instance.components:
-            if self._reads_matrix(comp) and not all(
+            if instance.name in MATRIX_TYPES and not all(
                 mp.check_timeseries_validity(param.value) for param in comp.parameters
             ):
                 skipped_components.add(comp.id)
@@ -382,18 +374,6 @@ class AntaresStudyConverter:
         label = " and ".join(entries)
         return group, year_ts(next(iter(entries.values())), label, num_series), False
 
-    @staticmethod
-    def _reads_matrix(comp: ComponentConversionConfig) -> bool:
-        """Whether a parameter of `comp` reads a series of MATRIX_SOURCES."""
-        for param in comp.parameters:
-            source = param.value.object_properties
-            if source is not None and (
-                (source.type, None) in MATRIX_SOURCES
-                or (source.type, source.field) in MATRIX_SOURCES
-            ):
-                return True
-        return False
-
     def _component_schema(
         self,
         comp: ComponentConversionConfig,
@@ -477,8 +457,7 @@ class AntaresStudyConverter:
                 )
         except (KeyError, FileNotFoundError) as e:
             # Not raised: a template is applied to every area, so the battery
-            # template fails on any area without the battery artefact (e.g. a
-            # study with no battery, while battery is converted by default).
+            # template fails on any area without the battery artefact.
             # This also stops the model's conversion at the first such area.
             self.logger.error(
                 f"Error while converting model '{conversion_template.name}' to "
@@ -508,9 +487,9 @@ class AntaresStudyConverter:
         dest_dir.mkdir(parents=True, exist_ok=True)
 
     def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
-        """Load the templates of `models_to_convert` and check them against
-        the libraries and the study: an entry of `include` that matches nothing
-        fails before anything is converted."""
+        """Check the selected templates against the libraries and the study, and
+        return them: an entry of `include` that matches nothing fails before
+        anything is converted."""
         check_converted_models_are_in_libs(self.selected_templates, self.lib_paths)
         for conversion_template in self.selected_templates.values():
             check_include_matches_study(conversion_template, self.study, self.areas)
@@ -561,6 +540,20 @@ class AntaresStudyConverter:
         data = system.model_dump(exclude_none=True, exclude_unset=True)
         return SystemSchema(**data), converted.group_data
 
+    @staticmethod
+    def _check_connections(system: SystemSchema | HybridSystemSchema) -> None:
+        """Raise a ValueError if a connection refers to a component that is not
+        in `system`."""
+        connected = {
+            id_
+            for connection in system.connections or []
+            for id_ in (connection.component1, connection.component2)
+        }
+        if missing := sorted(connected - {c.id for c in system.components}):
+            raise ValueError(
+                f"Connections to components not in the converted system: {missing}"
+            )
+
     def process_all(self) -> None:
         self._copy_libs_to_model_librairies()
         series_folder = self.output_folder / "input" / SERIES_FOLDER
@@ -569,6 +562,7 @@ class AntaresStudyConverter:
         system, scenario_groups = self.system_and_scenario_groups(
             self.load_and_check_templates()
         )
+        self._check_connections(system)
 
         if self.user_sb_lines is not None or scenario_groups:
             write_scenario_builder_file(

@@ -9,7 +9,6 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
-from typing import Optional
 
 from antares.craft.model.area import AreaProperties
 from antares.craft.model.link import LinkProperties
@@ -134,13 +133,7 @@ TEMPLATE_TO_TIMESERIES_FILE_TYPE = {
     "renewable_series": "RENEWABLE_SERIES",
 }
 
-# The legacy series (object-properties type, field; None: any field) whose
-# components are skipped when the series are empty or all zeros (e.g. an area
-# with no load). Hydro inflows are not: all-zero inflows are a valid reservoir.
-MATRIX_SOURCES: set[tuple[str, Optional[str]]] = {
-    *((matrix_type, None) for matrix_type in MATRIX_TYPES_TO_GET_METHOD),
-    ("hydro", "ror"),
-}
+MATRIX_TYPES = ["load", "solar", "wind", "misc_gen", "ror"]
 
 # Properties an include or exclude entry can filter on, by entry type
 OBJECT_KIND_TO_PROPERTIES_CLASS: dict[str, type] = {

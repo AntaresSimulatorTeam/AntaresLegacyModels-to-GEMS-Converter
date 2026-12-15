@@ -150,15 +150,13 @@ def main() -> None:
                 PathType(exists=True, file_ok=True)(path)
         except ArgumentTypeError as e:
             sys.exit(f"Aborting: Invalid lib_paths in configuration file: {e}")
+        # Optional: a folder of user conversion templates
         raw_template_folder = config_parser.get(
             "study", "template_folder", fallback=""
         ).strip()
-        try:
-            template_folder = (
-                path_validator(raw_template_folder) if raw_template_folder else None
-            )
-        except ArgumentTypeError as e:
-            sys.exit(f"Aborting: Invalid template_folder in configuration file: {e}")
+        template_folder = (
+            path_validator(raw_template_folder) if raw_template_folder else None
+        )
         # Optional: the user's modeler-scenariobuilder.dat, whose groups
         # override those inferred from the legacy scenario builder
         raw_sb_file = config_parser.get(
@@ -188,7 +186,7 @@ def main() -> None:
             "Aborting: 'model_list' moved from the 'hybrid' section to the "
             "'study' section"
         )
-    # No model listed: every template but area (added back in full mode)
+    # No model listed: the converter's default
     models_to_convert: Optional[list[str]] = [
         model.strip() for model in raw_model_list.split(",") if model.strip()
     ] or None

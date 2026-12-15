@@ -52,10 +52,6 @@ from antares_gems_converter.input_converter.src.parsing import (
     Operation,
     parse_conversion_template,
 )
-from antares_gems_converter.input_converter.src.templates import (
-    available_templates,
-    select_templates,
-)
 from antares_gems_converter.input_converter.src.utils import (
     dump_to_yaml,
 )
@@ -69,6 +65,7 @@ from gems_craft.study.parsing import (
 )
 from gems_craft_hybrid.study.parsing import HybridSystemSchema
 from tests.input_converter.conftest import (
+    BUILT_IN_TEMPLATES,
     create_dataframe_from_constant,
     exclude_battery_artefacts,
 )
@@ -81,6 +78,7 @@ RESOURCES_FOLDER = (
     / "input_converter"
     / "data"
     / "model_configuration"
+    / "antares_historic"
 )
 LOCAL_PATH = "mini_test_batterie_BP23"
 DATAFRAME_PREPRO_SERIES = (create_dataframe_from_constant(lines=8760),)  # series
@@ -98,7 +96,6 @@ LIB_PATHS = [
     "src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml",
     "src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml",
 ]
-BUILT_IN_TEMPLATES = available_templates()
 MODEL_LIST_WITH_BASE = [str(Path(os.getcwd()) / suffix) for suffix in LIB_PATHS]
 DATAFRAME_MISC_GEN_CONFIG = pd.DataFrame(np.zeros((3, 8), dtype=int))
 DATAFRAME_MISC_GEN_CONFIG.iloc[:, 1] = 1
@@ -142,7 +139,9 @@ class TestConverter:
         return converter
 
     def test_convert_study_to_input_study(self, local_study_w_areas: Study):
-        converter = self._init_converter_from_study(local_study_w_areas, model_list=[])
+        converter = self._init_converter_from_study(
+            local_study_w_areas, model_list=["area"]
+        )
         input_study, _ = converter.system_and_scenario_groups(
             converter.load_and_check_templates()
         )
@@ -1725,7 +1724,7 @@ class TestConverter:
         converter = self._init_converter_from_path(
             input_path, output_path, "full", model_list=[]
         )
-        path_cc = RESOURCES_FOLDER / "battery.yml"
+        path_cc = RESOURCES_FOLDER.parent / "modelling_artefacts" / "battery.yml"
 
         with path_cc.open() as template:
             bc_data = parse_conversion_template(template)
@@ -1866,7 +1865,7 @@ class TestConverter:
     def test_templates_match_library_models(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(local_study_w_areas)
         check_converted_models_are_in_libs(
-            select_templates(converter.templates, converter.models_to_convert),
+            converter.selected_templates,
             converter.lib_paths,
         )
 
@@ -1874,7 +1873,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=["link"]
         )
-        templates = select_templates(converter.templates, converter.models_to_convert)
+        templates = dict(converter.selected_templates)
         link_component = templates["link"].components[0]
         parameters = [
             param.model_copy(update={"id": "direct_capasity"})
@@ -1903,7 +1902,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=["thermal"]
         )
-        templates = select_templates(converter.templates, converter.models_to_convert)
+        templates = dict(converter.selected_templates)
         thermal_component = templates["thermal"].components[0]
         properties = [
             prop for prop in thermal_component.properties if prop.id != "carrier"
@@ -1934,7 +1933,7 @@ class TestConverter:
             tmp_path / "output" / LOCAL_PATH,
             mode,
             MODEL_LIST_WITH_BASE,
-            ["battery"],
+            ["area", "battery"],
         )
         converter.process_all()
 
@@ -1973,7 +1972,7 @@ class TestConverter:
             tmp_path / "output" / LOCAL_PATH,
             mode,
             MODEL_LIST_WITH_BASE,
-            ["battery"],
+            ["area", "battery"],
         )
         converter.process_all()
 
