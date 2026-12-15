@@ -9,7 +9,9 @@
 #
 # This file is part of the Antares project.
 
-# Configuration file to convert the renewable clusters of an Antares study whose series are production factors in [0, 1] (the others: renewable.yaml).
+# Configuration file to convert the renewable clusters of an Antares study whose series are production factors in [0, 1] (the others: renewable_power_generation.yaml).
+# Known difference: Antares rounds the generation to the nearest MW, available_power is not rounded. The objectives differ slightly
+# (up to 0.5 % on a week in a small test study), unless the generation is in whole MW.
 
 template:
   name: renewable_production_factor
@@ -22,7 +24,7 @@ template:
         - id: power_generation
           object-properties:
             type: renewable
-            filter: {ts_interpretation: power-generation} # converted by renewable.yaml
+            filter: {ts_interpretation: power-generation} # converted by renewable_power_generation.yaml
 
   components:
     - id: ${area}_renewable_${renewable}
@@ -56,15 +58,7 @@ template:
               cluster: ${renewable}
               field: renewable_series
             operation:
-              multiply-by:
-                - type: renewable
-                  area: ${area}
-                  cluster: ${renewable}
-                  field: nominal_capacity
-                - type: renewable
-                  area: ${area}
-                  cluster: ${renewable}
-                  field: unit_count
+              multiply-by: [nominal_capacity, num_units] # the parameters above
       properties:
         - id: carrier
           value:

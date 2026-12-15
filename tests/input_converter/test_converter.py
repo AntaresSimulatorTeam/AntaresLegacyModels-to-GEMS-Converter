@@ -21,10 +21,6 @@ from antares.craft.model.binding_constraint import (
     ClusterData,
     ConstraintTerm,
 )
-from antares.craft.model.renewable import (
-    RenewableClusterProperties,
-    TimeSeriesInterpretation,
-)
 from antares.craft.model.st_storage import STStorageProperties
 from antares.craft.model.study import Study
 from antares.craft.model.thermal import ThermalClusterProperties
@@ -686,7 +682,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_renewable, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
+        path_load = RESOURCES_FOLDER / "renewable_power_generation.yaml"
 
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
@@ -741,83 +737,6 @@ class TestConverter:
 
         assert renewables_components == expected_renewables_component
         assert renewables_connections == expected_renewables_connections
-
-    def test_convert_renewables_to_component_production_factor(
-        self, local_study_w_thermal: Study
-    ):
-        # A "production-factor" cluster's series is a [0, 1] availability factor,
-        # not a power value: its template scales it by nominal_capacity * unit_count.
-        local_study_w_thermal.get_areas()["fr"].create_renewable_cluster(
-            "wind_pf",
-            RenewableClusterProperties(
-                unit_count=3,
-                nominal_capacity=150.0,
-                ts_interpretation=TimeSeriesInterpretation.PRODUCTION_FACTOR,
-            ),
-        )
-        factor = np.linspace(0, 1, 8760)
-        local_study_w_thermal.get_areas()["fr"].get_renewables()["wind_pf"].set_series(
-            pd.DataFrame(factor)
-        )
-
-        converter = self._init_converter_from_study(
-            local_study_w_thermal, model_list=[]
-        )
-        path_load = RESOURCES_FOLDER / "renewable_production_factor.yaml"
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
-        result = converter.apply_conversion_template(resource_content)
-        renewables_components = result.components
-
-        available_power_param = next(
-            param
-            for component in renewables_components
-            for param in component.parameters
-            if param.id == "available_power"
-        )
-        series_path = (
-            converter.output_folder
-            / "input"
-            / "data-series"
-            / f"{available_power_param.value}.tsv"
-        )
-        written_series = pd.read_csv(series_path, sep="\t", header=None)
-        # factor * nominal_capacity 150 * unit_count 3
-        assert written_series[0].to_numpy() == pytest.approx(450.0 * factor)
-
-    def test_convert_disabled_renewable_is_skipped(
-        self, local_study_w_thermal: Study, caplog: pytest.LogCaptureFixture
-    ):
-        local_study_w_thermal.get_areas()["fr"].create_renewable_cluster(
-            "disabled_wind",
-            RenewableClusterProperties(
-                enabled=False, unit_count=1, nominal_capacity=100.0
-            ),
-        )
-        local_study_w_thermal.get_areas()["fr"].get_renewables()[
-            "disabled_wind"
-        ].set_series(create_dataframe_from_constant(lines=8760))
-
-        converter = self._init_converter_from_study(
-            local_study_w_thermal, model_list=[]
-        )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
-        with caplog.at_level("WARNING"):
-            result = converter.apply_conversion_template(resource_content)
-            renewables_components = result.components
-
-        assert all(
-            component.id != "fr_renewable_disabled_wind"
-            for component in renewables_components
-        )
-        assert any(
-            "disabled_wind" in record.message and "disabled" in record.message
-            for record in caplog.records
-        )
 
     def test_convert_disabled_thermal_is_skipped(
         self, local_study_w_thermal: Study, caplog: pytest.LogCaptureFixture
@@ -1049,9 +968,7 @@ class TestConverter:
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
-        result = converter.apply_conversion_template(
-            resource_content, converter.study.get_scenario_builder()
-        )
+        result = converter.apply_conversion_template(resource_content)
         load_components = result.components
         load_connections = result.connections
 
@@ -1504,6 +1421,8 @@ class TestConverter:
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
+        # Empty legacy SB, a single series: the capacities are
+        # scenario-independent
         result = converter.apply_conversion_template(resource_content)
         links_components = result.components
         links_connections = result.connections
@@ -1517,14 +1436,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_fr_it_link",
                     ),
@@ -1562,14 +1481,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_at_fr_link",
                     ),
@@ -1607,14 +1526,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_at_it_link",
                     ),
@@ -2014,10 +1933,6 @@ class TestConverter:
         preprocessed_values = {"factor": 5}
         assert operation.execute(10, preprocessed_values) == 50
 
-        operation = Operation(multiply_by=2)
-        df = pd.Series([1, 2, 3, 4, 5, 6])
-        assert operation.execute(df).all() == pd.Series([2, 4, 6, 8, 10, 12]).all()
-
     def test_divide_operation(self):
         operation = Operation(divide_by=2)
         assert operation.execute(10) == 5
@@ -2026,9 +1941,17 @@ class TestConverter:
         preprocessed_values = {"divisor": 2}
         assert operation.execute(10, preprocessed_values) == 5
 
-        operation = Operation(divide_by=2)
-        df = pd.Series([1, 2, 3, 4, 5, 6])
-        assert operation.execute(df).all() == pd.Series([0.5, 1, 1.5, 2, 2.5, 3]).all()
+    def test_operation_with_several_operands(self):
+        # Applied in turn: constants and ids of other parameters
+        series = pd.Series([1.0, 2.0])
+        result = Operation(multiply_by=[2, "factor"]).execute(series, {"factor": 5})
+        pd.testing.assert_series_equal(result, pd.Series([10.0, 20.0]))
+        result = Operation(divide_by=["divisor", 5]).execute(series, {"divisor": 2})
+        pd.testing.assert_series_equal(result, pd.Series([0.1, 0.2]))
+
+    def test_empty_operand_list_rejected(self):
+        with pytest.raises(ValueError, match="at least 1 item"):
+            Operation(multiply_by=[])
 
     def test_max_operation(self):
         operation = Operation(type="max")

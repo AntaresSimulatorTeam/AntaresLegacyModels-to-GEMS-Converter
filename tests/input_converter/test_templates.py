@@ -21,7 +21,10 @@ import pytest
 from antares.craft.model.area import AdequacyPatchMode, AreaPropertiesUpdate
 from antares.craft.model.hydro import HydroPropertiesUpdate
 from antares.craft.model.link import AssetType, LinkPropertiesUpdate
-from antares.craft.model.renewable import RenewableClusterProperties
+from antares.craft.model.renewable import (
+    RenewableClusterProperties,
+    TimeSeriesInterpretation,
+)
 from antares.craft.model.study import Study, read_study_local
 from antares.craft.model.thermal import ThermalClusterProperties
 
@@ -37,7 +40,6 @@ from antares_gems_converter.input_converter.src.parsing import (
     ObjectKind,
     SelectionEntry,
 )
-from antares_gems_converter.input_converter.src.scenario_builder import read_year_ts
 from antares_gems_converter.input_converter.src.templates import (
     StudyObject,
     check_include_matches_study,
@@ -77,7 +79,7 @@ EXPECTED_FOR_EACH = {
     "short-term-storage": ObjectKind.ST_STORAGE,
     "thermal": ObjectKind.THERMAL,
     "thermal_must_run": ObjectKind.THERMAL,
-    "renewable": ObjectKind.RENEWABLE,
+    "renewable_power_generation": ObjectKind.RENEWABLE,
     "renewable_production_factor": ObjectKind.RENEWABLE,
     "wind": ObjectKind.AREA,
     **{f"misc_gen_{t}": ObjectKind.AREA for t in MISC_GEN_TECHNOLOGIES},
@@ -267,6 +269,18 @@ def test_unknown_placeholder(template_parameter: dict, component_id: str):
         _template([template_parameter], components=components)
 
 
+def test_scenario_dependent_parameters_need_a_group():
+    data = load_conversion_template("wind").model_dump(exclude_unset=True)
+    del data["components"][0]["scenario_group"]
+    with pytest.raises(
+        ValueError, match="'.*_wind'.*\\['available_power'\\].*scenario-group"
+    ):
+        ConversionTemplate.model_validate(data)
+    # No scenario-dependent parameter: no group needed
+    data["components"][0]["parameters"][2]["scenario_dependent"] = False
+    ConversionTemplate.model_validate(data)
+
+
 def test_unknown_link_attribute():
     component2 = "${link}.area_frm_id._node"
     connection = {
@@ -283,28 +297,6 @@ def test_study_object_substitutions():
     assert FR_GAZ.substitutions() == {"${area}": "fr", "${thermal}": "gaz"}
     assert FR.substitutions() == {"${area}": "fr"}
     assert AT_FR.substitutions()["${link}"] == "at / fr"
-
-
-def test_read_year_ts_by_kind(fr_wind: Study):
-    sb = fr_wind.get_scenario_builder()
-    sb.wind.get_area("fr").set_new_scenario([2])
-    sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
-    sb.renewable.get_cluster("fr", "generation").set_new_scenario([4])
-    sb.link.get_link("at / fr").set_new_scenario([5])
-    sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([6])
-
-    assert read_year_ts(sb, "wind", FR) == {0: 2}
-    # Templates without a legacy SB attribute
-    assert read_year_ts(sb, "area", FR) is None
-    assert read_year_ts(sb, "misc_gen", FR) is None
-    assert read_year_ts(sb, "battery", FR) is None
-    assert read_year_ts(sb, "thermal", FR_GAZ) == {0: 3}
-    generation = StudyObject(ObjectKind.RENEWABLE, area="fr", cluster="generation")
-    assert read_year_ts(sb, "renewable", generation) == {0: 4}
-    storage = StudyObject(ObjectKind.ST_STORAGE, area="fr", cluster="storage_1")
-    assert read_year_ts(sb, "st_storage", storage) == {0: 6}
-    assert read_year_ts(sb, "link", AT_FR) == {0: 5}
-    assert read_year_ts(None, "wind", FR) is None
 
 
 def _entries(*entries: dict) -> list[SelectionEntry]:
@@ -470,7 +462,9 @@ def test_study_objects_skip_excluded_and_disabled(
     exclude_it = [entry("area", area="it")]
     logger = logging.getLogger(__name__)
 
-    renewable = with_entries(load_conversion_template("renewable"), exclude=exclude_it)
+    renewable = with_entries(
+        load_conversion_template("renewable_power_generation"), exclude=exclude_it
+    )
     with caplog.at_level(logging.WARNING):
         objects = list(study_objects(renewable, study, areas, logger))
     assert objects == [StudyObject(ObjectKind.RENEWABLE, area="fr", cluster="pv")]
@@ -499,6 +493,22 @@ def test_must_run_clusters_go_to_thermal_must_run(local_study_w_thermal: Study):
 
     assert clusters("thermal") == ["gaz"]
     assert clusters("thermal_must_run") == ["nuke"]
+
+
+def test_production_factor_clusters_go_to_their_template(local_study_w_areas: Study):
+    study = local_study_w_areas
+    areas = study.get_areas()
+    for interpretation in TimeSeriesInterpretation:
+        areas["fr"].create_renewable_cluster(
+            interpretation.name,
+            RenewableClusterProperties(ts_interpretation=interpretation),
+        )
+
+    assert _selected(load_conversion_template("renewable_power_generation"), study) == [
+        ("fr", "power_generation")
+    ]
+    template = load_conversion_template("renewable_production_factor")
+    assert _selected(template, study) == [("fr", "production_factor")]
 
 
 @pytest.fixture

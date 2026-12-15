@@ -31,7 +31,7 @@ class ModelConversionPreprocessor:
     param_id: str
 
     def __init__(self, study: Study, mode: ConversionMode, output_folder: Path):
-        # Values computed by an earlier parameter, referenced by `divide_by`.
+        # Numbers computed by an earlier parameter, referenced by an operation.
         # Per instance: a class-level dict leaked values across conversions.
         self.preprocessed_values: dict[str, float] = {}
         self.study = study
@@ -96,8 +96,6 @@ class ModelConversionPreprocessor:
                 raise ValueError(
                     f"Parameter {field_name} of {cluster.name} in area {area} is None."
                 )
-            if type_resource == "thermal":
-                self.preprocessed_values[self.param_id] = value
             return value
         return time_series
 
@@ -219,6 +217,8 @@ class ModelConversionPreprocessor:
 
         data = self._raw_value(obj)
         if not isinstance(data, pd.DataFrame):
+            if isinstance(data, (int, float)):
+                self.preprocessed_values[self.param_id] = float(data)
             return data
         values: Union[pd.DataFrame, pd.Series, float, int] = data
         # A single series: the column read, or the only column of the matrix
@@ -247,18 +247,15 @@ class ModelConversionPreprocessor:
 
     def _resolved(self, operation: Operation) -> Operation:
         """`operation`, its operands read from the study when they are objects."""
-        operands = operation.operands
-        if not any(isinstance(operand, ObjectProperties) for operand in operands):
-            return operation
-        return operation.with_operands([self._read_operand(o) for o in operands])
+        return operation.with_operands(
+            [self._read_operand(operand) for operand in operation.operands]
+        )
 
     def _read_operand(self, operand: Operand) -> Operand:
         """`operand`, read from the study when it is an object."""
         if not isinstance(operand, ObjectProperties):
             return operand
         value = self._raw_value(ConversionValue(object_properties=operand))
-        # The read may record the operand under the current parameter id
-        self.preprocessed_values.pop(self.param_id, None)
         if isinstance(value, (pd.DataFrame, pd.Series)):
             raise ValueError(f"Operand {operand} must be a scalar, not a time series")
         return float(value)

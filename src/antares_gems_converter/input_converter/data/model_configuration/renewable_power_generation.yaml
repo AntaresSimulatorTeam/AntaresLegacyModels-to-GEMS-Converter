@@ -10,9 +10,11 @@
 # This file is part of the Antares project.
 
 # Configuration file to convert the renewable clusters of an Antares study whose series are in MW (the production-factor ones: renewable_production_factor.yaml).
+# Known difference: Antares rounds the generation to the nearest MW, available_power is not rounded. The objectives differ slightly
+# (up to 0.5 % on a week in a small test study), unless the generation is in whole MW.
 
 template:
-  name: renewable
+  name: renewable_power_generation
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.renewable
   template-parameters:
