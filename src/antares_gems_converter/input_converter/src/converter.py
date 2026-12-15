@@ -45,9 +45,14 @@ from antares_gems_converter.input_converter.src.parsing import (
     TemplateInstance,
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
-    copy_scenario_builder_file,
-    read_year_ts,
+    check_user_groups_cover,
+    legacy_sb_label,
+    legacy_sb_sources,
+    read_legacy_sb_entries,
+    read_user_scenario_builder,
+    user_group_years,
     write_scenario_builder_file,
+    year_ts,
 )
 from antares_gems_converter.input_converter.src.templates import (
     check_include_matches_study,
@@ -88,6 +93,8 @@ class SystemFragment:
     area_connections: list[AreaConnectionsSchema] = field(default_factory=list)
     # {scenario group: {year: ts index}}, written to modeler-scenariobuilder.dat
     group_data: dict[str, dict[int, int]] = field(default_factory=dict)
+    # {scenario group: its components}, to name them when their years differ
+    group_components: dict[str, list[str]] = field(default_factory=dict)
     # Hybrid mode: legacy objects replaced by the components, to delete
     legacy_objects: list[ObjectProperties] = field(default_factory=list)
 
@@ -95,8 +102,26 @@ class SystemFragment:
         self.components.extend(other.components)
         self.connections.extend(other.connections)
         self.area_connections.extend(other.area_connections)
-        self.group_data.update(other.group_data)
+        for group, year_ts in other.group_data.items():
+            for component_id in other.group_components[group]:
+                self.add_group(group, year_ts, component_id)
         self.legacy_objects.extend(other.legacy_objects)
+
+    def add_group(self, group: str, year_ts: dict[int, int], component_id: str) -> None:
+        """Put the component `component_id` in the scenario group `group`,
+        with the entries `year_ts`, {year: ts index}: those of the components
+        already in it, or a ValueError."""
+        components = self.group_components.setdefault(group, [])
+        if (group_year_ts := self.group_data.setdefault(group, year_ts)) != year_ts:
+            raise ValueError(
+                f"Scenario group '{group}': components {components} and "
+                f"'{component_id}' have different legacy scenario builder entries "
+                f"({group_year_ts} and {year_ts}, {{year: ts index}}). If they are "
+                f"different objects whose ids give the same group name (ids are "
+                f"joined with '_', and ' / ' becomes '_'), give one of them "
+                f"another scenario-group in the template"
+            )
+        components.append(component_id)
 
 
 class AntaresStudyConverter:
@@ -109,7 +134,7 @@ class AntaresStudyConverter:
         period: Optional[int] = None,
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
-        modeler_scenario_builder_file: Optional[Path] = None,
+        modeler_scenario_builder_file: Optional[Path | str] = None,
     ):
         """
         Initialize processor
@@ -173,54 +198,47 @@ class AntaresStudyConverter:
         self.output_optim_config_path = self.output_folder / "input" / OPTIM_CONFIG_FILE
         self.areas = self.study.get_areas()
         self.legacy_objects: list[ObjectProperties] = []
+        self._read_legacy_sb: ScenarioBuilder | None = None
+        # The groups the user's file defines take their years from it, and
+        # must cover every MC year
+        self.user_sb_lines = read_user_scenario_builder(
+            modeler_scenario_builder_file, logger
+        )
+        nb_years = self.study.get_settings().general_parameters.nb_years
+        group_years = user_group_years(
+            self.user_sb_lines or [], nb_years, str(modeler_scenario_builder_file)
+        )
+        check_user_groups_cover(
+            group_years, nb_years, str(modeler_scenario_builder_file)
+        )
+        self.user_scenario_groups = set(group_years)
 
     def _convert_instance(
         self,
         instance: TemplateInstance,
-        year_ts: dict[int, int] | None,
         id_suffix: str,
         mp: ModelConversionPreprocessor,
         fragment: SystemFragment,
     ) -> None:
         """Add to `fragment` what `instance` converts its study object to.
 
-        Components get their scenario group only when the legacy SB has
-        entries for the object (`year_ts`: {year: ts index}, None when there
-        is no SB information). When it has none, Antares draws the series at
-        random: a ValueError is raised if the object has several series, else
-        its parameters are made scenario-independent. Components of a matrix
-        type whose time series are empty or all zeros are skipped, with their
-        connections.
+        Components of a matrix type whose time series are empty or all zeros
+        are skipped, with their connections.
         """
         skipped_components: set[str] = set()
         for comp in instance.components:
-            scenario_group = None
-            scenario_independent = False
-            if comp.scenario_group is not None and year_ts:
-                # " / " in group names comes from link IDs (e.g. "at / fr")
-                scenario_group = comp.scenario_group.replace(" / ", "_")
-                fragment.group_data[scenario_group] = year_ts
-            elif comp.scenario_group is not None and year_ts is not None:
-                num_series = max(
-                    (
-                        mp.num_series(param.value)
-                        for param in comp.parameters
-                        if param.scenario_dependent
-                    ),
-                    default=1,
-                )
-                if num_series > 1:
-                    raise ValueError(
-                        f"Legacy scenario builder of {comp.id} has no entry while "
-                        f"it has {num_series} time series: Antares draws them at "
-                        "random, which GEMS cannot reproduce. Set all MC years."
-                    )
-                scenario_independent = True
             if instance.name in MATRIX_TYPES and not all(
                 mp.check_timeseries_validity(param.value) for param in comp.parameters
             ):
                 skipped_components.add(comp.id)
                 continue
+            scenario_group, year_ts, scenario_independent = None, None, False
+            if comp.scenario_group is not None:
+                # " / " in group names comes from link IDs (e.g. "at / fr")
+                group = comp.scenario_group.replace(" / ", "_")
+                scenario_group, year_ts, scenario_independent = self._scenario_group(
+                    instance.name, comp, group, mp
+                )
             fragment.components.append(
                 self._component_schema(
                     comp,
@@ -231,6 +249,10 @@ class AntaresStudyConverter:
                     scenario_independent,
                 )
             )
+            # Recorded once the component exists: a component that fails to
+            # convert leaves no group in modeler-scenariobuilder.dat
+            if scenario_group is not None and year_ts:
+                fragment.add_group(scenario_group, year_ts, comp.id)
 
         if self.mode == ConversionMode.HYBRID:
             for area_connection in instance.area_connections:
@@ -264,6 +286,73 @@ class AntaresStudyConverter:
                         port2=connection.port2,
                     )
                 )
+
+    def _legacy_sb(self) -> ScenarioBuilder:
+        """The legacy SB, read when a group first needs it, so that a user
+        file defining every group needs no readable legacy SB. An unreadable
+        legacy SB stops the conversion."""
+        if self._read_legacy_sb is None:
+            self._read_legacy_sb = self.study.get_scenario_builder()
+        return self._read_legacy_sb
+
+    def _scenario_group(
+        self,
+        template_name: str,
+        comp: ComponentConversionConfig,
+        group: str,
+        mp: ModelConversionPreprocessor,
+    ) -> tuple[Optional[str], Optional[dict[int, int]], bool]:
+        """Return `group`, the scenario group `comp` declares, or None, the
+        years to record for it, {year: ts index}, or None, and whether the
+        parameters of `comp` must be made scenario-independent.
+
+        1. A group the user's modeler-scenariobuilder.dat defines takes its
+           years from it (none to record).
+        2. Otherwise the legacy SB entries of the legacy objects `comp` reads
+           are read: a legacy object missing from the study raises. Then, if
+           the scenario-dependent parameters of `comp` read a single series,
+           there is no draw: no group, and the parameters are made
+           scenario-independent, whatever these entries.
+        3. Otherwise the years are these entries (see `legacy_sb_sources`),
+           which must be the same for all the objects and cover every MC year
+           (see `year_ts`). If `comp` reads no object with a legacy SB,
+           nothing gives the group: a ValueError.
+        """
+        if group in self.user_scenario_groups:
+            return group, None, False
+        # Read first: a legacy object missing from the study raises here.
+        # A source without legacy SB (inflows before v9.3) gives no entry.
+        read = {
+            legacy_sb_label(source): read_legacy_sb_entries(self._legacy_sb(), source)
+            for source in legacy_sb_sources(comp)
+        }
+        entries = {label: e for label, e in read.items() if e is not None}
+        num_series = max(
+            (
+                mp.num_series(param.value)
+                for param in comp.parameters
+                if param.scenario_dependent
+            ),
+            default=1,
+        )
+        if num_series <= 1:
+            return None, None, True
+        if not entries:
+            raise ValueError(
+                f"Template '{template_name}', component '{comp.id}': scenario "
+                f"group '{group}' is not in the user modeler-scenariobuilder.dat, "
+                f"and its {num_series} series have no legacy scenario builder "
+                f"entry to fill it: define it in the user file"
+            )
+        if len({tuple(e) for e in entries.values()}) > 1:
+            raise ValueError(
+                f"Template '{template_name}', component '{comp.id}': its "
+                f"scenario-dependent parameters read legacy objects with different "
+                f"legacy scenario builder entries, so its scenario group is "
+                f"ambiguous: {entries}"
+            )
+        label = " and ".join(entries)
+        return group, year_ts(next(iter(entries.values())), label, num_series), False
 
     def _component_schema(
         self,
@@ -326,11 +415,10 @@ class AntaresStudyConverter:
     def apply_conversion_template(
         self,
         conversion_template: ConversionTemplate,
-        legacy_sb: ScenarioBuilder | None = None,
     ) -> SystemFragment:
         """Convert the study objects that `conversion_template` is
-        instantiated for (see `study_objects`); `legacy_sb` gives the scenario
-        groups.
+        instantiated for (see `study_objects`), with their scenario groups
+        (see `_scenario_group`).
 
         In hybrid mode, the fragment also lists the legacy objects to delete.
         """
@@ -344,11 +432,8 @@ class AntaresStudyConverter:
                 conversion_template, self.study, self.areas, self.logger
             ):
                 instance = conversion_template.instantiate(study_object.substitutions())
-                year_ts = read_year_ts(
-                    legacy_sb, conversion_template.name, study_object
-                )
                 self._convert_instance(
-                    instance, year_ts, id_suffix, model_preprocessor, fragment
+                    instance, id_suffix, model_preprocessor, fragment
                 )
         except (KeyError, FileNotFoundError) as e:
             # Not raised: a template is applied to every area, so the battery
@@ -358,6 +443,16 @@ class AntaresStudyConverter:
             self.logger.error(
                 f"Error while converting model '{conversion_template.name}' to "
                 f"component list: {e!r}. Please check the model configuration file."
+            )
+        if from_user := [
+            c.id
+            for c in fragment.components
+            if c.scenario_group in self.user_scenario_groups
+        ]:
+            self.logger.info(
+                f"Template '{conversion_template.name}': scenario groups of "
+                f"components {from_user} from {self.modeler_scenario_builder_file}, "
+                f"legacy scenario builder not read"
             )
         return fragment
 
@@ -392,16 +487,14 @@ class AntaresStudyConverter:
         In hybrid mode, also record the legacy objects to delete in
         `self.legacy_objects`.
         """
-        # Read the legacy SB once and pass it to every model conversion
-        legacy_sb = self.study.get_scenario_builder()
+        # Read again, when a group first needs it: the study may have changed
+        self._read_legacy_sb = None
         converted = SystemFragment()
         for conversion_template in model_conversion_templates.values():
             self.logger.info(
                 f"Converting components of model {conversion_template.name}..."
             )
-            converted.merge(
-                self.apply_conversion_template(conversion_template, legacy_sb)
-            )
+            converted.merge(self.apply_conversion_template(conversion_template))
         self.legacy_objects = converted.legacy_objects
         # Two templates, or two ids equal once " / " is replaced (links a / b_c
         # and a_b / c), would give one component id twice
@@ -432,20 +525,16 @@ class AntaresStudyConverter:
     def process_all(self) -> None:
         self._copy_libs_to_model_librairies()
         series_folder = self.output_folder / "input" / SERIES_FOLDER
-        # Copy a pre-existing modeler SB file if one was provided (skips auto-generation below)
-        if self.modeler_scenario_builder_file:
-            copy_scenario_builder_file(
-                self.modeler_scenario_builder_file, series_folder, self.logger
-            )
         self._create_dataseries_dir()
 
         system, scenario_groups = self.system_and_scenario_groups(
             self.load_and_check_templates()
         )
 
-        # Auto-generate modeler-scenariobuilder.dat only when no file was provided and there is SB data
-        if not self.modeler_scenario_builder_file and scenario_groups:
-            write_scenario_builder_file(scenario_groups, series_folder, self.logger)
+        if self.user_sb_lines is not None or scenario_groups:
+            write_scenario_builder_file(
+                scenario_groups, series_folder, self.logger, self.user_sb_lines or []
+            )
 
         if self.mode == ConversionMode.HYBRID:
             delete_legacy_objects(
