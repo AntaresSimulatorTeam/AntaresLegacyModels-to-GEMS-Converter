@@ -15,7 +15,7 @@ import re
 from dataclasses import fields as dataclass_fields
 from enum import StrEnum
 from pathlib import Path
-from typing import Mapping, Optional, TextIO, Union
+from typing import Annotated, Mapping, Optional, TextIO, Union
 
 import pandas as pd
 from gems_craft.model.parsing import LibrarySchema, parse_yaml_library
@@ -79,6 +79,7 @@ class ObjectSelector(ObjectProperties):
 
 
 Operand = Union[float, str, ObjectProperties]
+Operands = Annotated[list[Operand], Field(min_length=1)]
 
 
 class Operation(ModifiedBaseModel):
@@ -87,8 +88,8 @@ class Operation(ModifiedBaseModel):
     read from the study (resolved by the preprocessor)."""
 
     type: Optional[str] = None
-    multiply_by: Optional[Union[Operand, list[Operand]]] = None
-    divide_by: Optional[Union[Operand, list[Operand]]] = None
+    multiply_by: Optional[Union[Operand, Operands]] = None
+    divide_by: Optional[Union[Operand, Operands]] = None
 
     @property
     def operands(self) -> list[Operand]:
