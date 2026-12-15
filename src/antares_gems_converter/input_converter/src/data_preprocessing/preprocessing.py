@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any, Optional, Union
 
+import numpy as np
 import pandas as pd
 from antares.craft.model.binding_constraint import BindingConstraint, ConstraintTerm
 from antares.craft.model.link import Link
@@ -30,12 +31,6 @@ from antares_gems_converter.input_converter.src.utils import (
 SERIES_FOLDER = "data-series"
 HOURS_PER_YEAR = 8760
 EXTERNAL_DATA_SEPARATORS = {".csv": ",", ".tsv": "\t"}
-EXTERNAL_DATA_SEPARATOR_NAMES = {",": "','", "\t": "tab"}
-
-
-def _decimal_hint(text: str) -> str:
-    """A hint when a value that is not a number has a decimal comma."""
-    return " (the decimal separator must be '.')" if "," in text else ""
 
 
 class ModelConversionPreprocessor:
@@ -77,38 +72,35 @@ class ModelConversionPreprocessor:
         return path, EXTERNAL_DATA_SEPARATORS[path.suffix]
 
     def _read_external(self, file: str, is_table: bool) -> pd.DataFrame:
-        """The series file (numbers, no header) or the keyed table (text,
-        first column as index) `file`, read once."""
+        """The series file (numbers) or the keyed table (text, first column as
+        index) `file`, read once. Only a .tsv series file has no header."""
         path, sep = self._external_path(file)
         if (path, is_table) in self._external_files:
             return self._external_files[(path, is_table)]
-        # A ';' export (French locale, decimal comma) would be misread
-        with path.open() as f:
-            first_line = f.readline()
-        if ";" in first_line:
-            raise ValueError(
-                f"external-data '{file}': ';' separator, expected "
-                f"{EXTERNAL_DATA_SEPARATOR_NAMES[sep]} and '.' as decimal separator"
-            )
-        if is_table:
+        try:
+            # The header is read as a row: pandas then rejects the rows wider than it
             data = pd.read_csv(
-                path, sep=sep, index_col=0, dtype=str, skipinitialspace=True
+                path, sep=sep, header=None, dtype=str, skipinitialspace=True
             )
-            if not data.index.is_unique:
-                raise ValueError(
-                    f"external-data '{file}': the table has duplicate keys"
-                )
-        else:
-            data = pd.read_csv(path, sep=sep, header=None)
-            try:
-                data = data.apply(pd.to_numeric)
-            except ValueError as e:
-                raise ValueError(
-                    f"external-data '{file}': {e}{_decimal_hint(str(e))}"
-                ) from e
-            # An empty cell or a short row
-            if data.isna().any().any():
-                raise ValueError(f"external-data '{file}': missing values")
+            if is_table or path.suffix == ".csv":
+                header, data = data.iloc[0], data.iloc[1:]
+                if pd.to_numeric(header, errors="coerce").notna().all():
+                    raise ValueError("a header row is needed")
+                if header.isna().any() or not header.is_unique:
+                    raise ValueError("header names must be non-empty and unique")
+            if is_table:
+                data = data.set_axis(header, axis=1).set_index(header[0])
+                if not data.index.is_unique:
+                    raise ValueError("the table has duplicate keys")
+            else:
+                data = data.astype(float)
+                if not np.isfinite(data.to_numpy()).all():
+                    raise ValueError("empty, nan or infinite values")
+        except ValueError as e:
+            raise ValueError(
+                f"external-data '{file}': {e} (separator: ',' for .csv, tab for "
+                ".tsv; decimal separator: '.')"
+            ) from e
         self._external_files[(path, is_table)] = data
         return data
 
@@ -126,12 +118,12 @@ class ModelConversionPreprocessor:
             raise ValueError(f"{label}: empty")
         if not as_number:
             return str(value)
-        try:
-            return float(value)
-        except ValueError:
+        number = pd.to_numeric(value, errors="coerce")
+        if not np.isfinite(number):
             raise ValueError(
-                f"{label}: '{value}' is not a number{_decimal_hint(str(value))}"
-            ) from None
+                f"{label}: '{value}' is not a number (decimal separator: '.')"
+            )
+        return float(number)
 
     def _cell_value(self, obj: ConversionValue) -> Union[float, str]:
         """The value of an external-data cell: a number for a parameter, the

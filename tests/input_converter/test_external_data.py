@@ -92,6 +92,10 @@ def _written(converter: AntaresStudyConverter, name: str) -> pd.DataFrame:
     )
 
 
+def _write_csv_series(path: Path, data) -> None:
+    pd.DataFrame(data).add_prefix("s").to_csv(path, index=False)
+
+
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     folder = tmp_path / "external"
@@ -182,28 +186,23 @@ def _error(
             has_folder=False,
             id="no folder",
         ),
-        _error(_external("../outside.csv"), "outside", id="outside"),
+        _error(_external("../outside.csv"), "is outside", id="outside"),
         _error(_external("absent.csv"), "not found", id="absent"),
         _error(_external("series.txt"), ".csv or .tsv", id="extension"),
-        _error(_external("text.csv"), "text.csv", False, id="not a number"),
-        _error(_external("semicolon.csv"), "';' separator", False, id="semicolon"),
-        _error(
-            _external("comma.tsv"), "decimal separator must be '.'", False, id="comma"
-        ),
         _error(
             _external("t.tsv", "fr", "cost"),
-            "decimal separator must be '.'",
+            "'12,5' is not a number",
             False,
             id="cell comma",
         ),
-        _error(_external("holes.csv"), "missing values", False, True, id="holes"),
         _error(_external("short.csv"), "expected 8760", id="rows"),
         _error(_external("series.csv"), "and 1 column", id="columns"),
         _error({**_external("series.csv"), "column": 2}, "no column 2", id="column"),
         _error(_external("t.csv", "de", "cost"), "not in the table", False, id="key"),
         _error(_external("t.csv", "fr", "x"), "not in the table", False, id="field"),
-        _error(_external("t.csv", "fr", "carrier"), "not a number", False, id="text"),
-        _error(_external("empty.csv", "fr", "cost"), "empty", False, id="empty"),
+        _error(
+            _external("empty.csv", "fr", "cost"), "'cost': empty", False, id="empty"
+        ),
         _error(
             _external("duplicates.csv", "fr", "cost"),
             "duplicate keys",
@@ -222,16 +221,10 @@ def test_conversion_errors(
     match,
 ):
     (folder.parent / "outside.csv").write_text("1\n")
-    pd.DataFrame(np.ones((8760, 2))).to_csv(
-        folder / "series.csv", header=False, index=False
-    )
+    _write_csv_series(folder / "series.csv", np.ones((8760, 2)))
     (folder / "series.txt").write_text("1\n")
-    (folder / "text.csv").write_text("a\n")
-    (folder / "semicolon.csv").write_text("1;2,5\n")
-    (folder / "comma.tsv").write_text("2,5\n")
     (folder / "t.tsv").write_text("area\tcost\nfr\t12,5\n")
-    (folder / "holes.csv").write_text("1,2\n3\n")
-    (folder / "short.csv").write_text("1\n2\n3\n")
+    (folder / "short.csv").write_text("s\n1\n2\n3\n")
     (folder / "t.csv").write_text(TABLE)
     (folder / "empty.csv").write_text("area,cost\nfr,\n")
     (folder / "duplicates.csv").write_text("area,cost\nfr,1\nfr,2\n")
@@ -240,6 +233,40 @@ def test_conversion_errors(
 
     with pytest.raises(ValueError, match=match):
         converter.apply_conversion_template(template)
+
+
+@pytest.mark.parametrize(
+    "file, content, match",
+    [
+        pytest.param("s.csv", "12,5\n", "a header row is needed", id="no header"),
+        pytest.param(
+            "s.csv",
+            "s1,s2\n12,5,3,2\n",
+            "Expected 2 fields in line 2, saw 4",
+            id="decimal comma",
+        ),
+        pytest.param("s.csv", "s1,\n1,2\n", "non-empty and unique", id="empty name"),
+        pytest.param(
+            "s.csv", "s1,s1\n1,2\n", "non-empty and unique", id="duplicate name"
+        ),
+        pytest.param(
+            "s.tsv",
+            "1\t12,5\n",
+            "could not convert.*'12,5'.*decimal separator",
+            id="tsv decimal comma",
+        ),
+        pytest.param("s.tsv", "1\t2\n3\n", "empty, nan or infinite", id="short row"),
+        pytest.param("s.tsv", "inf\n", "empty, nan or infinite", id="inf"),
+    ],
+)
+def test_malformed_series_file(
+    local_study_w_areas: Study, folder: Path, file, content, match
+):
+    (folder / file).write_text(content)
+    template = _template([_parameter(_external(file), scenario_dependent=True)])
+
+    with pytest.raises(ValueError, match=match):
+        _converter(local_study_w_areas, folder).apply_conversion_template(template)
 
 
 def test_series_column_and_operation(local_study_w_areas: Study, folder: Path):
@@ -280,7 +307,7 @@ def test_scenario_dependent_series(
     local_study_w_areas: Study, folder: Path, time_dependent, data
 ):
     # Several columns: one series per scenario, written as a matrix
-    pd.DataFrame(data).to_csv(folder / "series.csv", header=False, index=False)
+    _write_csv_series(folder / "series.csv", data)
     template = _template(
         [_parameter(_external("series.csv"), time_dependent, scenario_dependent=True)]
     )
@@ -330,7 +357,7 @@ def test_scenario_group_columns(
     # The external columns are drawn with the legacy SB series numbers of the load
     _three_mc_years_with_load_sb(local_study_w_areas, [3, 1, 2])
     data = np.random.default_rng(0).random((8760, columns))
-    pd.DataFrame(data).to_csv(folder / "series.csv", header=False, index=False)
+    _write_csv_series(folder / "series.csv", data)
     template = _template(
         _load_and_external("series.csv"),
         name="load",
@@ -357,26 +384,21 @@ def test_no_scenario_group_needs_a_column_per_mc_year(
     local_study_w_areas.update_settings(
         StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
     )
-    pd.DataFrame(np.ones((1, 2)) * [1, 2]).to_csv(
-        folder / "series.csv", header=False, index=False
-    )
+    _write_csv_series(folder / "series.csv", [[1, 2]])
     template = _template([_parameter(_external("series.csv"), False, True)])
 
     with pytest.raises(ValueError, match="2 columns, 3 needed"):
         _converter(local_study_w_areas, folder).apply_conversion_template(template)
 
 
-@pytest.mark.parametrize("as_type", [Path, str])
-def test_single_value_series_is_a_scalar(
-    local_study_w_areas: Study, folder: Path, as_type
-):
-    # The folder can also be given as a str
-    (folder / "value.csv").write_text("5\n")
+def test_single_value_series_is_a_scalar(local_study_w_areas: Study, folder: Path):
+    (folder / "value.csv").write_text("s\n5\n")
     template = _template([_parameter(_external("value.csv"))])
 
-    fragment = _converter(
-        local_study_w_areas, as_type(folder)
-    ).apply_conversion_template(template)
+    # The folder can also be given as a str
+    fragment = _converter(local_study_w_areas, str(folder)).apply_conversion_template(
+        template
+    )
 
     assert [c.parameters[0].value for c in fragment.components] == [5.0, 5.0]
 
@@ -409,9 +431,7 @@ def test_table_cells(local_study_w_areas: Study, folder: Path):
 
 def test_divide_by_cell(local_study_w_areas: Study, folder: Path):
     (folder / "table.csv").write_text(TABLE)
-    pd.DataFrame(np.arange(8760.0)).to_csv(
-        folder / "series.csv", header=False, index=False
-    )
+    _write_csv_series(folder / "series.csv", np.arange(8760.0))
     template = _template(
         [
             _parameter(_external("table.csv", "${area}", "cost"), id="cost"),
@@ -433,9 +453,7 @@ def test_divide_by_cell(local_study_w_areas: Study, folder: Path):
 def test_external_file_read_once(
     local_study_w_areas: Study, folder: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    pd.DataFrame(np.random.default_rng(0).random((8760, 2))).to_csv(
-        folder / "series.csv", header=False, index=False
-    )
+    _write_csv_series(folder / "series.csv", np.random.default_rng(0).random((8760, 2)))
     template = _template(
         [
             _parameter({**_external("series.csv"), "column": i}, True, id=f"p{i}")

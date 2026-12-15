@@ -152,8 +152,9 @@ class TableCell(ModifiedBaseModel):
 
 
 class ExternalData(ModifiedBaseModel):
-    """A file of the external data folder: a series file (no header, rows are
-    time steps, columns are series), or a keyed table when `cell` is set."""
+    """A file of the external data folder: a series file (rows are time
+    steps, columns are series), or a keyed table when `cell` is set. Only a .tsv
+    series file has no header."""
 
     file: str
     cell: Optional[TableCell] = None

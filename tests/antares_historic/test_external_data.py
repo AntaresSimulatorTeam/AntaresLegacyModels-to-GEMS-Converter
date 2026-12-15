@@ -55,7 +55,7 @@ def test_misc_gen_from_external_data(
     )
     folder = tmp_path / "external"
     (folder / "unique").mkdir(parents=True)
-    misc_gen.to_csv(folder / "unique" / "misc_gen.csv", header=False, index=False)
+    misc_gen.add_prefix("s").to_csv(folder / "unique" / "misc_gen.csv", index=False)
     template = _misc_gen_template_from_external_data()
     monkeypatch.setattr(
         AntaresStudyConverter,
