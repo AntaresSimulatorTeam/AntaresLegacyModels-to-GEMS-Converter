@@ -10,6 +10,12 @@
 #
 # This file is part of the Antares project.
 
+from antares.craft.model.area import AreaProperties
+from antares.craft.model.link import LinkProperties
+from antares.craft.model.renewable import RenewableClusterProperties
+from antares.craft.model.st_storage import STStorageProperties
+from antares.craft.model.thermal import ThermalClusterProperties
+
 TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD = {
     "thermal": "get_thermals",
     "renewable": "get_renewables",
@@ -36,6 +42,10 @@ MATRIX_TYPES_TO_SET_METHOD = {
     "wind": "set_wind",
     "misc_gen": "set_misc_gen",
 }
+# The blanked matrix types whose legacy SB entries hybrid mode clears, each
+# named as its legacy SB attribute. Misc gen has no entry, and antares-craft
+# clears the entries of the clusters and links it deletes.
+BLANKED_SB_TYPES: set[str] = {"load", "solar", "wind"}
 
 HYDRO_TYPE_TO_SET_METHOD = {
     "ror": "set_ror_series",
@@ -56,25 +66,21 @@ MATRIX_TYPES_TO_GET_METHOD = {
     "misc_gen": "get_misc_gen_matrix",
 }
 
-# Keyed by YAML template name (conversion_template.name) — used when reading the legacy SB
-# to assign scenario_group on converted components.
-MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR: dict[str, str] = {
+# The object-properties types with a legacy SB entry, mapped to their legacy SB
+# attribute: by cluster (thermal, renewable, st_storage), by link, else by area
+LEGACY_SB_ATTRS: dict[str, str] = {
+    "thermal": "thermal",
+    "renewable": "renewable",
+    "st_storage": "storage_inflows",
     "load": "load",
     "solar": "solar",
     "wind": "wind",
-    "lt_storage": "hydro",
-    "ror": "hydro",
-}
-
-
-CLUSTER_TYPE_TO_SB_ATTR: dict[str, str] = {
-    "thermal": "thermal",
-    "renewable": "renewable",
-}
-
-LINK_TYPE_TO_SCENARIO_BUILDER_ATTR: dict[str, str] = {
+    "hydro": "hydro",
     "link": "link",
 }
+# The types whose legacy SB entry only covers one field: short-term storage has
+# one for its inflows only (Antares 9.3+)
+LEGACY_SB_FIELDS: dict[str, str] = {"st_storage": "storage_inflows"}
 TIMESERIES_NAME_TO_METHOD = {
     "capacity_direct": "get_capacity_direct",
     "capacity_indirect": "get_capacity_indirect",
@@ -135,6 +141,7 @@ MODEL_NAME_TO_FILE_NAME = {
     "solar": "solar.yaml",
     "short-term-storage": "st-storage.yaml",
     "thermal": "thermal.yaml",
+    "thermal_must_run": "thermal_must_run.yaml",
     "renewable": "renewable.yaml",
     "wind": "wind.yaml",
     "misc_gen": "misc_gen.yaml",
@@ -143,3 +150,12 @@ MODEL_NAME_TO_FILE_NAME = {
 }
 
 MATRIX_TYPES = ["load", "solar", "wind", "misc_gen", "ror"]
+
+# Properties an include or exclude entry can filter on, by entry type
+OBJECT_KIND_TO_PROPERTIES_CLASS: dict[str, type] = {
+    "area": AreaProperties,
+    "link": LinkProperties,
+    "thermal": ThermalClusterProperties,
+    "renewable": RenewableClusterProperties,
+    "st_storage": STStorageProperties,
+}
