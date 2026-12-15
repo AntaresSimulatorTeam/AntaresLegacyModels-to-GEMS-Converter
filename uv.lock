@@ -18,7 +18,7 @@ wheels = [
 
 [[package]]
 name = "antares-craft"
-version = "0.20.1"
+version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "antares-study-version" },
@@ -31,9 +31,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ca/14/4de1469ab003d50c3c37b13f2dc10633956db33cdc694074c3f1a62bf64a/antares_craft-0.20.1.tar.gz", hash = "sha256:03360b7937fa370ce1f5f75f554d3740e7c2c5d656c40baca04db3509b6bb94c", size = 176986, upload-time = "2026-12-02T16:30:34.802Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/99/13/cb5caf667c0d2a71a4c1f6232eb08d2904e02e0b40a74578e0854adc6774/antares_craft-0.21.0.tar.gz", hash = "sha256:a8cfbfce2608a5cb9a4f96f20bb43f3857b8279a074a163cd995575b38dba101", size = 177516, upload-time = "2026-12-10T16:53:39.755Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/33/19/a185861d95555fcc2953ff23afb65afa866fc395f32b645f4acc3ec7d6ed/antares_craft-0.20.1-py3-none-any.whl", hash = "sha256:888da7a5018c49a6c93de83e3fbe5f6f361b83f69f7095cd163ff1174c656ae5", size = 258276, upload-time = "2026-12-02T16:30:33.688Z" },
+    { url = "https://files.pythonhosted.org/packages/14/57/0777f1d6cc56336ac3b3c30d0c9f24fea4bf465971f1b4fd0bb89ecc4cee/antares_craft-0.21.0-py3-none-any.whl", hash = "sha256:003c61327cec18cd8786f55daf8ab3a15978332a40b7a0dcbbf75b449e02bf89", size = 258796, upload-time = "2026-12-10T16:53:38.668Z" },
 ]
 
 [[package]]
@@ -64,7 +64,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "antares-craft", specifier = "==0.20.1" },
+    { name = "antares-craft", specifier = "==0.21.0" },
     { name = "antares-study-version", specifier = "==1.0.21" },
     { name = "antares-timeseries-generation", specifier = "==0.1.9" },
     { name = "gemspy", specifier = "==0.3.0" },

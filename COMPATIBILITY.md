@@ -45,7 +45,7 @@ Runtime and development Python packages are pinned to exact versions in `pyproje
 
 | Package | Pinned version |
 |---------|----------------|
-| antares-craft | 0.20.1 |
+| antares-craft | 0.21.0 |
 | antares-study-version | 1.0.21 |
 | antares-timeseries-generation | 0.1.9 |
 | gemspy | 0.3.0 |
@@ -74,5 +74,5 @@ Runtime and development Python packages are pinned to exact versions in `pyproje
 | Antares Legacy Investment Candidates Library | 1.0.0 | `src/antares_gems_converter/libs/antares_legacy_investment_candidates/antares_legacy_investment_candidates.yml` |
 | Antares Legacy Models Library | 2.6.0 | `src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml` |
 | Antares-Simulator | 10.2.0 | `dependencies.json` |
-| antares-craft | 0.20.1 | `pyproject.toml` |
+| antares-craft | 0.21.0 | `pyproject.toml` |
 | GemsPy | 0.3.0 | `pyproject.toml` |
