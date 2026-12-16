@@ -10,6 +10,7 @@
 #
 # This file is part of the Antares project.
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -32,8 +33,9 @@ ANTARES_BIN_DIR_ENV = "ANTARES_BIN_DIR"
 def antares_exec_folder() -> Path:
     """The `bin` folder of the Antares Simulator install, read from ANTARES_BIN_DIR.
 
-    CI sets it to the binary it has just downloaded. A missing variable or folder
-    fails the test rather than skipping it, so a run never passes without them.
+    CI sets it to the binary it has just downloaded. A missing variable, or a folder
+    without antares-solver, fails the test rather than skipping it, so a run never
+    passes without them.
     """
     bin_dir = os.environ.get(ANTARES_BIN_DIR_ENV)
     if not bin_dir:
@@ -43,19 +45,14 @@ def antares_exec_folder() -> Path:
             pytrace=False,
         )
     path = Path(bin_dir).expanduser().resolve()
-    if not path.is_dir():
-        pytest.fail(
-            f"{ANTARES_BIN_DIR_ENV} points to {path}, which is not a folder.",
-            pytrace=False,
-        )
+    assert_antares_exec_exists(path, "antares-solver")
     return path
 
 
-def assert_antares_exec_exists(
-    antares_exec_folder: Path, executable: str = "antares-modeler"
-) -> None:
-    antares_exec = antares_exec_folder / executable
-    assert antares_exec.exists(), f"Antares executable not found at {antares_exec}"
+def assert_antares_exec_exists(antares_exec_folder: Path, executable: str) -> None:
+    assert shutil.which(
+        executable, path=str(antares_exec_folder)
+    ), f"{executable} not found in {antares_exec_folder} (check {ANTARES_BIN_DIR_ENV})"
 
 
 @pytest.fixture(scope="session")

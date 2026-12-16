@@ -406,7 +406,7 @@ The investment candidates instead use a `capacity_port`, connected to a legacy t
 ### Prerequisites
 
 - Python >= 3.11 (CI uses 3.12)
-- E2E tests in `tests/antares_historic/` require the Antares Simulator binary (version defined in `dependencies.json`). They read its `bin` folder from the `ANTARES_BIN_DIR` environment variable and fail, rather than skip, when it is unset or not a folder. CI downloads the binary and sets the variable. Locally, e.g.:
+- E2E tests in `tests/antares_historic/` require the Antares Simulator binary (version defined in `dependencies.json`). They read its `bin` folder from the `ANTARES_BIN_DIR` environment variable and fail, rather than skip, when it is unset or the folder does not hold `antares-solver`. CI downloads the binary and sets the variable. Locally, e.g.:
 
 ```bash
 export ANTARES_BIN_DIR=/path/to/antares-<version>-Ubuntu-22.04/bin

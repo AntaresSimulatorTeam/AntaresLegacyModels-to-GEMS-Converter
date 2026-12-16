@@ -123,8 +123,8 @@ jobs:
         run: |
           VERSION="${{ steps.resolve_version.outputs.version }}"
           BIN_DIR="${GITHUB_WORKSPACE}/antares-${VERSION}-Ubuntu-22.04/bin"
-          if [ ! -x "${BIN_DIR}/antares-modeler" ]; then
-            echo "::error::antares-modeler not found in ${BIN_DIR}"
+          if [ ! -x "${BIN_DIR}/antares-solver" ]; then
+            echo "::error::antares-solver not found in ${BIN_DIR}"
             exit 1
           fi
           echo "ANTARES_BIN_DIR=${BIN_DIR}" >> "$GITHUB_ENV"
