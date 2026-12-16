@@ -172,7 +172,7 @@ class TestConverterScenarioBuilder:
         assert all(c.scenario_group is None for c in gaz_components)
         parameters = {p.id: p for c in gaz_components for p in c.parameters}
         # Its series is written as a time series, scenario-independent
-        assert parameters["cluster_max_generation"].time_dependent
+        assert parameters["available_power"].time_dependent
         assert not any(p.scenario_dependent for p in parameters.values())
 
     def test_production_factor_with_several_series(self, fr_wind: Study):
@@ -411,7 +411,7 @@ class TestConverterScenarioBuilder:
         parameters = {p.id: p for p in fr_hydro[0].parameters}
         assert parameters["inflows"].scenario_dependent
         # A series of one column, which has no column 7
-        max_power = parameters["nominal_generation_capacity"]
+        max_power = parameters["nominal_withdrawal_capacity"]
         assert max_power.time_dependent and not max_power.scenario_dependent
 
         other_hydro = [
@@ -813,7 +813,7 @@ class TestScenarioGroupRules:
         [gaz_component] = system.components
         assert gaz_component.scenario_group == "thermal_fr_gaz_group"
         parameters = {p.id: p for p in gaz_component.parameters}
-        max_generation = parameters["cluster_max_generation"]
+        max_generation = parameters["available_power"]
         assert max_generation.time_dependent and not max_generation.scenario_dependent
 
     def test_legacy_sb_read_only_when_needed(
@@ -1029,9 +1029,7 @@ class TestScenarioGroupRules:
         several_series(fr_wind)
         data = load_conversion_template("thermal").model_dump(exclude_unset=True)
         parameters = data["components"][0]["parameters"]
-        max_generation = next(
-            p for p in parameters if p["id"] == "cluster_max_generation"
-        )
+        max_generation = next(p for p in parameters if p["id"] == "available_power")
         max_generation["value"]["object_properties"] = {"type": "wind", "area": "fr"}
         min_generation = next(
             p for p in parameters if p["id"] == "cluster_min_gen_modulation"

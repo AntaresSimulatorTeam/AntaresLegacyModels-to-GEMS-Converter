@@ -10,6 +10,14 @@ Versioning follows the rules defined in `COMPATIBILITY.md`:
 
 ---
 
+## [Unreleased]
+
+- `thermal` model: renamed `cluster_max_generation` to `available_power`.
+- `long_term_storage` model: renamed `nominal_pumping_capacity` to `nominal_injection_capacity`, `nominal_generation_capacity` to `nominal_withdrawal_capacity`, `minimum_generation` to `minimum_withdrawal` and `pumping_efficiency` to `injection_efficiency`. The data series of converted studies are renamed accordingly (`{param_id}_{component_id}.tsv`).
+- Taxonomy: `display-priority: high` on the main parameters and properties of each category; binding constraints listed under `constraints`; `technology` and `available_power` moved up to the `generation` category.
+
+---
+
 ## [2.6.0]
 
 - Thermal model extended to must-run clusters, with the `thermal_must_run` model (taxonomy category `must_run_generation`): same parameters as `thermal`, with `available_power` in place of `cluster_max_generation`. No variable: it generates its whole availability. No objective contribution, as in legacy Antares; its extra-outputs match the legacy outputs, except `cluster_availability`, which equals `generation_power`, and `min_gen_power`, which is always 0 in legacy Antares for must-run clusters.

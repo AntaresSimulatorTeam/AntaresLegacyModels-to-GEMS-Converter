@@ -31,7 +31,7 @@ system:
           scenario-dependent: false
           time-dependent: false
           value: 0.0
-        - id: cluster_max_generation
+        - id: available_power
           scenario-dependent: false
           time-dependent: false
           value: 5000.0
