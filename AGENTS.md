@@ -413,7 +413,11 @@ The investment candidates instead use a `capacity_port`, connected to a legacy t
 ### Prerequisites
 
 - Python >= 3.11 (CI uses 3.12)
-- E2E tests in `tests/antares_historic/` require the Antares Simulator binary (version defined in `dependencies.json`). CI downloads it automatically.
+- E2E tests in `tests/antares_historic/` require the Antares Simulator binary (version defined in `dependencies.json`). They read its `bin` folder from the `ANTARES_BIN_DIR` environment variable and fail, rather than skip, when it is unset or the folder does not hold `antares-solver`. CI downloads the binary and sets the variable. Locally, e.g.:
+
+```bash
+export ANTARES_BIN_DIR=/path/to/antares-<version>-Ubuntu-22.04/bin
+```
 
 ### Commands
 
@@ -471,11 +475,11 @@ Runs on every push to any branch:
 2. Type checking: `mypy src/`
 3. Format checking: `black --check --diff` (Black 23.7.x)
 4. Consistency checks: `pytest tests/consistency` (fails fast, before the Antares download)
-5. Download and extract Antares Simulator binary (version from `dependencies.json`)
+5. Download and extract Antares Simulator binary (version from `dependencies.json`), and export its `bin` folder as `ANTARES_BIN_DIR`
 6. Run the other tests (`--ignore=tests/consistency`)
 7. Upload test failure artifacts on failure (logs)
 
-The steps live in the reusable `run-tests.yml`, also used by the weekly dependency-update workflows (code quality steps excepted).
+The steps live in the reusable `run-tests.yml`, also used by the weekly dependency-update workflows (code quality steps excepted). When `check-antares-update` passes `antares_version`, `run-tests.yml` downloads that version instead; the tests use it through `ANTARES_BIN_DIR`.
 
 ---
 
@@ -529,7 +533,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 9. **Do not commit** `venv/`, `site/`, extracted Antares binaries, or `.pyc` files.
 
-10. **Version tracking.** The Antares Simulator version is tracked in `dependencies.json`. When updating, also check the CI workflow and test conftest for hardcoded version references. Likewise, the `gems-views-builder` pin in `pyproject.toml` is the GEMS-ViewsBuilder version the catalogs and view configs are validated against; when the `check-views-builder-update` workflow opens an issue, re-check them, then update the pin (and `uv lock`).
+10. **Version tracking.** The Antares Simulator version is tracked in `dependencies.json`. When updating, also check the CI workflow for hardcoded version references; the tests take the binary from `ANTARES_BIN_DIR`, not from the version. Likewise, the `gems-views-builder` pin in `pyproject.toml` is the GEMS-ViewsBuilder version the catalogs and view configs are validated against; when the `check-views-builder-update` workflow opens an issue, re-check them, then update the pin (and `uv lock`).
 
 11. **`system.yml` must stay loadable by GemsPy.** GemsPy reads it with `yaml.safe_load`, so it must contain plain YAML only (no `!!python` tags): keep `mode="json"` and `yaml.safe_dump` in `dump_to_yaml`. Schema defaults the converter does not set (e.g. `integer-strategy`) must stay unset so `exclude_unset` omits them: any `model_dump` → schema round-trip must use `exclude_unset=True`. `test_dumped_system_yaml_has_no_python_tags` guards this.
 
