@@ -136,10 +136,16 @@ def main() -> None:
     if not config_parser.has_section("study"):
         sys.exit(f"Aborting: missing 'study' section in configuration")
 
+    # An empty path would be the current directory
+    for option in ("study_path", "output_path"):
+        if not config_parser.get("study", option, fallback="missing").strip():
+            sys.exit(f"Aborting: '{option}' is empty in 'study' section")
+
     try:
         path_validator = PathType(exists=True, dir_ok=True)
         study_path = path_validator(config_parser.get("study", "study_path"))
-        output_folder = path_validator(config_parser.get("study", "output_folder"))
+        output_path = PathType(dir_ok=True)(config_parser.get("study", "output_path"))
+        path_validator(str(output_path.parent))
         lib_paths = [
             lib_path.strip()
             for lib_path in config_parser.get("study", "lib_paths").split(",")
@@ -172,6 +178,16 @@ def main() -> None:
             f"{[conv_mode.value for conv_mode in ConversionMode]}"
         )
 
+    try:
+        overwrite = config_parser.getboolean("study", "overwrite", fallback=False)
+    except ValueError as e:
+        sys.exit(f"Aborting: Invalid 'overwrite' in 'study' section: {e}")
+
+    try:
+        copy_all = config_parser.getboolean("hybrid", "copy_all", fallback=True)
+    except ValueError as e:
+        sys.exit(f"Aborting: Invalid 'copy_all' in 'hybrid' section: {e}")
+
     models_to_convert: Optional[list[str]] = None
     if mode == ConversionMode.HYBRID:
         raw_model_list = config_parser.get("hybrid", "model_list", fallback="")
@@ -187,10 +203,12 @@ def main() -> None:
         study_input=study_path,
         logger=logger,
         mode=mode.value,
-        output_folder=output_folder,
+        output_path=output_path,
         lib_paths=lib_paths,
         models_to_convert=models_to_convert,
+        copy_all=copy_all,
         modeler_scenario_builder_file=modeler_scenario_builder_file,
+        overwrite=overwrite,
     )
     converter.process_all()
 

@@ -13,6 +13,7 @@ import logging
 import shutil
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Optional, Union
 
@@ -80,6 +81,52 @@ SERIES_FOLDER = "data-series"
 # clusters and links, so their GEMS components keep the legacy id, but it only
 # blanks area-level objects: the GEMS components replacing them get this suffix.
 HYBRID_COMPONENT_ID_SUFFIX = "_gems"
+# Study root entries a hybrid copy needs (antares-craft and Antares), besides root-level GEMS .yml files
+MINIMAL_STUDY_ENTRIES = {"study.antares", "settings", "input", "user"}
+
+
+def _minimal_study_ignore(source: Path, directory: str, names: list[str]) -> set[str]:
+    """`shutil.copytree` ignore, with `source` bound by `functools.partial`: skips
+    output/, logs/, UI files... and user/ but its Xpansion configuration."""
+    path = Path(directory)
+    if path == source:
+        return {
+            name
+            for name in names
+            if name not in MINIMAL_STUDY_ENTRIES
+            and Path(name).suffix not in (".yml", ".yaml")
+        }
+    if path == source / "user":
+        return {name for name in names if name != "expansion"}
+    return set()
+
+
+def _prepare_output_folder(
+    destination: Path, source: Path, other_inputs: list[Path], overwrite: bool
+) -> None:
+    """Check that `destination` is absent or empty; with `overwrite`, delete it,
+    unless an input of the conversion (source study or file) would be lost."""
+    if not destination.exists() or (
+        destination.is_dir() and not any(destination.iterdir())
+    ):
+        return
+    if not overwrite:
+        raise ValueError(
+            f"output_path {destination} is not empty: set the folder of the converted "
+            f"study itself, not its parent, or overwrite = true to delete it first"
+        )
+    destination, source = destination.resolve(), source.resolve()
+    inputs = [source, *(path.resolve() for path in other_inputs)]
+    lost = [path for path in inputs if path.is_relative_to(destination)]
+    if destination.is_relative_to(source):
+        lost = [source]
+    if lost:
+        raise ValueError(
+            f"output_path {destination} cannot be overwritten: this would delete "
+            f"{', '.join(map(str, lost))}, read by the conversion"
+        )
+    shutil.rmtree(destination)
+
 
 # TODO: Move all global variables in a config class, that is used in AntaresStudyConverter constructor
 
@@ -130,14 +177,23 @@ class AntaresStudyConverter:
         study_input: Union[Path, Study],
         logger: logging.Logger,
         mode: str = "full",
-        output_folder: Path = Path("/tmp/"),
+        output_path: Optional[Path] = None,
         period: Optional[int] = None,
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
+        copy_all: bool = True,
         modeler_scenario_builder_file: Optional[Path | str] = None,
+        overwrite: bool = False,
     ):
         """
         Initialize processor
+
+        output_path: folder of the converted study, /tmp/<source study name> by default;
+        must be absent or empty, unless `overwrite`
+        copy_all: hybrid mode, copy the whole study; if False, only what the
+        conversion and the simulation need (see `_minimal_study_ignore`)
+        overwrite: delete output_path first if it is not empty, whatever it holds;
+        refused if an input of the conversion would be deleted
         """
         self.logger = logger
         self.period: int = period if period else 168
@@ -167,19 +223,30 @@ class AntaresStudyConverter:
             self.models_to_convert.remove("area")
 
         # TODO: The logic is still too complicated, needs more refacto / to understand why thermal preprocessing sometimes needs different paths
-        study_input_path = (
-            study_input.path.stem
-            if isinstance(study_input, Study)
-            else study_input.stem
+        source = Path(
+            study_input.path if isinstance(study_input, Study) else study_input
         )
-        self.output_folder = output_folder / study_input_path
+        self.output_folder = output_path or Path("/tmp") / source.stem
+
+        other_inputs = [Path(path) for path in self.lib_paths]
+        if modeler_scenario_builder_file:
+            other_inputs.append(Path(modeler_scenario_builder_file))
+        _prepare_output_folder(self.output_folder, source, other_inputs, overwrite)
 
         if self.mode == ConversionMode.HYBRID:
             # In hybrid mode, the output is the input study from which we replace converted components by Gems ones, hence we copy the original study
+            source = source.resolve()
+            destination = self.output_folder.resolve()
+            if source in destination.parents:
+                raise ValueError(
+                    f"The hybrid study would be copied to {destination}, inside "
+                    f"the source study {source}: set another output_path"
+                )
             shutil.copytree(
-                study_input.path if isinstance(study_input, Study) else study_input,
+                source,
                 self.output_folder,
                 dirs_exist_ok=True,
+                ignore=None if copy_all else partial(_minimal_study_ignore, source),
             )
             if isinstance(study_input, Path):
                 study_input = self.output_folder
