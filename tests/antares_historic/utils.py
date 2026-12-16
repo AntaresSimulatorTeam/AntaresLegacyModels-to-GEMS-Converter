@@ -259,6 +259,25 @@ def createMiscGenTestAntaresStudy(
     addHybridBehavior(parent_dir_path / study_name)
 
 
+def createRenewableTestAntaresStudy(
+    study_name: str,
+    parent_dir_path: Path,
+    load_time_serie_file: Path,
+    renewable_properties: RenewableClusterProperties,
+    renewable_series: pd.DataFrame,
+) -> None:
+    study = create_study_local(
+        study_name=study_name,
+        version=ANTARES_VERSION_CREATED_STUDIES,
+        parent_directory=parent_dir_path,
+    )
+    load_timeserie = pd.read_csv(load_time_serie_file, header=None)
+    area = _create_area_with_base_clusters(study, load_timeserie)
+    cluster = area.create_renewable_cluster("pv", renewable_properties)
+    cluster.set_series(renewable_series)
+    addHybridBehavior(parent_dir_path / study_name)
+
+
 def createHydroTestAntaresStudy(
     study_name: str,
     parent_dir_path: Path,
