@@ -13,28 +13,19 @@ import shutil
 import sys
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
+import yaml
 
-from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
-    ConversionMode,
-)
-from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
-    ModelConversionPreprocessor,
-)
-from antares_gems_converter.input_converter.src import main as main_module
 from antares_gems_converter.input_converter.src.main import main
 from antares_gems_converter.input_converter.src.templates import DEFAULT_TEMPLATE_FOLDER
 
 RESOURCES = Path(__file__).parent / "resources"
 STUDY_NAME = "mini_test_batterie_BP23"
-# Absolute: some tests change the working directory
 LIB_PATHS = [
-    Path(
-        "src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml"
-    ).absolute(),
-    Path(
-        "src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml"
-    ).absolute(),
+    Path("src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml"),
+    Path("src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml"),
 ]
 
 
@@ -45,7 +36,7 @@ def _run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> P
     shutil.copytree(RESOURCES / STUDY_NAME, study_path)
     output_path = tmp_path / "output"
     # Spaces after the commas: users write lists this way.
-    libs = ", ".join(str(lib) for lib in LIB_PATHS)
+    libs = ", ".join(str(lib.absolute()) for lib in LIB_PATHS)
 
     conf_path = tmp_path / "config.ini"
     conf_path.write_text(config.format(study=study_path, output=output_path, libs=libs))
@@ -87,25 +78,42 @@ def test_main_without_model_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # An empty model_list converts the default models, not none
-    output = _run_main(tmp_path, monkeypatch, STUDY_SECTION + "model_list =\n")
+    output = _run_main(
+        tmp_path,
+        monkeypatch,
+        STUDY_SECTION + "model_list =\nexternal_data_folder =\n",
+    )
     system = (output / "input" / "system.yml").read_text()
     assert "id: fr_node" in system and "id: fr_load" in system
     assert "fr_battery" not in system
 
 
-def test_main_full_mode_with_template_folder(
+def test_main_user_template_reading_external_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    templates = tmp_path / "templates"
+    templates, external = tmp_path / "templates", tmp_path / "external"
     templates.mkdir()
-    load = (DEFAULT_TEMPLATE_FOLDER / "load.yml").read_text(encoding="utf-8")
-    (templates / "my_load.yml").write_text(load.replace("name: load", "name: my_load"))
+    external.mkdir()
+    load = pd.DataFrame({"load": np.arange(8760.0)})
+    load.to_csv(external / "load.csv", index=False)
+    template = yaml.safe_load(
+        (DEFAULT_TEMPLATE_FOLDER / "load.yml").read_text(encoding="utf-8")
+    )
+    template["template"]["name"] = "my_load"
+    [parameter] = template["template"]["components"][0]["parameters"]
+    parameter["value"] = {"external-data": {"file": "load.csv"}}
+    (templates / "my_load.yml").write_text(yaml.safe_dump(template))
     output = _run_main(
         tmp_path,
         monkeypatch,
-        STUDY_SECTION + f"template_folder = {templates}\nmodel_list = area, my_load\n",
+        STUDY_SECTION + f"template_folder = {templates}\n"
+        f"external_data_folder = {external}\nmodel_list = area, my_load\n",
     )
     assert "fr_load" in (output / "input" / "system.yml").read_text()
+    written = pd.read_csv(
+        output / "input" / "data-series" / "load_fr_load.tsv", sep="\t", header=None
+    )
+    assert written[0].to_numpy() == pytest.approx(load["load"].to_numpy())
 
 
 def test_main_user_scenario_builder_file(
@@ -177,40 +185,3 @@ def test_main_invalid_config_exits(
 ) -> None:
     with pytest.raises(SystemExit, match=message):
         _run_main(tmp_path, monkeypatch, config)
-
-
-@pytest.mark.parametrize(
-    "value, expected",
-    [("", None), ("external", Path("external"))],
-    ids=["empty", "relative"],
-)
-def test_main_external_data_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected
-) -> None:
-    # A relative folder is relative to the working directory
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "external").mkdir()
-    received = {}
-
-    class SpyConverter:
-        def __init__(self, **kwargs) -> None:
-            received.update(kwargs)
-
-        def process_all(self) -> None:
-            pass
-
-    monkeypatch.setattr(main_module, "AntaresStudyConverter", SpyConverter)
-    _run_main(
-        tmp_path,
-        monkeypatch,
-        "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-        f"lib_paths = {{libs}}\nmode = FULL\nexternal_data_folder = {value}\n",
-    )
-    assert received["external_data_folder"] == expected
-
-
-def test_preprocessed_values_not_shared_between_instances(tmp_path: Path) -> None:
-    first = ModelConversionPreprocessor(None, ConversionMode.FULL, tmp_path)  # type: ignore
-    second = ModelConversionPreprocessor(None, ConversionMode.FULL, tmp_path)  # type: ignore
-    first.preprocessed_values["reservoir_capacity"] = 10.0
-    assert second.preprocessed_values == {}

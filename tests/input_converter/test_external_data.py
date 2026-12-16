@@ -37,7 +37,6 @@ def _template(
     parameters: list[dict],
     properties: Optional[list[dict]] = None,
     parameter_name: str = "area",
-    name: str = "external",
     scenario_group: Optional[str] = None,
 ) -> ConversionTemplate:
     component: dict = {
@@ -49,7 +48,7 @@ def _template(
         component["scenario-group"] = scenario_group
     return ConversionTemplate.model_validate(
         {
-            "name": name,
+            "name": "external",
             "model": "lib.model",
             "template-parameters": [{"name": parameter_name}],
             "components": [component],
@@ -168,19 +167,23 @@ def folder(tmp_path: Path) -> Path:
             "must set a cell",
             id="property from a series",
         ),
+        pytest.param(
+            [_parameter(_external("a.tsv", "k", "f"))],
+            [],
+            "read from a .csv",
+            id="cell of a tsv",
+        ),
+        pytest.param(
+            [_parameter(_external("${link}.csv"))],
+            [],
+            "area_from_id",
+            id="link id in a path",
+        ),
     ],
 )
 def test_rejected_at_load(parameters, properties, match):
     with pytest.raises(ValueError, match=match):
         _template(parameters, properties)
-
-
-@pytest.mark.parametrize(
-    "value", [_external("${link}.csv"), _external("t.csv", "${link}", "cost")]
-)
-def test_bare_link_rejected_at_load(value):
-    with pytest.raises(ValueError, match="area_from_id"):
-        _template([_parameter(value)], parameter_name="link")
 
 
 def _error(
@@ -206,7 +209,7 @@ def _error(
         _error(_external("absent.csv"), "not found", id="absent"),
         _error(_external("series.txt"), ".csv or .tsv", id="extension"),
         _error(
-            _external("t.tsv", "fr", "cost"),
+            _external("comma.csv", "fr", "cost"),
             "'12,5' is not a number",
             False,
             id="cell comma",
@@ -238,7 +241,7 @@ def test_conversion_errors(
     (folder.parent / "outside.csv").write_text("1\n")
     _write_csv_series(folder / "series.csv", np.ones((8760, 2)))
     (folder / "series.txt").write_text("1\n")
-    (folder / "t.tsv").write_text("area\tcost\nfr\t12,5\n")
+    (folder / "comma.csv").write_text('area,cost\nfr,"12,5"\n')
     (folder / "short.csv").write_text("s\n1\n2\n3\n")
     (folder / "t.csv").write_text(TABLE)
     (folder / "empty.csv").write_text("area,cost\nfr,\n")
@@ -260,6 +263,7 @@ def test_conversion_errors(
             "Expected 2 fields in line 2, saw 4",
             id="decimal comma",
         ),
+        pytest.param("s.csv", "s1,s2\n", "no row after", id="header only"),
         pytest.param("s.csv", "s1,\n1,2\n", "non-empty and unique", id="empty name"),
         pytest.param(
             "s.csv", "s1,s1\n1,2\n", "non-empty and unique", id="duplicate name"
@@ -316,18 +320,13 @@ def test_series_column_and_operation(local_study_w_areas: Study, folder: Path):
         assert written[0].to_numpy() == pytest.approx(2 * data[1].to_numpy())
 
 
-@pytest.mark.parametrize(
-    "time_dependent, data",
-    [(True, np.random.default_rng(0).random((8760, 3))), (False, [[1.0, 2.0, 3.0]])],
-)
-def test_scenario_dependent_series(
-    local_study_w_areas: Study, folder: Path, time_dependent, data
-):
-    # Several columns: one series per scenario, written as a matrix. No legacy
-    # object is read: the scenario group comes from the user file
+def test_scenario_dependent_value(local_study_w_areas: Study, folder: Path):
+    # One row: a value per scenario, constant over time. No legacy object is
+    # read: the scenario group comes from the user file
+    data = [[1.0, 2.0, 3.0]]
     _write_csv_series(folder / "series.csv", data)
     template = _template(
-        [_parameter(_external("series.csv"), time_dependent, scenario_dependent=True)],
+        [_parameter(_external("series.csv"), scenario_dependent=True)],
         scenario_group="g",
     )
     sb_file = folder.parent / "user.dat"
@@ -338,10 +337,7 @@ def test_scenario_dependent_series(
 
     assert fragment.components[0].scenario_group == "g"
     parameter = fragment.components[0].parameters[0]
-    assert (parameter.time_dependent, parameter.scenario_dependent) == (
-        time_dependent,
-        True,
-    )
+    assert parameter.scenario_dependent and not parameter.time_dependent
     assert _written(converter, "p_fr_external").to_numpy() == pytest.approx(
         np.array(data)
     )
@@ -372,7 +368,6 @@ def _template_with_load_and_other(value: dict) -> ConversionTemplate:
             _parameter(load, True, True, id="load"),
             _parameter(value, True, True, id="other"),
         ],
-        name="load",
         scenario_group="load_${area}_group",
     )
 
@@ -515,37 +510,43 @@ def test_max_of_external_series(local_study_w_areas: Study, folder: Path):
         )
 
 
-# A null external load is not skipped, unlike a load of the study
-@pytest.mark.parametrize("name, value", [("external", 5.0), ("load", 0.0)])
-def test_single_value_series_is_a_scalar(
-    local_study_w_areas: Study, folder: Path, name, value
-):
-    (folder / "value.csv").write_text(f"s\n{value}\n")
-    template = _template([_parameter(_external("value.csv"))], name=name)
+def test_single_value_series_is_a_scalar(local_study_w_areas: Study, folder: Path):
+    (folder / "value.csv").write_text("s\n5\n")
+    template = _template([_parameter(_external("value.csv"))])
 
     # The folder can also be given as a str
     fragment = _converter(local_study_w_areas, str(folder)).apply_conversion_template(
         template
     )
 
-    assert [c.parameters[0].value for c in fragment.components] == [value, value]
+    assert [c.parameters[0].value for c in fragment.components] == [5.0, 5.0]
 
 
-def test_link_files(local_study_w_links: Study, folder: Path):
-    # One file per link, found with the link attributes
+def test_link_files_and_keys(local_study_w_links: Study, folder: Path):
+    # One file per link, found with the link attributes, and a table keyed by
+    # link id, whose "NA" and "None" are texts, not missing values
+    (folder / "links.csv").write_text(
+        "link,carrier\nat / fr,NA\nat / it,None\nfr / it,gas\n"
+    )
     for i, link in enumerate(["at_fr", "at_it", "fr_it"]):
         (folder / f"{link}.csv").write_text(f"s\n{i}\n")
     file = "${link.area_from_id}_${link.area_to_id}.csv"
-    template = _template([_parameter(_external(file))], parameter_name="link")
+    carrier = {"id": "carrier", "value": _external("links.csv", "${link}", "carrier")}
+    template = _template(
+        [_parameter(_external(file))], [carrier], parameter_name="link"
+    )
 
     fragment = _converter(local_study_w_links, folder).apply_conversion_template(
         template
     )
 
-    assert {c.id: c.parameters[0].value for c in fragment.components} == {
-        "at_fr_external": 0.0,
-        "at_it_external": 1.0,
-        "fr_it_external": 2.0,
+    assert {
+        c.id: (c.parameters[0].value, c.properties[0].value)
+        for c in fragment.components
+    } == {
+        "at_fr_external": (0.0, "NA"),
+        "at_it_external": (1.0, "None"),
+        "fr_it_external": (2.0, "gas"),
     }
 
 

@@ -159,11 +159,25 @@ class TableCell(ModifiedBaseModel):
 
 class ExternalData(ModifiedBaseModel):
     """A file of the external data folder: a series file (rows are time
-    steps, columns are series), or a keyed table when `cell` is set. Only a .tsv
-    series file has no header."""
+    steps, columns are series), or a keyed table when `cell` is set. A .csv
+    has a header row, a .tsv (series only) has none."""
 
     file: str
     cell: Optional[TableCell] = None
+
+    @model_validator(mode="after")
+    def _check_file(self) -> "ExternalData":
+        # A link id contains " / ", which breaks a file path
+        if "${link}" in self.file:
+            raise ValueError(
+                f"'${{link}}' in the external-data file '{self.file}', use "
+                f"'${{link.area_from_id}}' and '${{link.area_to_id}}'"
+            )
+        if self.cell is not None and not self.file.endswith(".csv"):
+            raise ValueError(
+                f"external-data '{self.file}': a cell is read from a .csv file"
+            )
+        return self
 
 
 class ConversionValue(ModifiedBaseModel):
@@ -350,21 +364,6 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': unknown placeholder "
                     f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
-        # A link id contains " / ", which breaks a file path or a table key
-        for comp in self.components:
-            items: list[Union[ParameterConversionConfig, PropertyConversionConfig]]
-            items = [*comp.parameters, *comp.properties]
-            for item in items:
-                external = item.value.external_data
-                if external is None:
-                    continue
-                key = external.cell.key if external.cell else ""
-                if "${link}" in external.file or "${link}" in key:
-                    raise ValueError(
-                        f"Template '{self.name}', component '{comp.id}': '${{link}}' "
-                        f"in the external-data of '{item.id}', use "
-                        f"'${{link.area_from_id}}' and '${{link.area_to_id}}'"
-                    )
         # GemsPy maps MC year k to column k of the series of a component
         # without scenario group, unlike the legacy scenario builder
         for component in self.components:

@@ -73,21 +73,30 @@ class ModelConversionPreprocessor:
 
     def _read_external(self, file: str, is_table: bool) -> pd.DataFrame:
         """The series file (numbers) or the keyed table (text, first column as
-        index) `file`, read once. Only a .tsv series file has no header."""
+        index) `file`, read once. A .csv has a header row, a .tsv has none."""
         path, sep = self._external_path(file)
         if (path, is_table) in self._external_files:
             return self._external_files[(path, is_table)]
         try:
-            # The header is read as a row: pandas then rejects the rows wider than it
+            # The header is read as a row: pandas then rejects the rows wider than it.
+            # Only an empty cell is missing: "NA" or "None" may be a key or a text
             data = pd.read_csv(
-                path, sep=sep, header=None, dtype=str, skipinitialspace=True
+                path,
+                sep=sep,
+                header=None,
+                dtype=str,
+                skipinitialspace=True,
+                keep_default_na=False,
+                na_values=[""],
             )
-            if is_table or path.suffix == ".csv":
+            if path.suffix == ".csv":
                 header, data = data.iloc[0], data.iloc[1:]
                 if pd.to_numeric(header, errors="coerce").notna().all():
                     raise ValueError("a header row is needed")
                 if header.isna().any() or not header.is_unique:
                     raise ValueError("header names must be non-empty and unique")
+                if data.empty:
+                    raise ValueError("no row after the header")
             if is_table:
                 data = data.set_axis(header, axis=1).set_index(header[0])
                 if not data.index.is_unique:
@@ -316,9 +325,8 @@ class ModelConversionPreprocessor:
             return self.calculate_link_data_values(obj)
         elif type_resource in ["st_storage", "thermal", "renewable"]:
             return self.calculate_cluster_data_values(type_resource, obj)
-        elif type_resource in ["hydro"]:
-            return self.calculate_hydro_data_values(obj)
-        return pd.DataFrame()
+        # The last of parsing.ALLOWED_TYPES, checked at load
+        return self.calculate_hydro_data_values(obj)
 
     @staticmethod
     def _is_max(value_content: ConversionValue) -> bool:
@@ -421,8 +429,7 @@ class ModelConversionPreprocessor:
         )
 
     def check_timeseries_validity(self, value_content: ConversionValue) -> bool:
-        # Only the series of the study are checked
-        if value_content.constant is not None or value_content.external_data:
+        if value_content.constant is not None:
             return True
         if value_content.object_properties.type in [  # type: ignore
             "load",

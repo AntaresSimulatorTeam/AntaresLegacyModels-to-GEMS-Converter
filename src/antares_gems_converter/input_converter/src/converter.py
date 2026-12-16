@@ -429,33 +429,35 @@ class AntaresStudyConverter:
         # A source without legacy SB (inflows before v9.3) gives no entry.
         sources = legacy_sb_sources(comp)
         read = {
-            param_id: read_legacy_sb_entries(self._legacy_sb(), source)
+            param_id: entries
             for param_id, source in sources.items()
+            if (entries := read_legacy_sb_entries(self._legacy_sb(), source))
+            is not None
         }
         drawn = self._drawn(comp, mp)
         if not drawn:
             return None, {}, drawn
-        entries = {
-            legacy_sb_label(sources[param_id]): e
-            for param_id, e in read.items()
-            if param_id in drawn and e is not None
-        }
-        if without_entry := sorted(p for p in drawn if read.get(p) is None):
+        if without_entry := sorted(drawn - read.keys()):
             raise ValueError(
                 f"Template '{template_name}', component '{comp.id}': scenario "
                 f"group '{group}' is not in the user modeler-scenariobuilder.dat, "
                 f"and the legacy scenario builder does not give the series of "
                 f"{without_entry}: define it in the user file"
             )
-        if len({tuple(e) for e in entries.values()}) > 1:
+        by_object = {
+            legacy_sb_label(sources[param_id]): entries
+            for param_id, entries in read.items()
+            if param_id in drawn
+        }
+        if len({tuple(entries) for entries in by_object.values()}) > 1:
             raise ValueError(
                 f"Template '{template_name}', component '{comp.id}': its "
                 f"scenario-dependent parameters read legacy objects with different "
                 f"legacy scenario builder entries, so its scenario group is "
-                f"ambiguous: {entries}"
+                f"ambiguous: {by_object}"
             )
-        label = " and ".join(entries)
-        return group, year_ts(next(iter(entries.values())), label), drawn
+        label = " and ".join(by_object)
+        return group, year_ts(next(iter(by_object.values())), label), drawn
 
     @staticmethod
     def _drawn(
@@ -507,7 +509,7 @@ class AntaresStudyConverter:
                 ComponentParameterSchema(
                     id=param.id,
                     time_dependent=param.time_dependent and is_series,
-                    scenario_dependent=param.id in drawn and is_series,
+                    scenario_dependent=param.id in drawn,
                     value=value,
                 )
             )
