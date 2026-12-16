@@ -31,7 +31,7 @@ class ModelConversionPreprocessor:
     param_id: str
 
     def __init__(self, study: Study, mode: ConversionMode, output_folder: Path):
-        # Numbers computed by an earlier parameter, referenced by an operation.
+        # Numeric values of earlier parameters, referenced by an operation.
         # Per instance: a class-level dict leaked values across conversions.
         self.preprocessed_values: dict[str, float] = {}
         self.study = study
@@ -264,7 +264,11 @@ class ModelConversionPreprocessor:
         self, id: str, value_content: ConversionValue, component_id: str
     ) -> Union[str, float]:
         self.param_id = id
-        if value_content.constant is not None:
-            return value_content.constant
+        constant = value_content.constant
+        if constant is not None:
+            # The constant of a property may be a string
+            if isinstance(constant, (int, float)):
+                self.preprocessed_values[id] = float(constant)
+            return constant
         value_content.check_validity()
         return self.calculate_value(value_content, component_id)
