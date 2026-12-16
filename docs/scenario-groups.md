@@ -39,6 +39,18 @@ flowchart TD
 - **The legacy scenario builder** is read once, when a group first needs it: a user file that defines every group needs none. If it cannot be read when needed, the conversion stops.
 - **Legacy objects with a legacy scenario builder entry** are the thermal and renewable clusters, the load, solar, wind and hydro (ror included) of an area, the links, and the inflows of short-term storages (Antares 9.3+; an older study has no entry for them). Several fields of one object count as one object.
 - **External series** (`external-data`) have no legacy scenario builder entry. A component with a scenario-dependent parameter reading several external series needs its group in the user file, even if it also reads legacy objects with entries: these never apply to external columns. An external file read with several columns, but fewer than the largest series number of the group, raises a `ValueError`.
+- **An external series drawn with a legacy object.** To draw the columns of an external file together with the series of a cluster (or of the load, a link…), put the component's group in the user file with that object's entries. Column *k* of the external file is then read in the same MC years as series *k* of the object, so order the columns accordingly. To get the entries, convert the study once with the built-in template of the object: its group's lines are in the output `modeler-scenariobuilder.dat`. Copy them under your component's group name. For example, for the thermal cluster `base` of area `fr`, with your component in group `fr_base_extra_group`:
+
+  ```
+  # output of the first conversion
+  thermal_fr_base_group, 0 = 3
+  thermal_fr_base_group, 1 = 1
+  # your modeler-scenariobuilder.dat
+  fr_base_extra_group, 0 = 3
+  fr_base_extra_group, 1 = 1
+  ```
+
+  The user file is a copy: if the legacy scenario builder of the study changes, update it.
 - **A single series** (a constant, a `column`, a matrix of one column or a `type: max`) leaves nothing to draw: the parameter is written scenario-independent, even in a component with a group. If no parameter reads several series, the component gets no group, even if the legacy entries are random or partially filled, unless the user file defines it: the group is then kept.
 - **Entries:** an MC year has an entry when the legacy scenario builder gives it a series number; a random year has none. The entries of a legacy object read with a single series are ignored. Components share a group only if they get the same entries, within a template or across templates.
 - **Logs:** one info line per template lists the components whose group comes from the user file.
