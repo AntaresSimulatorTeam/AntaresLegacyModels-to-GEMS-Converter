@@ -147,7 +147,7 @@ def catalog_metric_ids(catalog_ids: set[str]) -> list[str]:
 
 
 # The view configs that mirror the legacy digest (mc-all/grid/digest.txt): every area
-# metric (those that differ from the digest are commented in the file), and the only
+# metric (those that differ from the digest are commented in the area catalog), and the only
 # link metric of the digest.
 DIGEST_VIEW_CONFIG_METRICS = {
     "view_digest_area": catalog_metric_ids({"antares_legacy_area_catalog"}),
