@@ -18,7 +18,8 @@ from tests.antares_historic.utils import (
 
 LOAD_FILES_DIR = Path("tests/antares_historic/data")
 MISC_GEN_TEMPLATE = Path(
-    "src/antares_gems_converter/input_converter/data/model_configuration/misc_gen.yaml"
+    "src/antares_gems_converter/input_converter/data/model_configuration/"
+    "antares_historic/misc_gen.yml"
 )
 TEST_REL_ACCURACY = 1e-6
 TEST_SOLVER = "highs"
@@ -59,7 +60,7 @@ def test_misc_gen_from_external_data(
     template = _misc_gen_template_from_external_data()
     monkeypatch.setattr(
         AntaresStudyConverter,
-        "load_and_check_templates",
+        "check_templates",
         lambda self: {"misc_gen": template},
     )
 

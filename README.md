@@ -48,7 +48,22 @@ lib_paths   = /path/to/antares_legacy_models.yml
 mode        = FULL
 # Optional: folder of the files that templates read with external-data
 external_data_folder = /path/to/external-data
+# Optional: the models to convert, by template name or pattern
+model_list  = area, load, thermal*
 ```
+
+Without `model_list`, the converter converts the Antares historic models:
+
+- **FULL** mode: all of them;
+- **HYBRID** mode: all of them except `area`.
+
+To use your own conversion templates (`*.yml`), add their folder to `[study]`:
+
+```ini
+template_folder = /path/to/my_templates
+```
+
+`model_list` is then required. A template cannot reuse a built-in name: to adapt one, copy it under a new name (e.g. `my_thermal`) and list the copy instead of the original. The model libraries of your templates go in `lib_paths`.
 
 To convert again into the same folder, add `overwrite = true` to `[study]`. **It first deletes the whole `output_path` folder, whatever it contains** (simulation results, other studies...). It is refused if this would delete the source study, a library, the `external_data_folder` or the `modeler-scenariobuilder.dat` given below.
 
@@ -58,14 +73,13 @@ To give your own `modeler-scenariobuilder.dat`, whose scenario groups override t
 modeler_scenario_builder_file = /path/to/modeler-scenariobuilder.dat
 ```
 
-For **HYBRID** mode, also add:
+In **HYBRID** mode, the whole study is copied by default. To copy only what the conversion and the simulation need, add:
 
 ```ini
 [hybrid]
-model_list = thermal, battery
 # Optional, default true; false copies only study.antares, settings/, input/,
 # user/expansion/ and the root .yml files (skips output/, logs/...)
-copy_all   = true
+copy_all = false
 ```
 
 Then run the converter:

@@ -16,24 +16,24 @@ import pytest
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
-
-LIB_PATHS = [
-    "src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml",
-    "src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml",
-]
+from tests.input_converter.conftest import BUILT_IN_TEMPLATES, LIB_PATHS
 
 
-@pytest.mark.parametrize("mode", ["full", "hybrid"])
-def test_default_models_on_study_without_battery(
-    local_study_w_areas: Study, tmp_path: Path, mode: str
+@pytest.mark.parametrize(
+    "mode, not_converted",
+    [("full", {"battery"}), ("hybrid", {"battery", "area"})],
+)
+def test_default_models(
+    local_study_w_areas: Study, tmp_path: Path, mode: str, not_converted: set[str]
 ) -> None:
-    # battery is converted by default, but the study has no battery artefact
     converter = AntaresStudyConverter(
         study_input=local_study_w_areas,
         logger=logging.getLogger(__name__),
         mode=mode,
         output_path=tmp_path / "output" / local_study_w_areas.name,
-        lib_paths=LIB_PATHS,
+        # The library of the Antares legacy models is enough
+        lib_paths=LIB_PATHS[:1],
     )
+    assert set(converter.selected_templates) == set(BUILT_IN_TEMPLATES) - not_converted
     converter.process_all()
     assert converter.output_system_path.is_file()

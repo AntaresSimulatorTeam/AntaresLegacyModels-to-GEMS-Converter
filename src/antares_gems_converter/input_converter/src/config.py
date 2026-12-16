@@ -133,22 +133,6 @@ TEMPLATE_TO_TIMESERIES_FILE_TYPE = {
     "renewable_series": "RENEWABLE_SERIES",
 }
 
-MODEL_NAME_TO_FILE_NAME = {
-    "area": "area.yaml",
-    "battery": "battery.yaml",
-    "link": "link.yaml",
-    "load": "load.yaml",
-    "solar": "solar.yaml",
-    "short-term-storage": "st-storage.yaml",
-    "thermal": "thermal.yaml",
-    "thermal_must_run": "thermal_must_run.yaml",
-    "renewable": "renewable.yaml",
-    "wind": "wind.yaml",
-    "misc_gen": "misc_gen.yaml",
-    "hydro": "hydro.yaml",
-    "ror": "ror.yaml",
-}
-
 MATRIX_TYPES = ["load", "solar", "wind", "misc_gen", "ror"]
 
 # Properties an include or exclude entry can filter on, by entry type

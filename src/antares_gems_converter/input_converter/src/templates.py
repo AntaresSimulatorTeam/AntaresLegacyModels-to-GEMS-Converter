@@ -11,6 +11,7 @@
 # This file is part of the Antares project.
 """Load the conversion templates and list the study objects they are
 instantiated for."""
+import fnmatch
 import logging
 from dataclasses import dataclass, field
 from enum import Enum
@@ -21,7 +22,6 @@ from antares.craft.model.area import Area
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
-    MODEL_NAME_TO_FILE_NAME,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
 )
 from antares_gems_converter.input_converter.src.parsing import (
@@ -33,6 +33,13 @@ from antares_gems_converter.input_converter.src.parsing import (
 )
 
 MODEL_TEMPLATE_FOLDER = Path(__file__).parents[1] / "data" / "model_configuration"
+# The direct equivalents of the Antares objects: converted by default
+DEFAULT_TEMPLATE_FOLDER = MODEL_TEMPLATE_FOLDER / "antares_historic"
+# Each replaces a set of Antares objects that imitates another one (e.g. a
+# battery). Converted only if listed: the default templates convert them too
+ARTEFACT_TEMPLATE_FOLDER = MODEL_TEMPLATE_FOLDER / "modelling_artefacts"
+# Former model names (MODEL_NAME_TO_FILE_NAME keys), to help old configs
+RENAMED_TEMPLATES = {"hydro": "lt_storage", "short-term-storage": "st_storage"}
 
 
 @dataclass(frozen=True)
@@ -68,20 +75,81 @@ class StudyObject:
         return substitutions
 
 
-def load_conversion_template(model: str) -> ConversionTemplate:
-    model_conversion_template_file = (
-        MODEL_TEMPLATE_FOLDER / MODEL_NAME_TO_FILE_NAME[model]
-    )
-    if not model_conversion_template_file.exists():
-        raise FileNotFoundError(
-            f"The model configuration file for {model} has not been found at the location {model_conversion_template_file}"
+def _read_template(path: Path) -> ConversionTemplate:
+    try:
+        with path.open(encoding="utf-8") as file:
+            return parse_conversion_template(file)
+    except Exception as e:
+        raise ValueError(f"Invalid conversion template {path}: {e}") from e
+
+
+def discover_templates(
+    folder: Path, logger: logging.Logger
+) -> dict[str, ConversionTemplate]:
+    """The templates of the *.yml files of `folder` (not its subfolders), by
+    template name. Raise a ValueError naming the file of an invalid template,
+    or the files of two templates with the same name."""
+    if yaml_files := sorted(path.name for path in folder.glob("*.yaml")):
+        logger.warning(
+            f"The files {yaml_files} of {folder} are not read: conversion "
+            f"templates are *.yml files, rename them"
         )
-    with model_conversion_template_file.open() as template:
-        return parse_conversion_template(template)
+    templates: dict[str, ConversionTemplate] = {}
+    files: dict[str, Path] = {}
+    for path in sorted(folder.glob("*.yml")):
+        template = _read_template(path)
+        if template.name in files:
+            raise ValueError(
+                f"The conversion templates {files[template.name]} and {path} "
+                f"have the same name '{template.name}'"
+            )
+        templates[template.name] = template
+        files[template.name] = path
+    return templates
 
 
-def load_conversion_templates(models: list[str]) -> dict[str, ConversionTemplate]:
-    return {model: load_conversion_template(model) for model in models}
+def available_templates(
+    logger: logging.Logger, template_folder: Optional[Path] = None
+) -> dict[str, ConversionTemplate]:
+    """The built-in templates and those of `template_folder`, by template name.
+    A user template cannot have the name of a built-in one."""
+    templates = {
+        **discover_templates(DEFAULT_TEMPLATE_FOLDER, logger),
+        **discover_templates(ARTEFACT_TEMPLATE_FOLDER, logger),
+    }
+    if template_folder is not None:
+        user_templates = discover_templates(template_folder, logger)
+        if not user_templates:
+            logger.warning(
+                f"The template folder {template_folder} has no conversion template"
+            )
+        if clashes := sorted(templates.keys() & user_templates.keys()):
+            raise ValueError(
+                f"The conversion templates {clashes} of {template_folder} have the "
+                f"name of a built-in template: rename them, e.g. "
+                f"'my_{clashes[0]}'"
+            )
+        templates.update(user_templates)
+    return templates
+
+
+def select_templates(
+    templates: Mapping[str, ConversionTemplate], models: Sequence[str]
+) -> dict[str, ConversionTemplate]:
+    """The `templates` that `models` lists, in its order, by name or fnmatch
+    pattern (e.g. thermal*). Raise a ValueError for a model matching none."""
+    selected: dict[str, ConversionTemplate] = {}
+    for model in models:
+        matching = {n: t for n, t in templates.items() if fnmatch.fnmatchcase(n, model)}
+        if not matching:
+            renamed = RENAMED_TEMPLATES.get(model)
+            raise ValueError(
+                f"Unknown model '{model}' to convert"
+                + (f" (renamed '{renamed}')" if renamed else "")
+                + f", expected template names or patterns among {list(templates)}"
+            )
+        selected.update(matching)
+    return selected
 
 
 def _has_properties(

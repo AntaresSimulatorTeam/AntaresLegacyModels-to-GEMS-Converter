@@ -26,10 +26,8 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     read_legacy_sb_entries,
     year_ts,
 )
-from antares_gems_converter.input_converter.src.templates import (
-    StudyObject,
-    load_conversion_template,
-)
+from antares_gems_converter.input_converter.src.templates import StudyObject
+from tests.input_converter.conftest import load_conversion_template
 
 FR = StudyObject(ObjectKind.AREA, area="fr")
 FR_GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
@@ -88,10 +86,10 @@ def test_year_ts():
         ("thermal", FR_GAZ, {"type": "thermal", "area": "fr", "cluster": "gaz"}),
         ("wind", FR, {"type": "wind", "area": "fr"}),
         # Several fields of the same object
-        ("hydro", FR, {"type": "hydro", "area": "fr"}),
+        ("lt_storage", FR, {"type": "hydro", "area": "fr"}),
         ("link", AT_FR, {"type": "link", "link": "at / fr"}),
         (
-            "short-term-storage",
+            "st_storage",
             StudyObject(ObjectKind.ST_STORAGE, "fr", "s"),
             {"type": "st_storage", "area": "fr", "cluster": "s"},
         ),

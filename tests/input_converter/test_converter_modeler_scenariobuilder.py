@@ -18,6 +18,10 @@ import pandas as pd
 import pytest
 from antares.craft.model.area import AreaProperties
 from antares.craft.model.hydro import HydroProperties
+from antares.craft.model.renewable import (
+    RenewableClusterProperties,
+    TimeSeriesInterpretation,
+)
 from antares.craft.model.settings.general import GeneralParametersUpdate
 from antares.craft.model.settings.study_settings import StudySettingsUpdate
 from antares.craft.model.study import Study, create_study_local
@@ -26,10 +30,10 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
-from antares_gems_converter.input_converter.src.templates import (
+from tests.input_converter.conftest import (
+    create_dataframe_from_constant,
     load_conversion_template,
 )
-from tests.input_converter.conftest import create_dataframe_from_constant
 
 LIB_PATHS = [
     "src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml",
@@ -97,11 +101,9 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["wind", "thermal"]
+            fr_wind, model_list=["area", "wind", "thermal"]
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         wind_components = [c for c in system.components if "wind" in c.id]
@@ -145,7 +147,7 @@ class TestConverterScenarioBuilder:
 
         converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
         with pytest.raises(ValueError, match=r"thermal fr / gaz.*MC years \[1\]"):
-            converter.system_and_scenario_groups(converter.load_and_check_templates())
+            converter.system_and_scenario_groups(converter.check_templates())
 
     @pytest.mark.parametrize("scenario", [[2, None, 3], [None] * 3, [1, 1, 1]])
     def test_single_series_is_scenario_independent(self, fr_wind: Study, scenario):
@@ -162,7 +164,7 @@ class TestConverterScenarioBuilder:
 
         converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
         system, groups = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
+            converter.check_templates()
         )
         assert groups == {}
         gaz_components = [c for c in system.components if "gaz" in c.id]
@@ -172,6 +174,43 @@ class TestConverterScenarioBuilder:
         # Its series is written as a time series, scenario-independent
         assert parameters["cluster_max_generation"].time_dependent
         assert not any(p.scenario_dependent for p in parameters.values())
+
+    def test_production_factor_with_several_series(self, fr_wind: Study):
+        # Every series is scaled, and the group comes from the legacy SB
+        fr_wind.update_settings(
+            StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
+        )
+        pv = fr_wind.get_areas()["fr"].create_renewable_cluster(
+            "pv",
+            RenewableClusterProperties(
+                unit_count=3,
+                nominal_capacity=150.0,
+                ts_interpretation=TimeSeriesInterpretation.PRODUCTION_FACTOR,
+            ),
+        )
+        factors = np.linspace([0.0, 0.5], [1.0, 0.8], 8760)
+        pv.set_series(pd.DataFrame(factors))
+        sb = fr_wind.get_scenario_builder()
+        sb.renewable.get_cluster("fr", "pv").set_new_scenario([2, 1, 2])
+        fr_wind.set_scenario_builder(sb)
+
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["renewable_production_factor"]
+        )
+        system, groups = converter.system_and_scenario_groups(
+            converter.check_templates()
+        )
+
+        [component] = [c for c in system.components if c.id == "fr_renewable_pv"]
+        assert component.scenario_group == "renewable_fr_pv_group"
+        assert groups == {"renewable_fr_pv_group": {0: 2, 1: 1, 2: 2}}
+        [power] = [p for p in component.parameters if p.id == "available_power"]
+        assert power.time_dependent and power.scenario_dependent
+        series_folder = converter.output_folder / "input" / "data-series"
+        written = pd.read_csv(
+            series_folder / f"{power.value}.tsv", sep="\t", header=None
+        )
+        assert written.to_numpy() == pytest.approx(450.0 * factors)
 
     # -------------------------------------------------------------------------
     # Case 3 — hybrid mode: legacy SB cleared for converted areas, modeler SB
@@ -208,9 +247,7 @@ class TestConverterScenarioBuilder:
         converter = self._init_converter_from_study(
             fr_wind, model_list=["wind"], mode="hybrid"
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         sb_files = list(converter.output_folder.glob("**/modeler-scenariobuilder.dat"))
@@ -276,10 +313,10 @@ class TestConverterScenarioBuilder:
         sb.link.get_link("at / fr").set_new_scenario([5])
         fr_wind.set_scenario_builder(sb)
 
-        converter = self._init_converter_from_study(fr_wind, model_list=["link"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["area", "link"]
         )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         link_components = [c for c in system.components if "at_fr" in c.id]
@@ -313,11 +350,9 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["short-term-storage"]
+            fr_wind, model_list=["area", "st_storage"]
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         sts_components = [c for c in system.components if "storage_1" in c.id]
@@ -338,7 +373,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["short-term-storage"], mode="hybrid"
+            fr_wind, model_list=["st_storage"], mode="hybrid"
         )
         converter.process_all()
 
@@ -362,10 +397,10 @@ class TestConverterScenarioBuilder:
         sb.hydro.get_area("fr").set_new_scenario([7])
         fr_wind.set_scenario_builder(sb)
 
-        converter = self._init_converter_from_study(fr_wind, model_list=["hydro"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["area", "lt_storage"]
         )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         fr_hydro = [c for c in system.components if c.id == "fr_hydro_storage"]
@@ -405,10 +440,8 @@ class TestConverterScenarioBuilder:
         sb.hydro.get_area("fr").set_new_scenario([7])
         fr_wind.set_scenario_builder(sb)
 
-        converter = self._init_converter_from_study(fr_wind, model_list=["ror"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        converter = self._init_converter_from_study(fr_wind, model_list=["area", "ror"])
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         fr_ror = [c for c in system.components if c.id == "fr_run_of_river"]
@@ -478,7 +511,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["hydro"], mode="hybrid"
+            fr_wind, model_list=["lt_storage"], mode="hybrid"
         )
         converter.process_all()
 
@@ -503,7 +536,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["ror", "hydro"], mode="hybrid"
+            fr_wind, model_list=["ror", "lt_storage"], mode="hybrid"
         )
         converter.process_all()
 
@@ -583,10 +616,8 @@ class TestScenarioBuilderTwoAreas:
         sb.hydro.get_area("ba00").set_new_scenario([1, 2, 1])
         two_area_study.set_scenario_builder(sb)
 
-        converter = self._init_converter(two_area_study, ["hydro"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        converter = self._init_converter(two_area_study, ["area", "lt_storage"])
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -609,10 +640,8 @@ class TestScenarioBuilderTwoAreas:
         sb.hydro.get_area("hr00").set_new_scenario([2, 1, 3])  # years 0→2, 1→1, 2→3
         two_area_study.set_scenario_builder(sb)
 
-        converter = self._init_converter(two_area_study, ["hydro"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        converter = self._init_converter(two_area_study, ["area", "lt_storage"])
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -636,10 +665,8 @@ class TestScenarioBuilderTwoAreas:
         sb.link.get_link("ba00 / hr00").set_new_scenario([1, 1, 1])
         two_area_study.set_scenario_builder(sb)
 
-        converter = self._init_converter(two_area_study, ["link"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        converter = self._init_converter(two_area_study, ["area", "link"])
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -660,10 +687,8 @@ class TestScenarioBuilderTwoAreas:
         sb.link.get_link("ba00 / hr00").set_new_scenario([1, 1, 1])
         two_area_study.set_scenario_builder(sb)
 
-        converter = self._init_converter(two_area_study, ["hydro", "link"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        converter = self._init_converter(two_area_study, ["area", "lt_storage", "link"])
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
         comp = {c.id: c for c in system.components}
 
@@ -688,10 +713,8 @@ class TestScenarioBuilderTwoAreas:
     # -------------------------------------------------------------------------
 
     def test_single_series_writes_no_sb_file(self, two_area_study):
-        converter = self._init_converter(two_area_study, ["hydro", "link"])
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        converter = self._init_converter(two_area_study, ["area", "lt_storage", "link"])
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
 
         assert system.components, "Expected hydro and link components"
@@ -724,7 +747,7 @@ class TestScenarioGroupRules:
             study_input=study,
             logger=Logger(__name__, study.path),
             lib_paths=LIB_PATHS,
-            models_to_convert=["wind", "thermal"],
+            models_to_convert=["area", "wind", "thermal"],
             output_path=study.path.parent / "converter_output" / study.path.name,
             modeler_scenario_builder_file=sb_file,
         )
@@ -1048,7 +1071,7 @@ class TestScenarioGroupRules:
         study = create_study_local("v92", "9.2", tmp_path.absolute())
         storage = study.create_area("fr").create_st_storage("storage_1")
         storage.set_storage_inflows(pd.DataFrame(np.ones((8760, 4)) * np.arange(1, 5)))
-        templates = {"short-term-storage": self._template("short-term-storage")}
+        templates = {"st_storage": self._template("st_storage")}
         with pytest.raises(
             ValueError,
             match="'st_storage_fr_storage_1_group' is not in the user.*user file",

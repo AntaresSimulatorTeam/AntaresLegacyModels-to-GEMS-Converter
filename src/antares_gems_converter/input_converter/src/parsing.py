@@ -15,7 +15,7 @@ import re
 from dataclasses import fields as dataclass_fields
 from enum import StrEnum
 from pathlib import Path
-from typing import Mapping, Optional, TextIO, Union
+from typing import Annotated, Mapping, Optional, TextIO, Union
 
 import pandas as pd
 from gems_craft.model.parsing import LibrarySchema, parse_yaml_library
@@ -75,22 +75,30 @@ class ObjectSelector(ObjectProperties):
     filter: Optional[dict[str, Union[bool, float, str]]] = None
 
 
+Operand = Union[float, str, ObjectProperties]
+Operands = Annotated[list[Operand], Field(min_length=1)]
+
+
 class Operation(ModifiedBaseModel):
-    """`multiply_by` / `divide_by`: a constant, the id of another parameter, or
-    a scalar read from the study (resolved by the preprocessor)."""
+    """`multiply_by` / `divide_by`: an operand or a list of operands, applied
+    in turn. An operand is a constant, the id of another parameter, or a scalar
+    read from the study (resolved by the preprocessor)."""
 
     type: Optional[str] = None
-    multiply_by: Optional[Union[float, str, ObjectProperties]] = None
-    divide_by: Optional[Union[float, str, ObjectProperties]] = None
+    multiply_by: Optional[Union[Operand, Operands]] = None
+    divide_by: Optional[Union[Operand, Operands]] = None
 
     @property
-    def operand(self) -> Optional[Union[float, str, ObjectProperties]]:
-        return self.multiply_by if self.multiply_by is not None else self.divide_by
+    def operands(self) -> list[Operand]:
+        operand = self.multiply_by if self.multiply_by is not None else self.divide_by
+        if operand is None:
+            return []
+        return operand if isinstance(operand, list) else [operand]
 
-    def with_operand(self, value: float) -> "Operation":
-        """This operation, its operand replaced by `value`."""
+    def with_operands(self, values: list[Operand]) -> "Operation":
+        """This operation, its operands replaced by `values`."""
         field = "multiply_by" if self.multiply_by is not None else "divide_by"
-        return self.model_copy(update={field: value})
+        return self.model_copy(update={field: values})
 
     def execute(
         self,
@@ -104,24 +112,26 @@ class Operation(ModifiedBaseModel):
             return float(max(initial_value))  # type: ignore
 
         multiply = self.multiply_by is not None
-        operand = self.operand
-        if operand is None:
+        if not self.operands:
             raise ValueError(
                 "Operation must have at least one of 'multiply_by', 'divide_by', or 'type'"
             )
-        if isinstance(operand, ObjectProperties):
-            raise ValueError(f"Operand {operand} must be read from the study first")
-        if isinstance(operand, str):
-            # The id of another parameter, whose value is in preprocessed_values
-            if (
-                not isinstance(preprocessed_values, dict)
-                or operand not in preprocessed_values
-            ):
-                raise ValueError(
-                    f"Missing value for key '{operand}' in preprocessed_values"
-                )
-            operand = preprocessed_values[operand]
-        return initial_value * operand if multiply else initial_value / operand
+        result = initial_value
+        for operand in self.operands:
+            if isinstance(operand, ObjectProperties):
+                raise ValueError(f"Operand {operand} must be read from the study first")
+            if isinstance(operand, str):
+                # The id of another parameter, whose value is in preprocessed_values
+                if (
+                    not isinstance(preprocessed_values, dict)
+                    or operand not in preprocessed_values
+                ):
+                    raise ValueError(
+                        f"Missing value for key '{operand}' in preprocessed_values"
+                    )
+                operand = preprocessed_values[operand]
+            result = result * operand if multiply else result / operand
+        return result
 
 
 ALLOWED_TYPES: list = [
@@ -310,6 +320,11 @@ class ConversionTemplate(TemplateBody):
             raise ValueError(
                 f"Template '{self.name}' must have exactly one template "
                 f"parameter, got {len(self.template_parameters)}"
+            )
+        if not re.fullmatch(r"[^.]+\.[^.]+", self.model):
+            raise ValueError(
+                f"Template '{self.name}': model must be "
+                f"'<library id>.<model id>', got '{self.model}'"
             )
         parameter = self.parameter
         if parameter.name not in (ObjectKind.AREA, ObjectKind.LINK):
