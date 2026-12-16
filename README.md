@@ -49,6 +49,12 @@ mode          = FULL
 external_data_folder = /path/to/external-data
 ```
 
+To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add to `[study]`:
+
+```ini
+modeler_scenario_builder_file = /path/to/modeler-scenariobuilder.dat
+```
+
 For **HYBRID** mode, also add:
 
 ```ini
@@ -63,6 +69,10 @@ antares-to-gems --conf path/to/config.ini --logging path/to/output.log
 ```
 
 The `--conf` and `--logging` arguments are optional — they default to `data/config.ini` and `data/logging.log` respectively.
+
+## Documentation
+
+- [Scenario groups](docs/scenario-groups.md): how the converter gives each GEMS component its scenario group, from the legacy scenario builder or from your own `modeler-scenariobuilder.dat`.
 
 ## Related projects
 

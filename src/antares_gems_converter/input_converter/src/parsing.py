@@ -359,6 +359,16 @@ class ConversionTemplate(TemplateBody):
                         f"in the external-data of '{item.id}', use "
                         f"'${{link}}.area_from_id' and '${{link}}.area_to_id'"
                     )
+        # GemsPy maps MC year k to column k of the series of a component
+        # without scenario group, unlike the legacy scenario builder
+        for component in self.components:
+            dependent = [p.id for p in component.parameters if p.scenario_dependent]
+            if dependent and component.scenario_group is None:
+                raise ValueError(
+                    f"Template '{self.name}', component '{component.id}': "
+                    f"scenario-dependent parameters {dependent} need a "
+                    f"scenario-group"
+                )
         # `include:` with its entries commented out would convert every object
         if "include" in parameter.model_fields_set and not parameter.include:
             raise ValueError(

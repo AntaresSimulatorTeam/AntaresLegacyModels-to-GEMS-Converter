@@ -158,6 +158,14 @@ def main() -> None:
             if raw_external_data_folder
             else None
         )
+        # Optional: the user's modeler-scenariobuilder.dat, whose groups
+        # override those inferred from the legacy scenario builder
+        raw_sb_file = config_parser.get(
+            "study", "modeler_scenario_builder_file", fallback=""
+        ).strip()
+        modeler_scenario_builder_file = (
+            PathType(exists=True, file_ok=True)(raw_sb_file) if raw_sb_file else None
+        )
     except ArgumentTypeError as e:
         sys.exit(f"Aborting: Invalid path in configuration file: {e}")
     except NoOptionError as e:
@@ -191,6 +199,7 @@ def main() -> None:
         lib_paths=lib_paths,
         models_to_convert=models_to_convert,
         external_data_folder=external_data_folder,
+        modeler_scenario_builder_file=modeler_scenario_builder_file,
     )
     converter.process_all()
 

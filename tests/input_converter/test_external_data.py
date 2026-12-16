@@ -74,13 +74,18 @@ def _external(file: str, key: Optional[str] = None, field: Optional[str] = None)
     return {"external-data": external}
 
 
-def _converter(study: Study, external_data_folder: Optional[Union[Path, str]]):
+def _converter(
+    study: Study,
+    external_data_folder: Optional[Union[Path, str]],
+    sb_file: Optional[Path] = None,
+):
     return AntaresStudyConverter(
         study_input=study,
         logger=Logger(__name__, study.path),
         models_to_convert=[],
         output_folder=study.path.parent / "converter_output",
         external_data_folder=external_data_folder,
+        modeler_scenario_builder_file=sb_file,
     )
 
 
@@ -263,7 +268,9 @@ def test_malformed_series_file(
     local_study_w_areas: Study, folder: Path, file, content, match
 ):
     (folder / file).write_text(content)
-    template = _template([_parameter(_external(file), scenario_dependent=True)])
+    template = _template(
+        [_parameter(_external(file), scenario_dependent=True)], scenario_group="g"
+    )
 
     with pytest.raises(ValueError, match=match):
         _converter(local_study_w_areas, folder).apply_conversion_template(template)
@@ -306,15 +313,20 @@ def test_series_column_and_operation(local_study_w_areas: Study, folder: Path):
 def test_scenario_dependent_series(
     local_study_w_areas: Study, folder: Path, time_dependent, data
 ):
-    # Several columns: one series per scenario, written as a matrix
+    # Several columns: one series per scenario, written as a matrix. No legacy
+    # object is read: the scenario group comes from the user file
     _write_csv_series(folder / "series.csv", data)
     template = _template(
-        [_parameter(_external("series.csv"), time_dependent, scenario_dependent=True)]
+        [_parameter(_external("series.csv"), time_dependent, scenario_dependent=True)],
+        scenario_group="g",
     )
-    converter = _converter(local_study_w_areas, folder)
+    sb_file = folder.parent / "user.dat"
+    sb_file.write_text("g, 0 = 3")
+    converter = _converter(local_study_w_areas, folder, sb_file)
 
     fragment = converter.apply_conversion_template(template)
 
+    assert fragment.components[0].scenario_group == "g"
     parameter = fragment.components[0].parameters[0]
     assert (parameter.time_dependent, parameter.scenario_dependent) == (
         time_dependent,
@@ -350,11 +362,15 @@ def _load_and_external(file: str) -> list[dict]:
     ]
 
 
-@pytest.mark.parametrize("columns, valid", [(3, True), (2, False)])
+@pytest.mark.parametrize(
+    "columns, user_group, valid",
+    [(3, False, True), (2, False, False), (2, True, False)],
+)
 def test_scenario_group_columns(
-    local_study_w_areas: Study, folder: Path, columns, valid
+    local_study_w_areas: Study, folder: Path, columns, user_group, valid
 ):
-    # The external columns are drawn with the legacy SB series numbers of the load
+    # The external columns are drawn with the series numbers of the group: the
+    # legacy SB entries of the load, or the user file
     _three_mc_years_with_load_sb(local_study_w_areas, [3, 1, 2])
     data = np.random.default_rng(0).random((8760, columns))
     _write_csv_series(folder / "series.csv", data)
@@ -363,32 +379,22 @@ def test_scenario_group_columns(
         name="load",
         scenario_group="load_${area}_group",
     )
-    converter = _converter(local_study_w_areas, folder)
-    legacy_sb = local_study_w_areas.get_scenario_builder()
+    sb_file = None
+    if user_group:
+        sb_file = folder.parent / "user.dat"
+        sb_file.write_text("\n".join(f"load_fr_group, {y} = 3" for y in range(3)))
+    converter = _converter(local_study_w_areas, folder, sb_file)
 
     if not valid:
         with pytest.raises(ValueError, match="2 columns, 3 needed"):
-            converter.apply_conversion_template(template, legacy_sb)
+            converter.apply_conversion_template(template)
         return
-    fragment = converter.apply_conversion_template(template, legacy_sb)
+    fragment = converter.apply_conversion_template(template)
 
     component = fragment.components[0]
     assert component.scenario_group == "load_fr_group"
     assert fragment.group_data["load_fr_group"] == {0: 3, 1: 1, 2: 2}
     assert component.parameters[1].scenario_dependent
-
-
-def test_no_scenario_group_needs_a_column_per_mc_year(
-    local_study_w_areas: Study, folder: Path
-):
-    local_study_w_areas.update_settings(
-        StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
-    )
-    _write_csv_series(folder / "series.csv", [[1, 2]])
-    template = _template([_parameter(_external("series.csv"), False, True)])
-
-    with pytest.raises(ValueError, match="2 columns, 3 needed"):
-        _converter(local_study_w_areas, folder).apply_conversion_template(template)
 
 
 def test_single_value_series_is_a_scalar(local_study_w_areas: Study, folder: Path):
