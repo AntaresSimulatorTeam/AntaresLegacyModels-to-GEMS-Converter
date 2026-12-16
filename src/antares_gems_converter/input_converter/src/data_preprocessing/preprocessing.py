@@ -134,7 +134,8 @@ class ModelConversionPreprocessor:
         )
         value = self._read_external_cell(obj.external_data, as_number)
         if obj.operation is not None:
-            value = float(obj.operation.execute(float(value), self.preprocessed_values))
+            operation = self._resolved(obj.operation)
+            value = float(operation.execute(float(value), self.preprocessed_values))
         if isinstance(value, float):
             self.preprocessed_values[self.param_id] = value
         return value
@@ -343,10 +344,20 @@ class ModelConversionPreprocessor:
             return self.calculate_hydro_data_values(obj)
         return pd.DataFrame()
 
+    @staticmethod
+    def _is_max(value_content: ConversionValue) -> bool:
+        """Whether the value is the maximum of a series or a matrix: a scalar."""
+        operation = value_content.operation
+        return operation is not None and operation.type == "max"
+
     def num_series(self, value_content: ConversionValue) -> int:
         """Number of time series (columns) that `value_content` reads: 1 for a
-        constant, a scalar or a single column."""
-        if value_content.constant is not None or value_content.column is not None:
+        constant, a scalar, a single column or a maximum."""
+        if (
+            value_content.constant is not None
+            or value_content.column is not None
+            or self._is_max(value_content)
+        ):
             return 1
         data = self._raw_value(value_content)
         return data.shape[1] if isinstance(data, pd.DataFrame) else 1
@@ -376,7 +387,8 @@ class ModelConversionPreprocessor:
         # A single series: the column read, or the only column of the matrix
         if obj.column is not None or data.shape[1] == 1:
             series = data.iloc[:, obj.column or 0]
-        if external is not None:
+        # The maximum of a file of any shape is a scalar
+        if external is not None and not self._is_max(obj):
             self._check_external_shape(
                 external.file, series, time_dependent, scenario_dependent
             )

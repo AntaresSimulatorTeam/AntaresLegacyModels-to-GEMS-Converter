@@ -19,6 +19,8 @@ import pytest
 from antares.craft.model.settings.general import GeneralParametersUpdate
 from antares.craft.model.settings.study_settings import StudySettingsUpdate
 from antares.craft.model.study import Study
+from gems_craft.study.resolve_components import build_data_base
+from gems_craft.study.scenario_builder import ScenarioBuilder
 
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
@@ -78,14 +80,16 @@ def _converter(
     study: Study,
     external_data_folder: Optional[Union[Path, str]],
     sb_file: Optional[Path] = None,
+    **kwargs,
 ):
     return AntaresStudyConverter(
         study_input=study,
         logger=Logger(__name__, study.path),
         models_to_convert=[],
-        output_folder=study.path.parent / "converter_output",
+        output_path=study.path.parent / "converter_output",
         external_data_folder=external_data_folder,
         modeler_scenario_builder_file=sb_file,
+        **kwargs,
     )
 
 
@@ -127,8 +131,18 @@ def folder(tmp_path: Path) -> Path:
         pytest.param(
             [_parameter({**_external("a.csv", "k", "f"), "column": 0})],
             [],
-            "column does not apply",
+            "do not apply to an external-data cell",
             id="column with a cell",
+        ),
+        pytest.param(
+            [
+                _parameter(
+                    {**_external("a.csv", "k", "f"), "operation": {"type": "max"}}
+                )
+            ],
+            [],
+            "do not apply to an external-data cell",
+            id="max of a cell",
         ),
         pytest.param(
             [_parameter({**_external("a.csv"), "column": -1})],
@@ -173,17 +187,14 @@ def _error(
     value,
     match,
     time_dependent=True,
-    scenario_dependent=False,
     has_folder=True,
     id=None,
 ):
-    return pytest.param(
-        value, time_dependent, scenario_dependent, has_folder, match, id=id
-    )
+    return pytest.param(value, time_dependent, has_folder, match, id=id)
 
 
 @pytest.mark.parametrize(
-    "value, time_dependent, scenario_dependent, has_folder, match",
+    "value, time_dependent, has_folder, match",
     [
         _error(
             _external("a.csv"),
@@ -221,7 +232,6 @@ def test_conversion_errors(
     folder: Path,
     value,
     time_dependent,
-    scenario_dependent,
     has_folder,
     match,
 ):
@@ -233,7 +243,7 @@ def test_conversion_errors(
     (folder / "t.csv").write_text(TABLE)
     (folder / "empty.csv").write_text("area,cost\nfr,\n")
     (folder / "duplicates.csv").write_text("area,cost\nfr,1\nfr,2\n")
-    template = _template([_parameter(value, time_dependent, scenario_dependent)])
+    template = _template([_parameter(value, time_dependent)])
     converter = _converter(local_study_w_areas, folder if has_folder else None)
 
     with pytest.raises(ValueError, match=match):
@@ -337,90 +347,220 @@ def test_scenario_dependent_series(
     )
 
 
-def _three_mc_years_with_load_sb(study: Study, load_sb: list[int | None]) -> None:
-    """3 MC years; each area has 3 load series and the legacy SB `load_sb`."""
+def _three_mc_years_with_load_sb(
+    study: Study, load_sb: list[int], load_series: int = 3
+) -> None:
+    """3 MC years; each area has `load_series` load series and the legacy SB
+    `load_sb`."""
     study.update_settings(
         StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
     )
+    load = pd.DataFrame(np.random.default_rng(1).random((8760, load_series)))
     sb = study.get_scenario_builder()
     for area in AREAS:
-        study.get_areas()[area].set_load(pd.DataFrame(np.ones((8760, 3))))
+        study.get_areas()[area].set_load(load)
         sb.load.get_area(area).set_new_scenario(load_sb)
     study.set_scenario_builder(sb)
 
 
-def _load_and_external(file: str) -> list[dict]:
-    """A legacy load parameter and an external series, in one component."""
-    return [
-        _parameter(
-            {"object-properties": {"type": "load", "area": "${area}"}},
-            True,
-            True,
-            id="legacy",
-        ),
-        _parameter(_external(file), True, True, id="external"),
-    ]
-
-
-@pytest.mark.parametrize(
-    "columns, user_group, valid",
-    [(3, False, True), (2, False, False), (2, True, False)],
-)
-def test_scenario_group_columns(
-    local_study_w_areas: Study, folder: Path, columns, user_group, valid
-):
-    # The external columns are drawn with the series numbers of the group: the
-    # legacy SB entries of the load, or the user file
-    _three_mc_years_with_load_sb(local_study_w_areas, [3, 1, 2])
-    data = np.random.default_rng(0).random((8760, columns))
-    _write_csv_series(folder / "series.csv", data)
-    template = _template(
-        _load_and_external("series.csv"),
+def _template_with_load_and_other(value: dict) -> ConversionTemplate:
+    """A template whose component has two scenario-dependent parameters: `load`,
+    the load of the study, and `other`, which reads `value`."""
+    load = {"object-properties": {"type": "load", "area": "${area}"}}
+    return _template(
+        [
+            _parameter(load, True, True, id="load"),
+            _parameter(value, True, True, id="other"),
+        ],
         name="load",
         scenario_group="load_${area}_group",
     )
-    sb_file = None
-    if user_group:
-        sb_file = folder.parent / "user.dat"
-        sb_file.write_text("\n".join(f"load_fr_group, {y} = 3" for y in range(3)))
-    converter = _converter(local_study_w_areas, folder, sb_file)
 
-    if not valid:
-        with pytest.raises(ValueError, match="2 columns, 3 needed"):
-            converter.apply_conversion_template(template)
-        return
+
+def test_too_few_external_columns(local_study_w_areas: Study, folder: Path):
+    # The group of the user file reads series 3
+    _write_csv_series(folder / "series.csv", np.random.default_rng(0).random((8760, 2)))
+    template = _template(
+        [_parameter(_external("series.csv"), True, True)], scenario_group="g"
+    )
+    sb_file = folder.parent / "user.dat"
+    sb_file.write_text("g, 0 = 3")
+
+    with pytest.raises(ValueError, match="2 columns, 3 needed"):
+        _converter(local_study_w_areas, folder, sb_file).apply_conversion_template(
+            template
+        )
+
+
+@pytest.mark.parametrize("columns, column", [(1, None), (2, 1)])
+def test_single_external_series_in_a_group(
+    local_study_w_areas: Study, folder: Path, columns, column
+):
+    # The load is drawn among 3 series, the external parameter reads only one:
+    # it does not depend on the scenario, and needs no 3 columns
+    _three_mc_years_with_load_sb(local_study_w_areas, [3, 1, 2])
+    data = np.random.default_rng(0).random((8760, columns))
+    _write_csv_series(folder / "series.csv", data)
+    template = _template_with_load_and_other(
+        {**_external("series.csv"), "column": column}
+    )
+    converter = _converter(local_study_w_areas, folder)
+
     fragment = converter.apply_conversion_template(template)
 
+    assert fragment.group_data["load_fr_group"] == {0: 3, 1: 1, 2: 2}
     component = fragment.components[0]
     assert component.scenario_group == "load_fr_group"
-    assert fragment.group_data["load_fr_group"] == {0: 3, 1: 1, 2: 2}
-    assert component.parameters[1].scenario_dependent
+    load, external = component.parameters
+    assert load.scenario_dependent
+    assert external.time_dependent and not external.scenario_dependent
+    written = _written(converter, "other_fr_external")
+    assert written.to_numpy() == pytest.approx(data[:, [column or 0]])
 
 
-def test_single_value_series_is_a_scalar(local_study_w_areas: Study, folder: Path):
+MISC_GEN = {"object-properties": {"type": "misc_gen", "area": "${area}"}}
+
+
+@pytest.mark.parametrize(
+    "load_series, value",
+    [(1, _external("series.csv")), (3, _external("series.csv")), (3, MISC_GEN)],
+    ids=["single load series", "several load series", "misc gen"],
+)
+def test_series_without_legacy_sb_need_a_user_group(
+    local_study_w_areas: Study, folder: Path, load_series, value
+):
+    # The legacy SB entries of the load never draw the series of `value`, which
+    # have none
+    _three_mc_years_with_load_sb(local_study_w_areas, [1, 1, 1], load_series)
+    data = np.random.default_rng(0).random((8760, 8))
+    _write_csv_series(folder / "series.csv", data)
+    for area in AREAS:
+        local_study_w_areas.get_areas()[area].set_misc_gen(pd.DataFrame(data))
+    template = _template_with_load_and_other(value)
+
+    with pytest.raises(ValueError, match=r"\['other'\]: define it in the user file"):
+        _converter(local_study_w_areas, folder).apply_conversion_template(template)
+
+    sb_file = folder.parent / "user.dat"
+    sb_file.write_text(
+        "\n".join(f"load_{a}_group, {y} = {y + 1}" for a in AREAS for y in range(3))
+    )
+    converter = _converter(local_study_w_areas, folder, sb_file)
+    for component in converter.apply_conversion_template(template).components:
+        load, other = component.parameters
+        assert load.scenario_dependent == (load_series > 1)
+        assert other.scenario_dependent
+
+
+def test_gemspy_reads_the_external_columns_of_the_group(
+    local_study_w_areas: Study, folder: Path
+):
+    _three_mc_years_with_load_sb(local_study_w_areas, [1, 1, 1])
+    data = np.random.default_rng(0).random((8760, 3))
+    _write_csv_series(folder / "series.csv", data)
+    series = _external("series.csv")
+    template = _template(
+        [
+            _parameter(series, True, True, id="several"),
+            _parameter({**series, "column": 1}, True, True, id="single"),
+        ],
+        scenario_group="g",
+    )
+    sb_file = folder.parent / "user.dat"
+    sb_file.write_text("g, 0 = 3\ng, 1 = 1\ng, 2 = 2")
+    converter = _converter(local_study_w_areas, folder, sb_file)
+
+    system, _ = converter.system_and_scenario_groups({"external": template})
+
+    database = build_data_base(
+        system,
+        converter.output_folder / "input" / SERIES_FOLDER,
+        ScenarioBuilder.load(sb_file),
+    )
+    hours, years = [0, 8759], [0, 1, 2]
+    several = database.get_values("fr_external", "several", hours, years)
+    assert several == pytest.approx(data[hours][:, [2, 0, 1]])
+    single = database.get_values("fr_external", "single", hours, years)
+    assert single == pytest.approx(data[hours][:, [1, 1, 1]])
+
+
+def test_overwrite_keeps_external_data(local_study_w_areas: Study):
+    folder = local_study_w_areas.path.parent / "converter_output" / "external"
+    folder.mkdir(parents=True)
     (folder / "value.csv").write_text("s\n5\n")
-    template = _template([_parameter(_external("value.csv"))])
+
+    with pytest.raises(ValueError, match="cannot be overwritten"):
+        _converter(local_study_w_areas, folder, overwrite=True)
+
+    assert (folder / "value.csv").read_text() == "s\n5\n"
+
+
+def test_max_of_external_series(local_study_w_areas: Study, folder: Path):
+    # A maximum is a scalar, whatever the shape of the file: no group
+    data = np.random.default_rng(0).random((8760, 3))
+    _write_csv_series(folder / "series.csv", data)
+    value = {**_external("series.csv"), "operation": {"type": "max"}}
+    template = _template(
+        [_parameter(value), _parameter(value, True, True, id="q")], scenario_group="g"
+    )
+
+    fragment = _converter(local_study_w_areas, folder).apply_conversion_template(
+        template
+    )
+
+    for component in fragment.components:
+        assert component.scenario_group is None
+        assert [p.value for p in component.parameters] == pytest.approx(
+            [data.max()] * 2
+        )
+
+
+# A null external load is not skipped, unlike a load of the study
+@pytest.mark.parametrize("name, value", [("external", 5.0), ("load", 0.0)])
+def test_single_value_series_is_a_scalar(
+    local_study_w_areas: Study, folder: Path, name, value
+):
+    (folder / "value.csv").write_text(f"s\n{value}\n")
+    template = _template([_parameter(_external("value.csv"))], name=name)
 
     # The folder can also be given as a str
     fragment = _converter(local_study_w_areas, str(folder)).apply_conversion_template(
         template
     )
 
-    assert [c.parameters[0].value for c in fragment.components] == [5.0, 5.0]
+    assert [c.parameters[0].value for c in fragment.components] == [value, value]
+
+
+def test_link_files(local_study_w_links: Study, folder: Path):
+    # One file per link, found with the link attributes
+    for i, link in enumerate(["at_fr", "at_it", "fr_it"]):
+        (folder / f"{link}.csv").write_text(f"s\n{i}\n")
+    file = "${link.area_from_id}_${link.area_to_id}.csv"
+    template = _template([_parameter(_external(file))], parameter_name="link")
+
+    fragment = _converter(local_study_w_links, folder).apply_conversion_template(
+        template
+    )
+
+    assert {c.id: c.parameters[0].value for c in fragment.components} == {
+        "at_fr_external": 0.0,
+        "at_it_external": 1.0,
+        "fr_it_external": 2.0,
+    }
 
 
 def test_table_cells(local_study_w_areas: Study, folder: Path):
     (folder / "table.csv").write_text(TABLE)
+    cost = _external("table.csv", "${area}", "cost")
+    # A scalar of the study: 0.5
+    unsupplied = {"type": "area", "area": "${area}", "field": "energy_cost_unsupplied"}
     template = _template(
-        [_parameter(_external("table.csv", "${area}", "cost"))],
+        [_parameter({**cost, "operation": {"multiply-by": unsupplied}})],
         [
             {"id": "carrier", "value": _external("table.csv", "${area}", "carrier")},
             {
                 "id": "double_cost",
-                "value": {
-                    **_external("table.csv", "${area}", "cost"),
-                    "operation": {"multiply-by": 2},
-                },
+                "value": {**cost, "operation": {"multiply-by": 2}},
             },
         ],
     )
@@ -432,7 +572,7 @@ def test_table_cells(local_study_w_areas: Study, folder: Path):
     assert [
         (c.parameters[0].value, [p.value for p in c.properties])
         for c in fragment.components
-    ] == [(10.0, ["electricity", "20.0"]), (20.0, ["gas", "40.0"])]
+    ] == [(5.0, ["electricity", "20.0"]), (10.0, ["gas", "40.0"])]
 
 
 def test_divide_by_cell(local_study_w_areas: Study, folder: Path):
@@ -454,6 +594,28 @@ def test_divide_by_cell(local_study_w_areas: Study, folder: Path):
     for area, cost in zip(AREAS, [10, 20]):
         written = _written(converter, f"p_{area}_external")
         assert written[0].to_numpy() == pytest.approx(np.arange(8760.0) / cost)
+
+
+def test_operand_not_kept_between_components(local_study_w_areas: Study, folder: Path):
+    # cost is a scalar in the first component and a series in the second, which
+    # must not use the first one's
+    (folder / "table.csv").write_text(TABLE)
+    _write_csv_series(folder / "series.csv", np.arange(8760.0))
+    series = _external("series.csv")
+    [first] = _template(
+        [_parameter(_external("table.csv", "${area}", "cost"), id="cost")]
+    ).components
+    template = _template(
+        [
+            _parameter(series, True, id="cost"),
+            _parameter({**series, "operation": {"divide-by": "cost"}}, True),
+        ]
+    )
+    first.id = "${area}_first"
+    template.components.insert(0, first)
+
+    with pytest.raises(ValueError, match="Missing value for key 'cost'"):
+        _converter(local_study_w_areas, folder).apply_conversion_template(template)
 
 
 def test_external_file_read_once(

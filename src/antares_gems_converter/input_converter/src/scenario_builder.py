@@ -38,21 +38,19 @@ def has_legacy_sb_entry(source: ObjectProperties) -> bool:
     return source.type in LEGACY_SB_ATTRS and (field is None or source.field == field)
 
 
-def legacy_sb_sources(component: ComponentConversionConfig) -> list[ObjectProperties]:
-    """Return the legacy objects with a legacy SB entry that the
-    scenario-dependent parameters of `component` read, each once."""
-    sources: dict[tuple, ObjectProperties] = {}
-    for parameter in component.parameters:
-        source = parameter.value.object_properties
-        if (
-            parameter.scenario_dependent
-            and source is not None
-            and has_legacy_sb_entry(source)
-        ):
-            # Several fields of one object share its entry
-            key = (source.type, source.area, source.cluster, source.link)
-            sources.setdefault(key, source)
-    return list(sources.values())
+def legacy_sb_sources(
+    component: ComponentConversionConfig,
+) -> dict[str, ObjectProperties]:
+    """Return {parameter id: the legacy object it reads} for the
+    scenario-dependent parameters of `component` that read an object with a
+    legacy SB entry."""
+    return {
+        parameter.id: source
+        for parameter in component.parameters
+        if parameter.scenario_dependent
+        and (source := parameter.value.object_properties) is not None
+        and has_legacy_sb_entry(source)
+    }
 
 
 def legacy_sb_label(source: ObjectProperties) -> str:
@@ -96,15 +94,15 @@ def read_legacy_sb_entries(
     return sb_matrix.get_scenario()
 
 
-def year_ts(entries: list[int | None], label: str, num_series: int) -> dict[int, int]:
+def year_ts(entries: list[int | None], label: str) -> dict[int, int]:
     """Return {year_index: ts_index} from `entries`, the legacy SB entries of
-    `label`, an object with `num_series` series (more than one). Raise a
+    `label`, an object with several series. Raise a
     ValueError if some MC years have no entry: GemsPy cannot reproduce the
     random draw of Antares."""
     if all(ts is None for ts in entries):
         raise ValueError(
             f"Legacy scenario builder of {label} has no entry while it has "
-            f"{num_series} time series: Antares draws them at random, which "
+            "several time series: Antares draws them at random, which "
             "GEMS cannot reproduce. Set all MC years."
         )
     if missing := [year for year, ts in enumerate(entries) if ts is None]:
@@ -136,8 +134,9 @@ def user_group_years(
     """Return {scenario group: {MC year: series}} for the lines of `sb_file`, a
     modeler-scenariobuilder.dat: `<group>, <MC year> = <series>` per line,
     blank lines and `#` comments aside. Raise a ValueError for a malformed
-    line (the MC year and the series must be integers), an MC year out of
-    the `nb_years` of the study, or an MC year a group already has."""
+    line (the MC year and the series must be integers), a series below 1, an
+    MC year out of the `nb_years` of the study, or an MC year a group already
+    has."""
     group_years: dict[str, dict[int, int]] = {}
     first_line: dict[tuple[str, int], int] = {}
     for number, line in enumerate(sb_lines, start=1):
@@ -156,6 +155,12 @@ def user_group_years(
                 f"{sb_file}, line {number}: expected '<group>, <MC year> = "
                 f"<series>' with integer MC year and series, got '{line}'"
             ) from None
+        # GemsPy would read series 0 as the last column
+        if ts < 1:
+            raise ValueError(
+                f"{sb_file}, line {number}: series {ts} of group '{group}', series "
+                f"are numbered from 1"
+            )
         if not 0 <= year < nb_years:
             raise ValueError(
                 f"{sb_file}, line {number}: MC year {year} of group '{group}' is "

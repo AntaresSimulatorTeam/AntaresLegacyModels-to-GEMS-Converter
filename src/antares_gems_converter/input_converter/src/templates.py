@@ -54,14 +54,10 @@ class StudyObject:
         """{placeholder: value} to instantiate a template for this object."""
         if self.kind == ObjectKind.LINK:
             assert self.link and self.area_from and self.area_to
-            # The attributes of parsing.LINK_ATTRIBUTES, a following "." dropped:
-            # "${link}.area_from_id._node" -> "<area from>_node"
             return {
-                "${link}.area_from_id.": self.area_from,
-                "${link}.area_to_id.": self.area_to,
-                "${link}.area_from_id": self.area_from,
-                "${link}.area_to_id": self.area_to,
                 "${link}": self.link,
+                "${link.area_from_id}": self.area_from,
+                "${link.area_to_id}": self.area_to,
             }
         assert self.area
         substitutions = {"${area}": self.area}

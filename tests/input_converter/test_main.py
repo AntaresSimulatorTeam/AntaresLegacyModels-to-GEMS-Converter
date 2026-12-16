@@ -44,7 +44,7 @@ def _run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> P
     shutil.copytree(RESOURCES / STUDY_NAME, study_path)
     output_path = tmp_path / "output"
     # Spaces after the commas: users write lists this way.
-    libs = ", ".join(str(lib.absolute()) for lib in LIB_PATHS)
+    libs = ", ".join(str(lib) for lib in LIB_PATHS)
 
     conf_path = tmp_path / "config.ini"
     conf_path.write_text(config.format(study=study_path, output=output_path, libs=libs))
@@ -121,12 +121,6 @@ def test_main_user_scenario_builder_file(
             "No option 'lib_paths'",
         ),
         (
-            "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
-            "lib_paths = {libs}\nmode = FULL\n"
-            "external_data_folder = {output}/absent\n",
-            "absent",
-        ),
-        (
             "[study]\nstudy_path = {study}\noutput_path = {output}\n"
             "lib_paths = {libs}\nmode = FULL\n"
             "external_data_folder = {output}/absent\n",
@@ -183,7 +177,7 @@ def test_main_external_data_folder(
     _run_main(
         tmp_path,
         monkeypatch,
-        "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+        "[study]\nstudy_path = {study}\noutput_path = {output}\n"
         f"lib_paths = {{libs}}\nmode = FULL\nexternal_data_folder = {value}\n",
     )
     assert received["external_data_folder"] == expected

@@ -50,7 +50,7 @@ mode        = FULL
 external_data_folder = /path/to/external-data
 ```
 
-To convert again into the same folder, add `overwrite = true` to `[study]`. **It first deletes the whole `output_path` folder, whatever it contains** (simulation results, other studies...). It is refused if this would delete the source study, a library or the `modeler-scenariobuilder.dat` given below.
+To convert again into the same folder, add `overwrite = true` to `[study]`. **It first deletes the whole `output_path` folder, whatever it contains** (simulation results, other studies...). It is refused if this would delete the source study, a library, the `external_data_folder` or the `modeler-scenariobuilder.dat` given below.
 
 To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add to `[study]`:
 

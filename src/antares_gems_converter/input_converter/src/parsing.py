@@ -38,10 +38,6 @@ class ObjectKind(StrEnum):
 
 
 CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE)
-# Attributes of a link that templates can reference as ${link}.<attribute>
-LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
-LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
-BARE_LINK_PATTERN = re.compile(r"\$\{link\}(?!\.)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
 # Fields an entry of include or exclude can set besides filter, by type
 # (area and cluster for a cluster type)
@@ -184,8 +180,11 @@ class ConversionValue(ModifiedBaseModel):
             and self.object_properties.type not in ALLOWED_TYPES
         ):
             raise ValueError(f"Unknown value type: {self.object_properties.type}")
-        if self.is_table_cell and self.column is not None:
-            raise ValueError("column does not apply to an external-data cell")
+        is_max = self.operation is not None and self.operation.type == "max"
+        if self.is_table_cell and (self.column is not None or is_max):
+            raise ValueError(
+                "column and type: max do not apply to an external-data cell"
+            )
         return self
 
     @property
@@ -327,14 +326,6 @@ class ConversionTemplate(TemplateBody):
                 f"{', '.join(CLUSTER_KINDS)} on an 'area' parameter, "
                 f"got '{parameter.cluster_type}'"
             )
-        # A typo such as ${link}.area_frm_id would be substituted as ${link}
-        # and leave no placeholder for `instantiate` to report
-        for match in LINK_ATTRIBUTE_PATTERN.finditer(self._body_json()):
-            if match.group(1) not in LINK_ATTRIBUTES:
-                raise ValueError(
-                    f"Template '{self.name}': unknown link attribute "
-                    f"'{match.group()}', expected one of {list(LINK_ATTRIBUTES)}"
-                )
         # A placeholder no parameter gives, e.g. ${thermal} in a renewable
         # template, would only fail when the template is instantiated
         placeholders = self._placeholders()
@@ -353,11 +344,11 @@ class ConversionTemplate(TemplateBody):
                 if external is None:
                     continue
                 key = external.cell.key if external.cell else ""
-                if BARE_LINK_PATTERN.search(f"{external.file} {key}"):
+                if "${link}" in external.file or "${link}" in key:
                     raise ValueError(
                         f"Template '{self.name}', component '{comp.id}': '${{link}}' "
                         f"in the external-data of '{item.id}', use "
-                        f"'${{link}}.area_from_id' and '${{link}}.area_to_id'"
+                        f"'${{link.area_from_id}}' and '${{link.area_to_id}}'"
                     )
         # GemsPy maps MC year k to column k of the series of a component
         # without scenario group, unlike the legacy scenario builder
@@ -450,11 +441,11 @@ class ConversionTemplate(TemplateBody):
                 )
 
     def _placeholders(self) -> set[str]:
-        """The placeholders the template parameter gives (link attributes are
-        checked apart: `${link}.area_from_id` contains `${link}`)."""
+        """The placeholders the template parameter gives (see
+        `templates.StudyObject.substitutions`)."""
         parameter = self.parameter
         if parameter.name == ObjectKind.LINK:
-            return {"${link}"}
+            return {"${link}", "${link.area_from_id}", "${link.area_to_id}"}
         if parameter.cluster_type is not None:
             return {"${area}", f"${{{parameter.cluster_type}}}"}
         return {"${area}"}
@@ -477,11 +468,8 @@ class ConversionTemplate(TemplateBody):
         """Return the template for one study object: each placeholder of
         `substitutions` replaced by its value in every string."""
         # Replaced in the JSON text of the template, the values escaped as JSON,
-        # in one pass: the longest placeholder matches first ("${link}.area_from_id."
-        # before "${link}"), and no substituted value is substituted again
-        pattern = re.compile(
-            "|".join(map(re.escape, sorted(substitutions, key=len, reverse=True)))
-        )
+        # in one pass: no substituted value is substituted again
+        pattern = re.compile("|".join(map(re.escape, substitutions)))
         text = pattern.sub(
             lambda match: json.dumps(substitutions[match.group()])[1:-1],
             self._body_json(),

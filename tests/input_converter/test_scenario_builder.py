@@ -69,17 +69,17 @@ def test_read_legacy_sb_entries(fr_wind: Study):
 @pytest.mark.parametrize(
     "entries, message",
     [
-        ([None, None], "no entry while it has 2 time series"),
+        ([None, None], "no entry while it has several time series"),
         ([1, None, 2, None], r"partially filled: MC years \[1, 3\]"),
     ],
 )
 def test_year_ts_raises_on_random_draws(entries: list, message: str):
     with pytest.raises(ValueError, match=message):
-        year_ts(entries, "thermal fr / gaz", 2)
+        year_ts(entries, "thermal fr / gaz")
 
 
 def test_year_ts():
-    assert year_ts([2, 1], "thermal fr / gaz", 2) == {0: 2, 1: 1}
+    assert year_ts([2, 1], "thermal fr / gaz") == {0: 2, 1: 1}
 
 
 @pytest.mark.parametrize(
@@ -101,11 +101,11 @@ def test_year_ts():
 )
 def test_legacy_sb_sources(model: str, obj: StudyObject, source: Optional[dict]):
     component = load_conversion_template(model).instantiate(obj.substitutions())
-    found = legacy_sb_sources(component.components[0])
-    expected = [] if source is None else [source]
-    assert [
-        f.model_dump(exclude={"field"}, exclude_none=True) for f in found
-    ] == expected
+    found = legacy_sb_sources(component.components[0]).values()
+    assert bool(found) == (source is not None)
+    assert all(
+        f.model_dump(exclude={"field"}, exclude_none=True) == source for f in found
+    )
 
 
 def test_legacy_sb_sources_several_objects():
@@ -120,12 +120,10 @@ def test_legacy_sb_sources_several_objects():
             ],
         }
     )
-    assert legacy_sb_sources(component) == [
-        ObjectProperties(**value["object-properties"]),
-        ObjectProperties(**other["object-properties"]),
-    ]
+    assert legacy_sb_sources(component) == {
+        "p": ObjectProperties(**value["object-properties"]),
+        "q": ObjectProperties(**other["object-properties"]),
+    }
     # A parameter that is not scenario-dependent does not count
     component.parameters[1].scenario_dependent = False
-    assert legacy_sb_sources(component) == [
-        ObjectProperties(**value["object-properties"])
-    ]
+    assert list(legacy_sb_sources(component)) == ["p"]
