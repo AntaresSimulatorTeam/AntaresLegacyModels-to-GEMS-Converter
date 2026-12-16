@@ -36,7 +36,7 @@ src/antares_gems_converter/
 
       parsing.py - Pydantic models for YAML conversion templates
 - ConversionTemplate / TemplateInstance / ObjectKind - see "Template loop"; templates are validated at load
-- ParameterConversionConfig - parameter source: constant (float), matrix column, or object + optional operation
+- ParameterConversionConfig - parameter source: constant (float), object (optional column), or external data (`ExternalData`: a series file, optional column, or a `TableCell` of a keyed table), + optional operation; exactly one source, a known object type and a column >= 0, checked at load
 - PropertyConversionConfig - property source (similar to ParameterConversionConfig; result always converted to string)
 - Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values); the operand is a constant, another parameter id, or an `object-properties` scalar read from the study, or a list of these applied in turn
 - parse_conversion_template() - YAML file → ConversionTemplate
@@ -63,11 +63,12 @@ src/antares_gems_converter/
       data_preprocessing/
         preprocessing.py - `ModelConversionPreprocessor`: extracts raw data from the study and converts it to GEMS parameter values
 
-- `convert_param_value(id, value_content, component_id)` - entry point: returns a constant directly, or delegates to `calculate_value()`
-- `calculate_value(obj, component_id)` - dispatches by object type: area, matrix (load/wind/solar/misc_gen), binding constraint, link, cluster, or hydro; builds the output `.tsv` path as `{param_id}_{component_id}.tsv`
+- `convert_param_value(id, value_content, component_id, time_dependent, scenario_dependent)` - entry point: returns a constant directly, an external-data cell, or delegates to `calculate_value()`
+- `calculate_value(obj, component_id, time_dependent, scenario_dependent)` - the two flags give the expected shape of an external series; dispatches by object type: area, matrix (load/wind/solar/misc_gen), binding constraint, link, cluster, or hydro; builds the output `.tsv` path as `{param_id}_{component_id}.tsv`
 - Each `calculate_*` method fetches the relevant timeseries/scalar from antares-craft and optionally applies an `Operation`
+- External data (`[study] external_data_folder`): each file is read once (`_read_external`); series files go through the same path as study series (`_raw_value`), table cells are returned inline (`_cell_value`); a bad file, key, column, value, missing value or shape raises a `ValueError`
 - Timeseries are saved to `output/input/data-series/` as `.tsv`, scalars are returned directly; a single series (the `column` read, or a matrix of one column) that is constant is returned as a scalar, and the converter then writes the parameter time- and scenario-independent
-- `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component
+- `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component of a matrix template (a built-in one, which reads no external data)
 
         data_classes.py        # ConversionMode enum (FULL, HYBRID)
     data/
@@ -117,8 +118,8 @@ The nested part is the template loop (see below).
 
 ```mermaid
 flowchart TD
-    init["<b>AntaresStudyConverter()</b><br/>reads the user modeler-scenariobuilder.dat, if given:<br/>unreadable: warning, as without it<br/>malformed line, MC year out of the study<br/>or set twice, or group missing MC years: ValueError"]
-    select["<b>_select_templates()</b>, in the constructor, before copying the study<br/>YAML to ConversionTemplate, those of models_to_convert<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or link attribute,<br/>model not of the form library.model,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include,<br/>scenario-dependent parameters without scenario-group"]
+    init["<b>AntaresStudyConverter()</b><br/>reads the user modeler-scenariobuilder.dat, if given:<br/>unreadable: warning, as without it<br/>malformed line, series below 1, MC year out of the study<br/>or set twice, or group missing MC years: ValueError"]
+    select["<b>_select_templates()</b>, in the constructor, before copying the study<br/>YAML to ConversionTemplate, those of models_to_convert<br/>rejected at load: not exactly one template parameter,<br/>parameter not named area or link,<br/>unknown cluster-type or placeholder,<br/>model not of the form library.model,<br/>include or exclude entry ill-formed or that can never match,<br/>empty include,<br/>value without exactly one source, negative column,<br/>column or type: max with an external-data cell, cell on a time- or scenario-dependent parameter,<br/>property external-data without cell, cell of a file other than .csv, ${link} in an external-data file,<br/>scenario-dependent parameters without scenario-group"]
     setup["<b>Setup</b><br/>copy the libs to model-libraries/<br/>create data-series/"]
     check["<b>check_templates()</b><br/>the selected templates, against the lib files and the study"]
 
@@ -130,7 +131,7 @@ flowchart TD
             inst["<b>instantiate()</b><br/>all placeholders in one pass<br/>gives a TemplateInstance"]
             subgraph conv["_convert_instance()"]
                 direction TB
-                comps["components + .tsv series<br/>matrix components with empty or<br/>all-zero series skipped<br/><b>_scenario_group()</b> per component<br/>(docs/scenario-groups.md): no group covering<br/>every MC year, unless a single series: ValueError"]
+                comps["components + .tsv series<br/>matrix components with empty or<br/>all-zero series skipped<br/><b>_scenario_group()</b> per component<br/>(docs/scenario-groups.md): no group covering<br/>every MC year, unless only single series: ValueError"]
                 full["<b>Full mode</b><br/>port connections, minus those<br/>touching a skipped component"]
                 hybrid["<b>Hybrid mode</b><br/>area connections, minus those of a<br/>skipped component<br/>+ legacy objects to delete"]
                 comps --> full
@@ -161,10 +162,10 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
 | instance | `TemplateInstance` | the template instantiated for one study object, no placeholder left |
 | fragment | `SystemFragment` | the GEMS output of one or more instances |
 
-`apply_conversion_template()` loops over `study_objects(template, …)`, instantiates the template for each (`template.instantiate(study_object.substitutions())`) and converts the instance (`_convert_instance()`). Each component that declares a `scenario-group` gets it from `_scenario_group()`: from the user's modeler-scenariobuilder.dat; else, once the legacy SB entries of the legacy objects its scenario-dependent parameters read are read (`legacy_sb_sources()`), no group if these parameters read a single series, or the group takes these entries; anything else raises a `ValueError`. [docs/scenario-groups.md](docs/scenario-groups.md) is the reference for these rules: update its flowchart with the code, rather than restating it here. Duplicate component ids in the merged system raise a `ValueError` (e.g. links `a / b_c` and `a_b / c` both give `a_b_c_link`).
+`apply_conversion_template()` loops over `study_objects(template, …)`, instantiates the template for each (`template.instantiate(study_object.substitutions())`) and converts the instance (`_convert_instance()`). Each component that declares a `scenario-group` gets it from `_scenario_group()`: from the user's modeler-scenariobuilder.dat; else, once the legacy SB entries of the legacy objects its scenario-dependent parameters read are read (`legacy_sb_sources()`), no group if each of these parameters reads a single series, or the group takes the entries of the objects read with several series; anything else raises a `ValueError`. [docs/scenario-groups.md](docs/scenario-groups.md) is the reference for these rules: update its flowchart with the code, rather than restating it here. Duplicate component ids in the merged system raise a `ValueError` (e.g. links `a / b_c` and `a_b / c` both give `a_b_c_link`).
 
-- **`for_each`** is derived from the single template parameter: `name: link` → links (`${link}`, `${link}.area_from_id`, `${link}.area_to_id`); `name: area` with `cluster-type: <type>` → the clusters of that type in each area (`${area}` and `${<type>}`, e.g. `${thermal}`); `name: area` alone → areas (`${area}`). A validator rejects any other shape at load.
-- **Substitution** replaces the placeholders in every string of the template (values, not keys), in one pass, the longest placeholder first. A placeholder the parameter does not give (`${aera}`, `${thermal}` in a renewable template) is rejected at load (`_placeholders()`), so `instantiate()` only asserts that none is left.
+- **`for_each`** is derived from the single template parameter: `name: link` → links (`${link}`, `${link.area_from_id}`, `${link.area_to_id}`); `name: area` with `cluster-type: <type>` → the clusters of that type in each area (`${area}` and `${<type>}`, e.g. `${thermal}`); `name: area` alone → areas (`${area}`). A validator rejects any other shape at load.
+- **Substitution** replaces the placeholders in every string of the template (values, not keys), in one pass. A placeholder the parameter does not give (`${aera}`, `${thermal}` in a renewable template) is rejected at load (`_placeholders()`), so `instantiate()` only asserts that none is left.
 - **`include` and `exclude`** (under the template parameter) take the same entries, matched by `templates.matches()`. An entry sets `type` (an `ObjectKind`) and at least one of the fields of its type, nothing else: `area` for an area, `link` for a link, `area` and `cluster` for a cluster type, and `filter` for all. It matches the objects with each value it gives (`{type: thermal, cluster: c}`: the clusters `c` of every area). An area entry also matches its clusters and the links it is an end of; in a cluster entry, `${area}` stands for the area of the cluster.
 - **`filter`** (in an entry's `object-properties`): the entry matches only the objects whose antares-craft properties (`AreaProperties`, `LinkProperties`, `ThermalClusterProperties`, …: `OBJECT_KIND_TO_PROPERTIES_CLASS` in `config.py`) have these values, e.g. `{group: nuclear}`. Enums are compared by value, strings case-insensitively. A property name the class lacks is rejected at load. `filter` restricts the objects the template is instantiated for, not their area: only an entry of the template's `for_each` type can set it (an area entry with `filter` only in an area template). Ids are the antares-craft ones: links are `<area 1> / <area 2>` with the areas in alphabetical order (`de / fr`, not `fr / de`).
 - **Selection:** `study_objects()` keeps the objects matching an `include` entry, minus those matching an `exclude` entry, minus the disabled clusters. Both keys only apply to their own template. Without `include`, every object the template iterates over is kept, as in the reference templates, which declare none. An empty `include` (`[]`, or `include:` with its entries commented out) is rejected at load, so that commenting out all its entries cannot silently convert every object.
@@ -192,7 +193,7 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
 - **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections, so an area template must be listed.
 - **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). The copy goes to `output_path`; a `ValueError` is raised when it is inside the source study. With `copy_all=False`, only what antares-craft and Antares read is copied: `study.antares`, `settings/`, `input/`, `user/expansion/` (Xpansion) and the root-level `.yml` files (`_minimal_study_ignore`).
 
-**Output folder** (both modes, `_prepare_output_folder()`): `output_path` is the converted study folder itself and must be absent or empty, otherwise a `ValueError` is raised. With `overwrite` (`[study]`, default `false`), a non-empty folder is deleted first, whatever it contains, unless it is, contains or is inside the source study, or contains a library or the user's modeler-scenariobuilder.dat.
+**Output folder** (both modes, `_prepare_output_folder()`): `output_path` is the converted study folder itself and must be absent or empty, otherwise a `ValueError` is raised. With `overwrite` (`[study]`, default `false`), a non-empty folder is deleted first, whatever it contains, unless it is, contains or is inside the source study, or contains a library, the external data folder or the user's modeler-scenariobuilder.dat.
 
 ### Config Registry (`config.py`)
 
@@ -225,13 +226,18 @@ template:
           time-dependent: true|false
           scenario-dependent: true|false
           value:
-            constant: <number>            # OR object-properties reference below
+            constant: <number>            # OR object-properties reference OR external-data below
             object-properties:
               type: area|thermal|link|load|solar|wind|st_storage|binding_constraint|hydro|misc_gen
               area: ${area}
               cluster: ${thermal}         # for cluster types
               field: <antares_craft_field>
-            column: <int>                 # optional: extract specific column from matrix
+            external-data:                # a .csv/.tsv file of [study] external_data_folder
+              file: ${area}/<file>.csv    # series: header row in a .csv, none in a .tsv; rows = 8760 hours (1 if not time-dependent; any with type: max), columns = series
+              cell:                       # optional: one value of a keyed .csv table (first column = key);
+                key: ${area}              #   parameter neither time- nor scenario-dependent, or property
+                field: <column_header>
+            column: <int>                 # optional: extract specific column from matrix (not with cell)
             operation:                    # optional: transform after extraction
               type: max                   # OR multiply_by / divide_by: <value>, <param_ref> or {type, area, cluster, field} (a study scalar), or a list of these, applied in turn
       properties:                         # optional: component properties (string values)
@@ -252,11 +258,12 @@ template:
 ### Key template conventions
 
 - **Placeholder syntax**: `${area}`, `${thermal}`, `${link}`, etc. — replaced for each study object the template is instantiated for.
-- **Link attribute access**: `${link}.area_from_id`, `${link}.area_to_id` are replaced by the link's areas; a following `.` is dropped (`${link}.area_from_id._node` → `at_node`). No other link attribute is allowed.
+- **Link attribute access**: `${link.area_from_id}`, `${link.area_to_id}` are replaced by the link's areas (`${link.area_from_id}_node` → `at_node`). No other link attribute is allowed.
 - **Binding constraint fields**: use `%` and `.` separators (e.g., `${area}%z_batteries`, `${area}.${area}_batteries_inj`).
 - **Column indexing**: 0-based, references actual columns in Antares data matrices.
 - **Operations**: an operand can be the id of a parameter of the same component declared before it, whose value is a number (e.g., `divide_by: reservoir_capacity`). An `object-properties` operand reads a scalar from the study: the thermal costs are the cluster cost times its modulation column (`multiply-by: {type: thermal, …, field: marginal_cost}` on column 0, `market_bid_cost` on column 1). A list of operands applies each in turn (`renewable_production_factor`: `multiply-by: [nominal_capacity, num_units]`).
-- **Constant series**: a single series (the `column` read, or a matrix of one column) that is constant is written as a scalar, time- and scenario-independent, whatever the template declares.
+- **External data**: files are read and rewritten (series to `data-series/`, cells inline), never copied. `${link}` is rejected in `file` (link ids contain `" / "`): use its attributes, e.g. `${link.area_from_id}_${link.area_to_id}.csv`. It is allowed in `cell.key` (`at / fr`). A `.csv` is separated by `,`, a `.tsv` by tabs, decimals use `.`. A `.csv` has a header row, a `.tsv` has none; a table is always a `.csv`. Series copied from Antares (`.txt`, to rename to `.tsv`) or `data-series/` need no other change. Header names are non-empty, unique and not all numbers; no row has more fields than the first one, and the missing fields of a shorter row are empty values. Only an empty cell is missing: `NA` or `None` is a text. Otherwise, or if there is no row after the header, or if a value read is empty or not a finite number (decimal comma, `nan`, `inf`), a `ValueError` is raised: without a header, a decimal comma in a `.csv` series would silently give two series. `column` counts from 0 and ignores the header names. An external series has no legacy SB entry: a component with a scenario-dependent parameter reading several external columns needs its scenario group in the user `modeler-scenariobuilder.dat`, whatever else it reads (see [docs/scenario-groups.md](docs/scenario-groups.md)). The file must then have at least as many columns as the largest series number of the group (`_check_external_columns`).
+- **Constant series**: a single series (the `column` read, or a matrix of one column) that is constant is written as a scalar, time- and scenario-independent, whatever the template declares. A single series that varies is written scenario-independent.
 - **Electricity carrier assumption**: all current templates assume components belong to the electricity system (`carrier: electricity`). Multi-energy support would require revisiting this assumption in every template.
 - **Identifier naming** (components, parameters, properties): `snake_case`; qualifier first (adjective before noun); `is_` prefix for booleans; units in schema metadata, not names. Component IDs start with the area: `${area}_<detail>` (e.g. `${area}_node`, `${area}_hydro_storage`) — never `<detail>_${area}`. Abbreviations whitelist: `gen` (generation), `prop` (proportional), `abs` (absolute), `alg` (algebraic), `min` (minimum), `max` (maximum), `num` (number), pollutant codes (`co2`, `nh3`, `so2`, `nox`, `pm2_5`, `pm5`, `pm10`, `nmvoc`, `op1`–`op5`). Everything else spelled out in full.
 
@@ -539,7 +546,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 12. **YAML artifacts are discovered by their root key.** The consistency tests (`tests/consistency/`) run on every YAML file under `src/antares_gems_converter/`, classified by its single root key (`library`, `catalog`, `taxonomy`, `view`, `template`) in `tests/consistency/yaml_artifacts.py`. A new library, catalog, taxonomy or view config is therefore checked without touching the tests, provided it is a `.yml` file stored under the directory of its kind (`libs/`, `catalogs/`, `taxonomies/`, `views_config/`, subdirectories allowed); `test_yaml_artifacts.py` fails on an unrecognised YAML file or a misplaced one. The flattened copy of a taxonomy `<name>.yml` is `<name>_flattened.yml`, with the same id; when it exists, the view builder is given it instead of the main one.
 
-13. **No random draw of legacy time series.** A `None` legacy SB entry means Antares draws the series at random, which GEMS cannot reproduce, and GemsPy maps MC year *k* to column *k* of a component without group. So a component with scenario-dependent parameters declares a `scenario-group` (checked at load) whose entries cover every MC year, or reads a single series and is written scenario-independent; otherwise the conversion stops with a `ValueError`. Never fill missing MC years. See [docs/scenario-groups.md](docs/scenario-groups.md).
+13. **No random draw of legacy time series.** A `None` legacy SB entry means Antares draws the series at random, which GEMS cannot reproduce, and GemsPy maps MC year *k* to column *k* of a component without group. So a component with scenario-dependent parameters declares a `scenario-group` (checked at load). A parameter reading a single series is written scenario-independent; if any reads several, the entries of the group must cover every MC year, otherwise the conversion stops with a `ValueError`. Never fill missing MC years. See [docs/scenario-groups.md](docs/scenario-groups.md).
 
 14. **Disabled clusters are skipped.** A thermal, renewable or short-term storage cluster with `enabled = False` contributes nothing in Antares, so the converter generates no component for it and logs a warning. In HYBRID mode it is not deleted either: it stays, still disabled, in the study. This is intentional — do not remove the check.
 

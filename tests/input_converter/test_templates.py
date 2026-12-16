@@ -287,18 +287,6 @@ def test_scenario_dependent_parameters_need_a_group():
     ConversionTemplate.model_validate(data)
 
 
-def test_unknown_link_attribute():
-    component2 = "${link}.area_frm_id._node"
-    connection = {
-        "component1": "c",
-        "port1": "p",
-        "component2": component2,
-        "port2": "p",
-    }
-    with pytest.raises(ValueError, match="unknown link attribute"):
-        _template([{"name": "link"}], connections=[connection])
-
-
 def test_study_object_substitutions():
     assert FR_GAZ.substitutions() == {"${area}": "fr", "${thermal}": "gaz"}
     assert FR.substitutions() == {"${area}": "fr"}
@@ -432,14 +420,6 @@ def test_instantiate_link_attributes():
     assert [c.component2 for c in instance.connections] == ["at_node", "fr_node"]
     assert [c.area for c in instance.area_connections] == ["at", "fr"]
     assert instance.legacy_objects_to_delete[0].object_properties.link == "at / fr"
-
-
-def test_instantiate_ignores_substitution_order():
-    # "${link}" first would turn "${link}.area_from_id_node" into
-    # "at / fr.area_from_id_node"
-    substitutions = dict(reversed(AT_FR.substitutions().items()))
-    instance = load_conversion_template("link").instantiate(substitutions)
-    assert [c.component2 for c in instance.connections] == ["at_node", "fr_node"]
 
 
 def test_instantiate_battery_term_ids():

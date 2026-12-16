@@ -389,6 +389,10 @@ class TestConverterScenarioBuilder:
 
     def test_full_legacy_hydro_sb(self, fr_wind: Study):
         several_series(fr_wind)
+        # The maximum powers vary over the year, but are a single series
+        fr_wind.get_areas()["fr"].hydro.set_maxpower(
+            pd.DataFrame(np.ones((365, 4)) * np.arange(1, 366)[:, np.newaxis])
+        )
         sb = fr_wind.get_scenario_builder()
         sb.hydro.get_area("fr").set_new_scenario([7])
         fr_wind.set_scenario_builder(sb)
@@ -404,6 +408,11 @@ class TestConverterScenarioBuilder:
         assert (
             fr_hydro[0].scenario_group == "hydro_inflows_fr_group"
         ), "fr_hydro_storage must carry scenario_group='hydro_inflows_fr_group'"
+        parameters = {p.id: p for p in fr_hydro[0].parameters}
+        assert parameters["inflows"].scenario_dependent
+        # A series of one column, which has no column 7
+        max_power = parameters["nominal_generation_capacity"]
+        assert max_power.time_dependent and not max_power.scenario_dependent
 
         other_hydro = [
             c
@@ -790,12 +799,12 @@ class TestScenarioGroupRules:
         assert len(infos) == 1 and "'thermal'" in infos[0].message
 
     def test_user_group_with_a_single_series(self, fr_wind: Study, tmp_path: Path):
-        # The user file overrides the single-series rule: the group is kept,
-        # and the parameters stay scenario-dependent
+        # The group of the user file is kept, but a parameter reading a single
+        # series does not depend on the scenario
         gaz = fr_wind.get_areas()["fr"].get_thermals()["gaz"]
         gaz.set_series(pd.DataFrame(np.arange(8760.0)))
         sb_file = tmp_path / "user.dat"
-        sb_file.write_text("thermal_fr_gaz_group, 0 = 0")
+        sb_file.write_text("thermal_fr_gaz_group, 0 = 1")
         converter = self._converter(fr_wind, sb_file)
         system, groups = converter.system_and_scenario_groups(
             {"thermal": self._template("thermal")}
@@ -804,11 +813,8 @@ class TestScenarioGroupRules:
         [gaz_component] = system.components
         assert gaz_component.scenario_group == "thermal_fr_gaz_group"
         parameters = {p.id: p for p in gaz_component.parameters}
-        assert parameters["cluster_max_generation"].scenario_dependent
-        converter.process_all()
-        assert self._written(converter).read_text().splitlines() == [
-            "thermal_fr_gaz_group, 0 = 0"
-        ]
+        max_generation = parameters["cluster_max_generation"]
+        assert max_generation.time_dependent and not max_generation.scenario_dependent
 
     def test_legacy_sb_read_only_when_needed(
         self, fr_wind: Study, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -865,7 +871,7 @@ class TestScenarioGroupRules:
         sb_file.write_text("my_group, 0 = 1")
         # The file may be given as a str
         converter = self._converter(fr_wind, str(sb_file))
-        assert converter.user_scenario_groups == {"my_group"}
+        assert set(converter.user_scenario_groups) == {"my_group"}
         converter.process_all()
         assert self._written(converter).read_text() == "my_group, 0 = 1"
 
@@ -887,6 +893,7 @@ class TestScenarioGroupRules:
                 r"line 4: MC year 3 .*\(0 to 2\)",
             ),
             ("g, -1 = 1", "line 1: MC year -1"),
+            ("g, 0 = 0", "line 1: series 0 .*numbered from 1"),
             # An MC year set twice, even to the same series
             (
                 "g, 0 = 1\ng, 1 = 1\ng, 2 = 1\ng, 1 = 2",
@@ -1018,7 +1025,7 @@ class TestScenarioGroupRules:
             converter.system_and_scenario_groups(templates)
 
     def test_several_legacy_objects(self, fr_wind: Study):
-        # A thermal component whose available power also reads fr's wind
+        # A thermal component reading the series of its cluster and fr's wind
         several_series(fr_wind)
         data = load_conversion_template("thermal").model_dump(exclude_unset=True)
         parameters = data["components"][0]["parameters"]
@@ -1030,6 +1037,8 @@ class TestScenarioGroupRules:
             p for p in parameters if p["id"] == "cluster_min_gen_modulation"
         )
         min_generation["scenario_dependent"] = True
+        min_generation["value"]["object_properties"]["field"] = "thermal_series"
+        del min_generation["value"]["column"]
         templates = {"thermal": ConversionTemplate.model_validate(data)}
         # Same entries: the group is kept
         self._set_sb(fr_wind, wind=[2], gaz=[2])
@@ -1039,6 +1048,11 @@ class TestScenarioGroupRules:
         self._set_sb(fr_wind, wind=[2], gaz=[3])
         with pytest.raises(ValueError, match="'fr_thermal_gaz'.*ambiguous"):
             self._converter(fr_wind).system_and_scenario_groups(templates)
+        # The entries of an object read with a single series do not count
+        gaz = fr_wind.get_areas()["fr"].get_thermals()["gaz"]
+        gaz.set_series(pd.DataFrame(np.arange(8760.0)))
+        _, groups = self._converter(fr_wind).system_and_scenario_groups(templates)
+        assert groups == {"thermal_fr_gaz_group": {0: 2}}
 
     def test_shared_group_across_templates(self, fr_wind: Study):
         several_series(fr_wind)

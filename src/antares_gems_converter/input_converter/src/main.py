@@ -156,6 +156,14 @@ def main() -> None:
                 PathType(exists=True, file_ok=True)(path)
         except ArgumentTypeError as e:
             sys.exit(f"Aborting: Invalid lib_paths in configuration file: {e}")
+        raw_external_data_folder = config_parser.get(
+            "study", "external_data_folder", fallback=""
+        ).strip()
+        external_data_folder = (
+            path_validator(raw_external_data_folder)
+            if raw_external_data_folder
+            else None
+        )
         # Optional: a folder of user conversion templates
         raw_template_folder = config_parser.get(
             "study", "template_folder", fallback=""
@@ -215,6 +223,7 @@ def main() -> None:
         lib_paths=lib_paths,
         models_to_convert=models_to_convert,
         copy_all=copy_all,
+        external_data_folder=external_data_folder,
         modeler_scenario_builder_file=modeler_scenario_builder_file,
         template_folder=template_folder,
         overwrite=overwrite,
