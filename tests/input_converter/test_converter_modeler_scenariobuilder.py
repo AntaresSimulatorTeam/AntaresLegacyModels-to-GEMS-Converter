@@ -18,6 +18,10 @@ import pandas as pd
 import pytest
 from antares.craft.model.area import AreaProperties
 from antares.craft.model.hydro import HydroProperties
+from antares.craft.model.renewable import (
+    RenewableClusterProperties,
+    TimeSeriesInterpretation,
+)
 from antares.craft.model.settings.general import GeneralParametersUpdate
 from antares.craft.model.settings.study_settings import StudySettingsUpdate
 from antares.craft.model.study import Study, create_study_local
@@ -172,6 +176,43 @@ class TestConverterScenarioBuilder:
         # Its series is written as a time series, scenario-independent
         assert parameters["cluster_max_generation"].time_dependent
         assert not any(p.scenario_dependent for p in parameters.values())
+
+    def test_production_factor_with_several_series(self, fr_wind: Study):
+        # Every series is scaled, and the group comes from the legacy SB
+        fr_wind.update_settings(
+            StudySettingsUpdate(general_parameters=GeneralParametersUpdate(nb_years=3))
+        )
+        pv = fr_wind.get_areas()["fr"].create_renewable_cluster(
+            "pv",
+            RenewableClusterProperties(
+                unit_count=3,
+                nominal_capacity=150.0,
+                ts_interpretation=TimeSeriesInterpretation.PRODUCTION_FACTOR,
+            ),
+        )
+        factors = np.linspace([0.0, 0.5], [1.0, 0.8], 8760)
+        pv.set_series(pd.DataFrame(factors))
+        sb = fr_wind.get_scenario_builder()
+        sb.renewable.get_cluster("fr", "pv").set_new_scenario([2, 1, 2])
+        fr_wind.set_scenario_builder(sb)
+
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["renewable_production_factor"]
+        )
+        system, groups = converter.system_and_scenario_groups(
+            converter.load_and_check_templates()
+        )
+
+        [component] = [c for c in system.components if c.id == "fr_renewable_pv"]
+        assert component.scenario_group == "renewable_fr_pv_group"
+        assert groups == {"renewable_fr_pv_group": {0: 2, 1: 1, 2: 2}}
+        [power] = [p for p in component.parameters if p.id == "available_power"]
+        assert power.time_dependent and power.scenario_dependent
+        series_folder = converter.output_folder / "input" / "data-series"
+        written = pd.read_csv(
+            series_folder / f"{power.value}.tsv", sep="\t", header=None
+        )
+        assert written.to_numpy() == pytest.approx(450.0 * factors)
 
     # -------------------------------------------------------------------------
     # Case 3 — hybrid mode: legacy SB cleared for converted areas, modeler SB

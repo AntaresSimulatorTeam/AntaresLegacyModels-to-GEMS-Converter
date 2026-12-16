@@ -4,7 +4,6 @@ from typing import Any, Union
 import pandas as pd
 from antares.craft.model.binding_constraint import BindingConstraint, ConstraintTerm
 from antares.craft.model.link import Link
-from antares.craft.model.renewable import TimeSeriesInterpretation
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
@@ -18,6 +17,7 @@ from antares_gems_converter.input_converter.src.data_preprocessing.data_classes 
 from antares_gems_converter.input_converter.src.parsing import (
     ConversionValue,
     ObjectProperties,
+    Operand,
     Operation,
 )
 from antares_gems_converter.input_converter.src.utils import (
@@ -32,7 +32,7 @@ class ModelConversionPreprocessor:
     param_id: str
 
     def __init__(self, study: Study, mode: ConversionMode, output_folder: Path):
-        # Values computed by an earlier parameter, referenced by `divide_by`.
+        # Numeric values of earlier parameters, referenced by an operation.
         # Per instance: a class-level dict leaked values across conversions.
         self.preprocessed_values: dict[str, float] = {}
         self.study = study
@@ -67,25 +67,6 @@ class ModelConversionPreprocessor:
         link: Link = self.study.get_links()[link_id]
         return getattr(link, TIMESERIES_NAME_TO_METHOD[obj.object_properties.field])()
 
-    def _apply_renewable_ts_interpretation(
-        self, type_resource: str, field: str, cluster: Any, time_series: pd.DataFrame
-    ) -> pd.DataFrame:
-        # Antares "production-factor" series are in [0, 1] (fraction of installed
-        # capacity); the GEMS renewable model expects available_power in MW, so
-        # scale by the cluster's installed capacity.
-        if (
-            type_resource != "renewable"
-            or field != "renewable_series"
-            or cluster.properties.ts_interpretation
-            != TimeSeriesInterpretation.PRODUCTION_FACTOR
-        ):
-            return time_series
-        return (
-            time_series
-            * cluster.properties.nominal_capacity
-            * cluster.properties.unit_count
-        )
-
     def calculate_cluster_data_values(
         self, type_resource: str, obj: ConversionValue
     ) -> Union[Any, pd.DataFrame]:
@@ -108,9 +89,6 @@ class ModelConversionPreprocessor:
             time_series = getattr(
                 cluster, TIMESERIES_NAME_TO_METHOD[obj.object_properties.field]
             )()
-            time_series = self._apply_renewable_ts_interpretation(
-                type_resource, obj.object_properties.field, cluster, time_series
-            )
         else:
             cluster_properties = getattr(cluster, "properties")
             field_name = obj.object_properties.field
@@ -119,8 +97,6 @@ class ModelConversionPreprocessor:
                 raise ValueError(
                     f"Parameter {field_name} of {cluster.name} in area {area} is None."
                 )
-            if type_resource == "thermal":
-                self.preprocessed_values[self.param_id] = value
             return value
         return time_series
 
@@ -242,6 +218,8 @@ class ModelConversionPreprocessor:
 
         data = self._raw_value(obj)
         if not isinstance(data, pd.DataFrame):
+            if isinstance(data, (int, float)):
+                self.preprocessed_values[self.param_id] = float(data)
             return data
         values: Union[pd.DataFrame, pd.Series, float, int] = data
         # A single series: the column read, or the only column of the matrix
@@ -261,24 +239,30 @@ class ModelConversionPreprocessor:
         return str(self.file_path).removesuffix(".tsv")
 
     def _resolved(self, operation: Operation) -> Operation:
-        """`operation`, its operand read from the study when it is an object."""
-        operand = operation.operand
+        """`operation`, its operands read from the study when they are objects."""
+        return operation.with_operands(
+            [self._read_operand(operand) for operand in operation.operands]
+        )
+
+    def _read_operand(self, operand: Operand) -> Operand:
+        """`operand`, read from the study when it is an object."""
         if not isinstance(operand, ObjectProperties):
-            return operation
-        param_id = self.param_id
+            return operand
         value = self._raw_value(ConversionValue(object_properties=operand))
-        # The read may record the operand under the current parameter id
-        self.preprocessed_values.pop(param_id, None)
         if isinstance(value, (pd.DataFrame, pd.Series)):
             raise ValueError(f"Operand {operand} must be a scalar, not a time series")
-        return operation.with_operand(float(value))
+        return float(value)
 
     def convert_param_value(
         self, id: str, value_content: ConversionValue, component_id: str
     ) -> Union[str, float]:
         self.param_id = id
-        if value_content.constant is not None:
-            return value_content.constant
+        constant = value_content.constant
+        if constant is not None:
+            # The constant of a property may be a string
+            if isinstance(constant, (int, float)):
+                self.preprocessed_values[id] = float(constant)
+            return constant
         value_content.check_validity()
         return self.calculate_value(value_content, component_id)
 

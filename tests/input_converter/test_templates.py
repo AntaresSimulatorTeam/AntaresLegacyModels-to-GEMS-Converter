@@ -18,7 +18,10 @@ from typing import Optional, Sequence
 import pytest
 from antares.craft.model.area import AdequacyPatchMode, AreaPropertiesUpdate
 from antares.craft.model.link import AssetType, LinkPropertiesUpdate
-from antares.craft.model.renewable import RenewableClusterProperties
+from antares.craft.model.renewable import (
+    RenewableClusterProperties,
+    TimeSeriesInterpretation,
+)
 from antares.craft.model.study import Study, read_study_local
 from antares.craft.model.thermal import ThermalClusterProperties
 
@@ -69,7 +72,8 @@ EXPECTED_FOR_EACH = {
     "short-term-storage": ObjectKind.ST_STORAGE,
     "thermal": ObjectKind.THERMAL,
     "thermal_must_run": ObjectKind.THERMAL,
-    "renewable": ObjectKind.RENEWABLE,
+    "renewable_power_generation": ObjectKind.RENEWABLE,
+    "renewable_production_factor": ObjectKind.RENEWABLE,
     "wind": ObjectKind.AREA,
     "misc_gen": ObjectKind.AREA,
     "hydro": ObjectKind.AREA,
@@ -452,7 +456,9 @@ def test_study_objects_skip_excluded_and_disabled(
     exclude_it = [entry("area", area="it")]
     logger = logging.getLogger(__name__)
 
-    renewable = with_entries(load_conversion_template("renewable"), exclude=exclude_it)
+    renewable = with_entries(
+        load_conversion_template("renewable_power_generation"), exclude=exclude_it
+    )
     with caplog.at_level(logging.WARNING):
         objects = list(study_objects(renewable, study, areas, logger))
     assert objects == [StudyObject(ObjectKind.RENEWABLE, area="fr", cluster="pv")]
@@ -481,6 +487,22 @@ def test_must_run_clusters_go_to_thermal_must_run(local_study_w_thermal: Study):
 
     assert clusters("thermal") == ["gaz"]
     assert clusters("thermal_must_run") == ["nuke"]
+
+
+def test_production_factor_clusters_go_to_their_template(local_study_w_areas: Study):
+    study = local_study_w_areas
+    areas = study.get_areas()
+    for interpretation in TimeSeriesInterpretation:
+        areas["fr"].create_renewable_cluster(
+            interpretation.name,
+            RenewableClusterProperties(ts_interpretation=interpretation),
+        )
+
+    assert _selected(load_conversion_template("renewable_power_generation"), study) == [
+        ("fr", "power_generation")
+    ]
+    template = load_conversion_template("renewable_production_factor")
+    assert _selected(template, study) == [("fr", "production_factor")]
 
 
 @pytest.fixture
