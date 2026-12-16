@@ -337,14 +337,21 @@ def _study_converter(
         mode=mode,
         lib_paths=LIB_PATHS,
         models_to_convert=list(models),
-        output_folder=study.path.parent / "converter_output",
+        output_path=study.path.parent / "converter_output" / study.path.name,
     )
 
 
 def _converter(tmp_path: Path, mode: str, models: list[str]) -> AntaresStudyConverter:
     input_path = tmp_path / "input" / BATTERY_STUDY.name
     shutil.copytree(BATTERY_STUDY, input_path)
-    return _study_converter(read_study_local(input_path), mode, models)
+    return AntaresStudyConverter(
+        study_input=input_path,
+        logger=Logger(__name__, str(input_path)),
+        mode=mode,
+        output_path=tmp_path / "output" / BATTERY_STUDY.name,
+        lib_paths=LIB_PATHS,
+        models_to_convert=models,
+    )
 
 
 @pytest.mark.parametrize("mode", ["full", "hybrid"])
