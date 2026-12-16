@@ -30,7 +30,7 @@ def test_default_models(
         study_input=local_study_w_areas,
         logger=logging.getLogger(__name__),
         mode=mode,
-        output_folder=tmp_path / "output",
+        output_path=tmp_path / "output" / local_study_w_areas.name,
         # The library of the Antares legacy models is enough
         lib_paths=LIB_PATHS[:1],
     )

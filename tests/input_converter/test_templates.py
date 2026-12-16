@@ -359,7 +359,7 @@ def _study_converter(
         mode=mode,
         lib_paths=LIB_PATHS,
         models_to_convert=list(models),
-        output_folder=study.path.parent / "converter_output",
+        output_path=study.path.parent / "converter_output" / study.path.name,
         template_folder=template_folder,
     )
 
@@ -556,7 +556,7 @@ def test_template_folder_needs_models(local_study: Study, tmp_path: Path):
     output = tmp_path / "output"
     with pytest.raises(ValueError, match="List the models to convert"):
         AntaresStudyConverter(
-            local_study, LOGGER, output_folder=output, template_folder=folder
+            local_study, LOGGER, output_path=output, template_folder=folder
         )
     assert not output.exists()
 

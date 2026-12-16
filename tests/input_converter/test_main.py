@@ -37,15 +37,12 @@ def _run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> P
     INI file, run the CLI on it and return the converted study folder."""
     study_path = tmp_path / "input" / STUDY_NAME
     shutil.copytree(RESOURCES / STUDY_NAME, study_path)
-    output_folder = tmp_path / "output"
-    output_folder.mkdir()
+    output_path = tmp_path / "output"
     # Spaces after the commas: users write lists this way.
     libs = ", ".join(str(lib.absolute()) for lib in LIB_PATHS)
 
     conf_path = tmp_path / "config.ini"
-    conf_path.write_text(
-        config.format(study=study_path, output=output_folder, libs=libs)
-    )
+    conf_path.write_text(config.format(study=study_path, output=output_path, libs=libs))
     monkeypatch.setattr(
         sys,
         "argv",
@@ -58,11 +55,11 @@ def _run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> P
         ],
     )
     main()
-    return output_folder / STUDY_NAME
+    return output_path
 
 
 STUDY_SECTION = (
-    "[study]\nstudy_path = {study}\noutput_folder = {output}\nlib_paths = {libs}\n"
+    "[study]\nstudy_path = {study}\noutput_path = {output}\nlib_paths = {libs}\n"
 )
 
 
@@ -114,7 +111,7 @@ def test_main_user_scenario_builder_file(
     output = _run_main(
         tmp_path,
         monkeypatch,
-        "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+        "[study]\nstudy_path = {study}\noutput_path = {output}\n"
         f"lib_paths = {{libs}}\nmodeler_scenario_builder_file = {sb_file}\n",
     )
     written = output / "input" / "data-series" / "modeler-scenariobuilder.dat"
@@ -125,28 +122,41 @@ def test_main_user_scenario_builder_file(
     "config, message",
     [
         (
-            "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
             "lib_paths = {libs}\nmode = partial\n",
             "Invalid conversion mode 'partial'",
         ),
         (
-            "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
             "lib_paths = {libs}\ntemplate_folder = {output}/missing\n",
             "Invalid path in configuration file.*missing",
         ),
         (
-            "[study]\nstudy_path = {study}\noutput_folder = {output}\n",
+            "[study]\nstudy_path = {study}\noutput_path = {output}\n",
             "No option 'lib_paths'",
         ),
         (
-            "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
             "lib_paths = {libs}\nmode = hybrid\n[hybrid]\nmodel_list = battery\n",
             "'model_list' moved from the 'hybrid' section",
         ),
         (
-            "[study]\nstudy_path = {study}\noutput_folder = {output}\n"
+            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
             "lib_paths = {libs}\nmodeler_scenario_builder_file = absent.dat\n",
             "Invalid path in configuration file.*absent.dat",
+        ),
+        (
+            "[study]\nstudy_path = {study}\noutput_path =\nlib_paths = {libs}\n",
+            "'output_path' is empty",
+        ),
+        (
+            "[study]\nstudy_path =\noutput_path = {output}\nlib_paths = {libs}\n",
+            "'study_path' is empty",
+        ),
+        (
+            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
+            "lib_paths = {libs}\noverwrite = maybe\n",
+            "Invalid 'overwrite'",
         ),
     ],
 )

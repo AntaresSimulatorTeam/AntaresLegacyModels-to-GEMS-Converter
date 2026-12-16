@@ -80,7 +80,9 @@ class TestConverterScenarioBuilder:
             mode=mode,
             lib_paths=LIB_PATHS,
             models_to_convert=model_list,
-            output_folder=local_study.path.parent / "converter_output",
+            output_path=local_study.path.parent
+            / "converter_output"
+            / local_study.path.name,
         )
 
     # -------------------------------------------------------------------------
@@ -541,7 +543,7 @@ class TestScenarioBuilderTwoAreas:
             mode="full",
             lib_paths=LIB_PATHS,
             models_to_convert=models,
-            output_folder=study.path.parent / "converter_output",
+            output_path=study.path.parent / "converter_output" / study.path.name,
         )
 
     def _sb_content(self, converter: AntaresStudyConverter) -> str:
@@ -696,7 +698,7 @@ class TestScenarioGroupRules:
             logger=Logger(__name__, study.path),
             lib_paths=LIB_PATHS,
             models_to_convert=["area", "wind", "thermal"],
-            output_folder=study.path.parent / "converter_output",
+            output_path=study.path.parent / "converter_output" / study.path.name,
             modeler_scenario_builder_file=sb_file,
         )
 
@@ -804,7 +806,7 @@ class TestScenarioGroupRules:
             mode="hybrid",
             lib_paths=LIB_PATHS,
             models_to_convert=["wind", "thermal"],
-            output_folder=fr_wind.path.parent / "converter_output",
+            output_path=fr_wind.path.parent / "converter_output" / fr_wind.path.name,
             modeler_scenario_builder_file=sb_file,
         )
         converter.process_all()
