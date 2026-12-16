@@ -124,8 +124,8 @@ def test_spillage_of_imports_with_converted_link(
 @pytest.mark.parametrize(
     "models",
     [
-        ["short-term-storage"],
-        ["short-term-storage", "link", "load", "misc_gen", "thermal"],
+        ["st_storage"],
+        ["st_storage", "link", "load", "misc_gen", "thermal"],
     ],
 )
 def test_spillage_of_imports_charging_converted_storage(
@@ -164,7 +164,7 @@ def test_spillage_of_imports_pumped_by_converted_hydro(
             ),
             AreaTestSetup(name="area2", load=200, hydro_max_power=100),
         ],
-        ["hydro"],
+        ["lt_storage"],
         antares_exec_folder,
         LINK_CAPACITY,
         HYDRO_TEST_REL_ACCURACY,

@@ -22,6 +22,7 @@ from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing
     ModelConversionPreprocessor,
 )
 from antares_gems_converter.input_converter.src.main import main
+from antares_gems_converter.input_converter.src.templates import DEFAULT_TEMPLATE_FOLDER
 
 RESOURCES = Path(__file__).parent / "resources"
 STUDY_NAME = "mini_test_batterie_BP23"
@@ -57,28 +58,48 @@ def _run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> P
     return output_path
 
 
+STUDY_SECTION = (
+    "[study]\nstudy_path = {study}\noutput_path = {output}\nlib_paths = {libs}\n"
+)
+
+
 def test_main_hybrid_mode_upper_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     output = _run_main(
         tmp_path,
         monkeypatch,
-        "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-        "lib_paths = {libs}\nmode = HYBRID\n\n[hybrid]\nmodel_list = battery\n",
+        # An empty [hybrid] model_list, as in the former config.ini, is accepted
+        STUDY_SECTION + "mode = HYBRID\nmodel_list = battery\n[hybrid]\nmodel_list =\n",
     )
     system = (output / "input" / "system.yml").read_text()
     assert "fr_battery" in system
     assert "area-connections" in system
 
 
-def test_main_full_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_without_model_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An empty model_list converts the default models, not none
+    output = _run_main(tmp_path, monkeypatch, STUDY_SECTION + "model_list =\n")
+    system = (output / "input" / "system.yml").read_text()
+    assert "id: fr_node" in system and "id: fr_load" in system
+    assert "fr_battery" not in system
+
+
+def test_main_full_mode_with_template_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    load = (DEFAULT_TEMPLATE_FOLDER / "load.yml").read_text(encoding="utf-8")
+    (templates / "my_load.yml").write_text(load.replace("name: load", "name: my_load"))
     output = _run_main(
         tmp_path,
         monkeypatch,
-        "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-        "lib_paths = {libs}\nmode = FULL\n",
+        STUDY_SECTION + f"template_folder = {templates}\nmodel_list = area, my_load\n",
     )
-    assert (output / "input" / "system.yml").is_file()
+    assert "fr_load" in (output / "input" / "system.yml").read_text()
 
 
 def test_main_user_scenario_builder_file(
@@ -107,12 +128,17 @@ def test_main_user_scenario_builder_file(
         ),
         (
             "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-            "lib_paths = {libs}\nmode = hybrid\n",
-            "no 'model_list'",
+            "lib_paths = {libs}\ntemplate_folder = {output}/missing\n",
+            "Invalid path in configuration file.*missing",
         ),
         (
             "[study]\nstudy_path = {study}\noutput_path = {output}\n",
             "No option 'lib_paths'",
+        ),
+        (
+            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
+            "lib_paths = {libs}\nmode = hybrid\n[hybrid]\nmodel_list = battery\n",
+            "'model_list' moved from the 'hybrid' section",
         ),
         (
             "[study]\nstudy_path = {study}\noutput_path = {output}\n"

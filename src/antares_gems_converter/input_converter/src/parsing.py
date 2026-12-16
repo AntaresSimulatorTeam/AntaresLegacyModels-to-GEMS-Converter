@@ -267,6 +267,11 @@ class ConversionTemplate(TemplateBody):
                 f"Template '{self.name}' must have exactly one template "
                 f"parameter, got {len(self.template_parameters)}"
             )
+        if not re.fullmatch(r"[^.]+\.[^.]+", self.model):
+            raise ValueError(
+                f"Template '{self.name}': model must be "
+                f"'<library id>.<model id>', got '{self.model}'"
+            )
         parameter = self.parameter
         if parameter.name not in (ObjectKind.AREA, ObjectKind.LINK):
             raise ValueError(

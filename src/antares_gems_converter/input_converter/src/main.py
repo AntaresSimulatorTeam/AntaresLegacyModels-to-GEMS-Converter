@@ -156,6 +156,13 @@ def main() -> None:
                 PathType(exists=True, file_ok=True)(path)
         except ArgumentTypeError as e:
             sys.exit(f"Aborting: Invalid lib_paths in configuration file: {e}")
+        # Optional: a folder of user conversion templates
+        raw_template_folder = config_parser.get(
+            "study", "template_folder", fallback=""
+        ).strip()
+        template_folder = (
+            path_validator(raw_template_folder) if raw_template_folder else None
+        )
         # Optional: the user's modeler-scenariobuilder.dat, whose groups
         # override those inferred from the legacy scenario builder
         raw_sb_file = config_parser.get(
@@ -188,16 +195,17 @@ def main() -> None:
     except ValueError as e:
         sys.exit(f"Aborting: Invalid 'copy_all' in 'hybrid' section: {e}")
 
-    models_to_convert: Optional[list[str]] = None
-    if mode == ConversionMode.HYBRID:
-        raw_model_list = config_parser.get("hybrid", "model_list", fallback="")
-        models_to_convert = [
-            model.strip() for model in raw_model_list.split(",") if model.strip()
-        ]
-        if not models_to_convert:
-            sys.exit(
-                "Aborting: 'hybrid' mode set but no 'model_list' in 'hybrid' section"
-            )
+    raw_model_list = config_parser.get("study", "model_list", fallback="")
+    # Former location: ignoring it would convert every template
+    if config_parser.get("hybrid", "model_list", fallback="").strip():
+        sys.exit(
+            "Aborting: 'model_list' moved from the 'hybrid' section to the "
+            "'study' section"
+        )
+    # No model listed: the converter's default
+    models_to_convert: Optional[list[str]] = [
+        model.strip() for model in raw_model_list.split(",") if model.strip()
+    ] or None
 
     converter = AntaresStudyConverter(
         study_input=study_path,
@@ -208,6 +216,7 @@ def main() -> None:
         models_to_convert=models_to_convert,
         copy_all=copy_all,
         modeler_scenario_builder_file=modeler_scenario_builder_file,
+        template_folder=template_folder,
         overwrite=overwrite,
     )
     converter.process_all()
