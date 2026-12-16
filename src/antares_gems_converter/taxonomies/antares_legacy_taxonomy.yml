@@ -45,7 +45,7 @@ taxonomy:
         - id: technology
           display-priority: high
 
-    - id: dispatchable_generation
+    - id: thermal_generation
       parent-category: generation
       parameters:
         - id: num_units
@@ -54,15 +54,10 @@ taxonomy:
           display-priority: high
         - id: market_bid_cost
           display-priority: high
-      variables:
-        - id: generation_power
       extra-outputs:
         - id: prop_cost
         - id: non_prop_cost
         - id: actual_num_units_on
-        - id: cluster_availability
-        - id: min_gen_power
-        - id: up_margin
         - id: co2_emissions
         - id: nh3_emissions
         - id: so2_emissions
@@ -79,6 +74,21 @@ taxonomy:
         - id: profit
       properties:
         - id: name
+
+    - id: dispatchable_generation
+      parent-category: thermal_generation
+      variables:
+        - id: generation_power
+      extra-outputs:
+        - id: cluster_availability
+        - id: min_gen_power
+        - id: up_margin
+
+    - id: must_run_generation
+      parent-category: thermal_generation
+      extra-outputs:
+        - id: generation_power
+        - id: minus_generation
 
     - id: fatal_generation
       parent-category: generation

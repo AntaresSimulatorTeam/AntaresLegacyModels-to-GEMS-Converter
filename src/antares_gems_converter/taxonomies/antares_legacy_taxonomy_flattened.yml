@@ -45,6 +45,41 @@ taxonomy:
         - id: technology
           display-priority: high
 
+    - id: thermal_generation
+      parameters:
+        - id: available_power
+          display-priority: high
+        - id: num_units
+          display-priority: high
+        - id: max_power_per_unit
+          display-priority: high
+        - id: market_bid_cost
+          display-priority: high
+      ports:
+        - id: balance_port
+      extra-outputs:
+        - id: prop_cost
+        - id: non_prop_cost
+        - id: actual_num_units_on
+        - id: co2_emissions
+        - id: nh3_emissions
+        - id: so2_emissions
+        - id: nox_emissions
+        - id: pm2_5_emissions
+        - id: pm5_emissions
+        - id: pm10_emissions
+        - id: nmvoc_emissions
+        - id: op1_emissions
+        - id: op2_emissions
+        - id: op3_emissions
+        - id: op4_emissions
+        - id: op5_emissions
+        - id: profit
+      properties:
+        - id: technology
+          display-priority: high
+        - id: name
+
     - id: dispatchable_generation
       parameters:
         - id: available_power
@@ -129,6 +164,43 @@ taxonomy:
         - id: technology
           display-priority: high
         - id: miscellaneous_type
+
+    - id: must_run_generation
+      ports:
+        - id: balance_port
+      parameters:
+        - id: available_power
+          display-priority: high
+        - id: num_units
+          display-priority: high
+        - id: max_power_per_unit
+          display-priority: high
+        - id: market_bid_cost
+          display-priority: high
+      extra-outputs:
+        - id: minus_generation
+        - id: generation_power
+        - id: prop_cost
+        - id: non_prop_cost
+        - id: actual_num_units_on
+        - id: profit
+        - id: co2_emissions
+        - id: nh3_emissions
+        - id: so2_emissions
+        - id: nox_emissions
+        - id: pm2_5_emissions
+        - id: pm5_emissions
+        - id: pm10_emissions
+        - id: nmvoc_emissions
+        - id: op1_emissions
+        - id: op2_emissions
+        - id: op3_emissions
+        - id: op4_emissions
+        - id: op5_emissions
+      properties:
+        - id: technology
+          display-priority: high
+        - id: name
 
     - id: consumption
       extra-outputs:

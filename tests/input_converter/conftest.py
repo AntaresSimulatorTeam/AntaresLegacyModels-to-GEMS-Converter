@@ -9,9 +9,11 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
+import logging
 from pathlib import Path
-from typing import Union
+from typing import Optional, Sequence, Union
 
+import numpy as np
 import pandas as pd
 import pytest
 from antares.craft.model.area import Area, AreaProperties
@@ -24,6 +26,7 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
+from antares_gems_converter.input_converter.src.templates import available_templates
 
 
 @pytest.fixture
@@ -54,6 +57,14 @@ LIB_PATHS = [
     ]
 ]
 
+BUILT_IN_TEMPLATES = available_templates(logging.getLogger(__name__))
+
+
+def load_conversion_template(name: str) -> ConversionTemplate:
+    """The built-in template named `name`."""
+    return BUILT_IN_TEMPLATES[name]
+
+
 # The `exclude` entries a user declares in their templates so that only the
 # battery template converts the battery legacy artefacts: the z_batteries areas
 # (with their clusters and the links they are an end of) and the injection
@@ -74,13 +85,27 @@ INJECTION_CLUSTERS_EXCLUDE = safe_load(
 )
 
 
-def with_exclude(
-    template: ConversionTemplate, entries: list[dict]
+def entry(type_: str, **fields: str) -> dict:
+    """An entry of `include` or `exclude`, its id made of its fields."""
+    return {
+        "id": "_".join([type_, *fields.values()]),
+        "object-properties": {"type": type_, **fields},
+    }
+
+
+def with_entries(
+    template: ConversionTemplate,
+    include: Optional[list[dict]] = None,
+    exclude: Sequence[dict] = (),
 ) -> ConversionTemplate:
-    """Return a copy of `template` whose `exclude` also has `entries`."""
-    data = template.model_dump()
+    """A copy of `template` with `include`, if given, and `exclude` added to
+    its own exclusions."""
+    # exclude_unset: a dumped `include: None` would read as `include:` left empty
+    data = template.model_dump(exclude_unset=True)
     parameter = data["template_parameters"][0]
-    parameter["exclude"] = (parameter["exclude"] or []) + entries
+    if include is not None:
+        parameter["include"] = include
+    parameter["exclude"] = (parameter.get("exclude") or []) + list(exclude)
     return ConversionTemplate.model_validate(data)
 
 
@@ -93,10 +118,14 @@ def exclude_battery_artefacts(
         model: (
             template
             if model == "battery"
-            else with_exclude(
+            else with_entries(
                 template,
-                BATTERY_AREAS_EXCLUDE
-                + (INJECTION_CLUSTERS_EXCLUDE if model == "thermal" else []),
+                exclude=BATTERY_AREAS_EXCLUDE
+                + (
+                    INJECTION_CLUSTERS_EXCLUDE
+                    if model in ("thermal", "thermal_must_run")
+                    else []
+                ),
             )
         )
         for model, template in templates.items()
@@ -122,6 +151,11 @@ def create_dataframe_from_constant(
     return pd.DataFrame(data)
 
 
+def create_varying_dataframe(lines: int = 8760) -> pd.DataFrame:
+    """A single non-constant series (1 to 2), written to a .tsv file, not as a scalar."""
+    return pd.DataFrame(np.linspace(1, 2, lines))
+
+
 @pytest.fixture
 def local_study_w_areas(local_study) -> Study:
     """
@@ -142,13 +176,17 @@ def local_study_w_links(local_study_w_areas) -> Study:
     """
     Create an empty study
     Create 2 areas with custom area properties
-    Create another area and 3 links
+    Create another area and 3 links, with varying capacities
     """
     local_study_w_areas.create_area("at")
     links_to_create = ["fr_at", "at_it", "fr_it"]
     for link in links_to_create:
         area_from, area_to = link.split("_")
-        local_study_w_areas.create_link(area_from=area_from, area_to=area_to)
+        created_link = local_study_w_areas.create_link(
+            area_from=area_from, area_to=area_to
+        )
+        created_link.set_capacity_direct(create_varying_dataframe())
+        created_link.set_capacity_indirect(create_varying_dataframe())
 
     return local_study_w_areas
 
@@ -235,12 +273,13 @@ def local_study_with_st_storage(
     Create another area and 3 links
     Create a thermal cluster
     Create a renewable cluster
-    Create a short term storage
+    Create a short term storage, with a varying injection modulation
     """
     storage_name = "storage_1"
-    local_study_with_renewable.get_areas()["fr"].create_st_storage(
+    storage = local_study_with_renewable.get_areas()["fr"].create_st_storage(
         storage_name, properties=default_storage_cluster_properties
     )
+    storage.set_pmax_injection(create_varying_dataframe() / 2)
     return local_study_with_renewable
 
 

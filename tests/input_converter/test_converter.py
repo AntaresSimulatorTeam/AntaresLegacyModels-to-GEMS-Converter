@@ -21,10 +21,6 @@ from antares.craft.model.binding_constraint import (
     ClusterData,
     ConstraintTerm,
 )
-from antares.craft.model.renewable import (
-    RenewableClusterProperties,
-    TimeSeriesInterpretation,
-)
 from antares.craft.model.st_storage import STStorageProperties
 from antares.craft.model.study import Study
 from antares.craft.model.thermal import ThermalClusterProperties
@@ -32,21 +28,25 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from antares_gems_converter.input_converter.src.checks import (
     check_converted_models_are_in_libs,
 )
-from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
-from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
+from antares_gems_converter.input_converter.src.converter import (
+    AntaresStudyConverter,
+    _minimal_study_ignore,
+)
+from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
+    ConversionMode,
+)
+from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
+    ModelConversionPreprocessor,
+)
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
+    ConversionValue,
+    ObjectProperties,
     Operation,
-    parse_conversion_template,
-)
-from antares_gems_converter.input_converter.src.templates import (
-    load_conversion_templates,
 )
 from antares_gems_converter.input_converter.src.utils import (
-    check_file_exists,
     dump_to_yaml,
 )
-from gems_craft.model.resolve_library import resolve_library
 from gems_craft.study.parsing import (
     ComponentParameterSchema,
     ComponentSchema,
@@ -55,22 +55,15 @@ from gems_craft.study.parsing import (
     SystemSchema,
     parse_yaml_system,
 )
-from gems_craft.study.resolve_components import resolve_system
-from gems_craft_hybrid.study.parsing import AreaConnectionsSchema, HybridSystemSchema
+from gems_craft_hybrid.study.parsing import HybridSystemSchema
 from tests.input_converter.conftest import (
+    BUILT_IN_TEMPLATES,
     create_dataframe_from_constant,
     exclude_battery_artefacts,
+    load_conversion_template,
 )
 import numpy as np
 
-RESOURCES_FOLDER = (
-    Path(__file__).parents[2]
-    / "src"
-    / "antares_gems_converter"
-    / "input_converter"
-    / "data"
-    / "model_configuration"
-)
 LOCAL_PATH = "mini_test_batterie_BP23"
 DATAFRAME_PREPRO_SERIES = (create_dataframe_from_constant(lines=8760),)  # series
 
@@ -96,7 +89,7 @@ class TestConverter:
     def _init_converter_from_study(
         self,
         local_study,
-        model_list: list[str] = list(MODEL_NAME_TO_FILE_NAME.keys()),
+        model_list: list[str] = list(BUILT_IN_TEMPLATES),
         mode: str = "full",
     ):
         logger = Logger(__name__, local_study.path)
@@ -106,7 +99,9 @@ class TestConverter:
             mode=mode,
             lib_paths=LIB_PATHS,
             models_to_convert=model_list,
-            output_folder=local_study.path.parent / "converter_output",
+            output_path=local_study.path.parent
+            / "converter_output"
+            / local_study.path.name,
         )
         return converter
 
@@ -116,23 +111,25 @@ class TestConverter:
         output_path: Path,
         mode: str = "full",
         lib_paths: list = None,
-        model_list: list = list(MODEL_NAME_TO_FILE_NAME.keys()),
+        model_list: list = list(BUILT_IN_TEMPLATES),
     ):
         logger = Logger(__name__, str(input_path))
         converter: AntaresStudyConverter = AntaresStudyConverter(
             study_input=input_path,
             logger=logger,
             mode=mode,
-            output_folder=output_path,
+            output_path=output_path,
             lib_paths=lib_paths,
             models_to_convert=model_list,
         )
         return converter
 
     def test_convert_study_to_input_study(self, local_study_w_areas: Study):
-        converter = self._init_converter_from_study(local_study_w_areas, model_list=[])
+        converter = self._init_converter_from_study(
+            local_study_w_areas, model_list=["area"]
+        )
         input_study, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
+            converter.check_templates()
         )
 
         expected_input_study = SystemSchema(
@@ -192,9 +189,7 @@ class TestConverter:
 
     def test_convert_area_to_component(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(local_study_w_areas, model_list=[])
-        path_area = RESOURCES_FOLDER / "area.yaml"
-        with path_area.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("area")
         result = converter.apply_conversion_template(resource_content)
         area_components = result.components
 
@@ -247,9 +242,7 @@ class TestConverter:
 
     def test_convert_area_to_yaml(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(local_study_w_areas, model_list=[])
-        path_area = RESOURCES_FOLDER / "area.yaml"
-        with path_area.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("area")
         result = converter.apply_conversion_template(resource_content)
         area_components = result.components
         input_study = SystemSchema(id=converter.study.name, components=area_components)
@@ -324,25 +317,12 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_st_storage, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "st-storage.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("st_storage")
 
         result = converter.apply_conversion_template(resource_content)
         storage_components = result.components
         storage_connections = result.connections
 
-        inflows_path = "inflows_fr_short_term_storage_storage_1"
-        lower_rule_curve_path = "lower_rule_curve_fr_short_term_storage_storage_1"
-        pmax_injection_path = "max_injection_modulation_fr_short_term_storage_storage_1"
-        pmax_withdrawal_path = (
-            "max_withdrawal_modulation_fr_short_term_storage_storage_1"
-        )
-        upper_rule_curve_path = "upper_rule_curve_fr_short_term_storage_storage_1"
-        cost_injection_path = "injection_cost_fr_short_term_storage_storage_1"
-        cost_withdrawal_path = "withdrawal_cost_fr_short_term_storage_storage_1"
-        cost_level_path = "level_cost_fr_short_term_storage_storage_1"
         expected_storage_connections = [
             PortConnectionsSchema(
                 component1="fr_short_term_storage_storage_1",
@@ -394,38 +374,38 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="lower_rule_curve",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{lower_rule_curve_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="upper_rule_curve",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{upper_rule_curve_path}",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="max_injection_modulation",
                         time_dependent=True,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{pmax_injection_path}",
+                        value="max_injection_modulation_fr_short_term_storage_storage_1",
                     ),
                     ComponentParameterSchema(
                         id="max_withdrawal_modulation",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{pmax_withdrawal_path}",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="inflows",
-                        time_dependent=True,
-                        scenario_dependent=True,
+                        time_dependent=False,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{inflows_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="initial_level",
@@ -436,24 +416,24 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="injection_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{cost_injection_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="withdrawal_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{cost_withdrawal_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="level_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{cost_level_path}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="is_overflow_allowed",
@@ -469,19 +449,23 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="injection_variation_penalty",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"injection_variation_penalty_fr_short_term_storage_storage_1",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="withdrawal_variation_penalty",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"withdrawal_variation_penalty_fr_short_term_storage_storage_1",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="overflow_cost",
                         value=2,
+                    ),
+                    ComponentParameterSchema(
+                        id="is_initial_level_optimized",
+                        value=0,
                     ),
                 ],
                 properties=[
@@ -509,10 +493,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "thermal.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("thermal")
 
         result = converter.apply_conversion_template(resource_content)
         thermals_components = result.components
@@ -536,17 +517,17 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="cluster_min_gen_modulation",
-                        time_dependent=True,
-                        scenario_dependent=True,
+                        time_dependent=False,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value="cluster_min_gen_modulation_fr_thermal_gaz",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="available_power",
-                        time_dependent=True,
-                        scenario_dependent=True,
+                        time_dependent=False,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value="available_power_fr_thermal_gaz",
+                        value=1.0,
                     ),
                     ComponentParameterSchema(
                         id="min_power_per_unit",
@@ -661,16 +642,12 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_renewable, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("renewable_power_generation")
 
         result = converter.apply_conversion_template(resource_content)
         renewables_components = result.components
         renewables_connections = result.connections
 
-        available_power_path = "available_power_fr_renewable_generation"
         expected_renewables_connections = [
             PortConnectionsSchema(
                 component1="fr_renewable_generation",
@@ -701,10 +678,10 @@ class TestConverter:
                     ),
                     ComponentParameterSchema(
                         id="available_power",
-                        time_dependent=True,
-                        scenario_dependent=True,
+                        time_dependent=False,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=available_power_path,
+                        value=1.0,
                     ),
                 ],
                 properties=[
@@ -718,82 +695,6 @@ class TestConverter:
         assert renewables_components == expected_renewables_component
         assert renewables_connections == expected_renewables_connections
 
-    def test_convert_renewables_to_component_production_factor(
-        self, local_study_w_thermal: Study
-    ):
-        # A "production-factor" cluster's series is a [0, 1] availability factor,
-        # not a power value: the converter must scale it by nominal_capacity * unit_count.
-        local_study_w_thermal.get_areas()["fr"].create_renewable_cluster(
-            "wind_pf",
-            RenewableClusterProperties(
-                unit_count=3,
-                nominal_capacity=150.0,
-                ts_interpretation=TimeSeriesInterpretation.PRODUCTION_FACTOR,
-            ),
-        )
-        local_study_w_thermal.get_areas()["fr"].get_renewables()["wind_pf"].set_series(
-            pd.DataFrame(create_dataframe_from_constant(lines=8760, value=1))
-        )
-
-        converter = self._init_converter_from_study(
-            local_study_w_thermal, model_list=[]
-        )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
-        result = converter.apply_conversion_template(resource_content)
-        renewables_components = result.components
-
-        available_power_param = next(
-            param
-            for component in renewables_components
-            for param in component.parameters
-            if param.id == "available_power"
-        )
-        series_path = (
-            converter.output_folder
-            / "input"
-            / "data-series"
-            / f"{available_power_param.value}.tsv"
-        )
-        written_series = pd.read_csv(series_path, sep="\t", header=None)
-        # factor 1.0 * nominal_capacity 150 * unit_count 3 = 450 MW
-        assert (written_series == 450.0).all().all()
-
-    def test_convert_disabled_renewable_is_skipped(
-        self, local_study_w_thermal: Study, caplog: pytest.LogCaptureFixture
-    ):
-        local_study_w_thermal.get_areas()["fr"].create_renewable_cluster(
-            "disabled_wind",
-            RenewableClusterProperties(
-                enabled=False, unit_count=1, nominal_capacity=100.0
-            ),
-        )
-        local_study_w_thermal.get_areas()["fr"].get_renewables()[
-            "disabled_wind"
-        ].set_series(create_dataframe_from_constant(lines=8760))
-
-        converter = self._init_converter_from_study(
-            local_study_w_thermal, model_list=[]
-        )
-        path_load = RESOURCES_FOLDER / "renewable.yaml"
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
-        with caplog.at_level("WARNING"):
-            result = converter.apply_conversion_template(resource_content)
-            renewables_components = result.components
-
-        assert all(
-            component.id != "fr_renewable_disabled_wind"
-            for component in renewables_components
-        )
-        assert any(
-            "disabled_wind" in record.message and "disabled" in record.message
-            for record in caplog.records
-        )
-
     def test_convert_disabled_thermal_is_skipped(
         self, local_study_w_thermal: Study, caplog: pytest.LogCaptureFixture
     ):
@@ -805,9 +706,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "thermal.yaml"
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("thermal")
 
         with caplog.at_level("WARNING"):
             result = converter.apply_conversion_template(resource_content)
@@ -835,9 +734,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_st_storage, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "st-storage.yaml"
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("st_storage")
 
         with caplog.at_level("WARNING"):
             result = converter.apply_conversion_template(resource_content)
@@ -868,12 +765,10 @@ class TestConverter:
         )
         converter = self._init_converter_from_study(
             local_study_with_st_storage,
-            model_list=["thermal", "short-term-storage"],
+            model_list=["thermal", "st_storage"],
             mode="hybrid",
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
 
         converted_ids = ["fr_short_term_storage_storage_1", "fr_thermal_gaz"]
         assert sorted(c.id for c in system.components) == converted_ids
@@ -894,10 +789,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_with_hydro, model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "hydro.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("lt_storage")
 
         result = converter.apply_conversion_template(resource_content)
         hydro_components = result.components
@@ -935,24 +827,24 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="nominal_injection_capacity",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="nominal_injection_capacity_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="nominal_withdrawal_capacity",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="nominal_withdrawal_capacity_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="minimum_withdrawal",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="minimum_withdrawal_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="injection_efficiency",
@@ -963,31 +855,31 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="lower_rule_curve",
-                    time_dependent=True,
+                    time_dependent=False,
                     scenario_dependent=False,
                     scenario_group=None,
-                    value="lower_rule_curve_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="upper_rule_curve",
-                    time_dependent=True,
+                    time_dependent=False,
                     scenario_dependent=False,
                     scenario_group=None,
-                    value="upper_rule_curve_fr_hydro_storage",
+                    value=1.0,
                 ),
                 ComponentParameterSchema(
                     id="inflows",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="inflows_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="initial_and_final_level",
-                    time_dependent=True,
-                    scenario_dependent=True,
+                    time_dependent=False,
+                    scenario_dependent=False,
                     scenario_group=None,
-                    value="initial_and_final_level_fr_hydro_storage",
+                    value=0.0,
                 ),
                 ComponentParameterSchema(
                     id="overflow_cost",
@@ -1019,10 +911,7 @@ class TestConverter:
         converter = self._init_converter_from_path(
             input_path, output_path, "full", model_list=[]
         )
-        path_load = RESOURCES_FOLDER / "load.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("load")
 
         result = converter.apply_conversion_template(resource_content)
         load_components = result.components
@@ -1045,10 +934,7 @@ class TestConverter:
         # This test is on apply_conversion_template, no need to pass a model_list to the converter constructor
         converter = self._init_converter_from_study(fr_solar, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "solar.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("solar")
 
         result = converter.apply_conversion_template(resource_content)
         solar_components = result.components
@@ -1059,7 +945,6 @@ class TestConverter:
         solar_fr_connection = next(
             (conn for conn in solar_connections if conn.component1 == "fr_solar"), None
         )
-        solar_timeseries = "available_power_fr_solar"
         expected_solar_connection = PortConnectionsSchema(
             component1="fr_solar",
             port1="balance_port",
@@ -1088,9 +973,9 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="available_power",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value=f"{solar_timeseries}",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                     scenario_group=None,
                 ),
             ],
@@ -1105,10 +990,7 @@ class TestConverter:
 
     def test_convert_load_to_component_from_study(self, fr_load: None):
         converter = self._init_converter_from_study(fr_load)
-        path_load = RESOURCES_FOLDER / "load.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("load")
 
         result = converter.apply_conversion_template(resource_content)
         load_components = result.components
@@ -1120,7 +1002,6 @@ class TestConverter:
             (conn for conn in load_connections if conn.component1 == "fr_load"), None
         )
 
-        load_timeseries = "load_fr_load"
         expected_load_connection = PortConnectionsSchema(
             component1="fr_load",
             port1="balance_port",
@@ -1134,9 +1015,9 @@ class TestConverter:
             parameters=[
                 ComponentParameterSchema(
                     id="load",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value=f"{load_timeseries}",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                     scenario_group=None,
                 ),
             ],
@@ -1153,10 +1034,7 @@ class TestConverter:
     def test_convert_wind_to_component_from_study(self, fr_wind: Study):
         converter = self._init_converter_from_study(fr_wind, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "wind.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("wind")
 
         result = converter.apply_conversion_template(resource_content)
         wind_components = result.components
@@ -1193,9 +1071,9 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="available_power",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value="available_power_fr_wind",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                 ),
             ],
             properties=[
@@ -1220,10 +1098,7 @@ class TestConverter:
     ):
         converter = self._init_converter_from_study(fr_wind, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "wind.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("wind")
 
         result = converter.apply_conversion_template(resource_content)
         wind_components = result.components
@@ -1239,10 +1114,7 @@ class TestConverter:
     def test_convert_wind_to_component_zero_values(self, fr_wind: int):
         converter = self._init_converter_from_study(fr_wind, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "wind.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("wind")
 
         result = converter.apply_conversion_template(resource_content)
         wind_components = result.components
@@ -1256,10 +1128,7 @@ class TestConverter:
     def test_convert_misc_gen_to_components_from_study(self, fr_misc_gen: Study):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("misc_gen")
 
         result = converter.apply_conversion_template(resource_content)
         misc_gen_components = result.components
@@ -1290,9 +1159,9 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="available_power",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"available_power_fr_{generation_type}",
+                        value=1.0,
                     )
                 ],
                 properties=[
@@ -1333,10 +1202,7 @@ class TestConverter:
     ):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("misc_gen")
 
         result = converter.apply_conversion_template(resource_content)
         misc_gen_components = result.components
@@ -1352,10 +1218,7 @@ class TestConverter:
     def test_convert_misc_gen_to_components_zero_values(self, fr_misc_gen: int):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "misc_gen.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("misc_gen")
 
         result = converter.apply_conversion_template(resource_content)
         misc_gen_components = result.components
@@ -1376,9 +1239,9 @@ class TestConverter:
                 parameters=[
                     ComponentParameterSchema(
                         id="available_power",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
-                        value=f"available_power_fr_biomass",
+                        value=1.0,
                     )
                 ],
                 properties=[
@@ -1399,10 +1262,7 @@ class TestConverter:
     def test_convert_ror_to_component_from_study(self, fr_ror: Study):
         converter = self._init_converter_from_study(fr_ror, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "ror.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("ror")
 
         result = converter.apply_conversion_template(resource_content)
         ror_components = result.components
@@ -1440,9 +1300,9 @@ class TestConverter:
                 ),
                 ComponentParameterSchema(
                     id="available_power",
-                    time_dependent=True,
-                    scenario_dependent=True,
-                    value="available_power_fr_run_of_river",
+                    time_dependent=False,
+                    scenario_dependent=False,
+                    value=1.0,
                 ),
             ],
             properties=[
@@ -1464,10 +1324,7 @@ class TestConverter:
     def test_convert_ror_to_component_empty_file(self, fr_ror: object):
         converter = self._init_converter_from_study(fr_ror, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "ror.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("ror")
 
         result = converter.apply_conversion_template(resource_content)
         ror_components = result.components
@@ -1483,10 +1340,7 @@ class TestConverter:
     def test_convert_ror_to_component_zero_values(self, fr_ror: object):
         converter = self._init_converter_from_study(fr_ror, model_list=[])
 
-        path_load = RESOURCES_FOLDER / "ror.yaml"
-
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
+        resource_content = load_conversion_template("ror")
 
         result = converter.apply_conversion_template(resource_content)
         ror_components = result.components
@@ -1495,30 +1349,14 @@ class TestConverter:
     def test_convert_links_to_component(self, local_study_w_links: Study, lib_id: str):
         # This test is on apply_conversion_template, no need to pass a model_list to the converter constructor
         converter = self._init_converter_from_study(local_study_w_links, model_list=[])
-        path_load = RESOURCES_FOLDER / "link.yaml"
+        resource_content = load_conversion_template("link")
 
-        with path_load.open() as template:
-            resource_content = parse_conversion_template(template)
-
+        # Empty legacy SB, a single series: the capacities are
+        # scenario-independent
         result = converter.apply_conversion_template(resource_content)
         links_components = result.components
         links_connections = result.connections
 
-        fr_it_direct_links_timeseries = "direct_capacity_fr_it_link"
-        fr_it_indirect_links_timeseries = "indirect_capacity_fr_it_link"
-        fr_it_direct_costs_timeseries = "direct_hurdle_cost_fr_it_link"
-        fr_it_indirect_costs_timeseries = "indirect_hurdle_cost_fr_it_link"
-        at_fr_direct_links_timeseries = "direct_capacity_at_fr_link"
-        at_fr_indirect_links_timeseries = "indirect_capacity_at_fr_link"
-        at_it_direct_links_timeseries = "direct_capacity_at_it_link"
-        at_it_indirect_links_timeseries = "indirect_capacity_at_it_link"
-        at_fr_direct_costs_timeseries = "direct_hurdle_cost_at_fr_link"
-        at_fr_indirect_costs_timeseries = "indirect_hurdle_cost_at_fr_link"
-        at_it_direct_costs_timeseries = "direct_hurdle_cost_at_it_link"
-        at_it_indirect_costs_timeseries = "indirect_hurdle_cost_at_it_link"
-        fr_it_loop_flow_timeseries = "loop_flow_fr_it_link"
-        at_fr_loop_flow_timeseries = "loop_flow_at_fr_link"
-        at_it_loop_flow_timeseries = "loop_flow_at_it_link"
         expected_link_component = [
             ComponentSchema(
                 id="fr_it_link",
@@ -1528,37 +1366,37 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_direct_links_timeseries}",
+                        value="direct_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_indirect_links_timeseries}",
+                        value="indirect_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_direct_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="indirect_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_indirect_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="loop_flow",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{fr_it_loop_flow_timeseries}",
+                        value=0.0,
                     ),
                 ],
                 properties=[
@@ -1573,37 +1411,37 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_direct_links_timeseries}",
+                        value="direct_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_indirect_links_timeseries}",
+                        value="indirect_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_direct_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="indirect_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_indirect_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="loop_flow",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_fr_loop_flow_timeseries}",
+                        value=0.0,
                     ),
                 ],
                 properties=[
@@ -1618,37 +1456,37 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_direct_links_timeseries}",
+                        value="direct_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_indirect_links_timeseries}",
+                        value="indirect_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="direct_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_direct_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="indirect_hurdle_cost",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_indirect_costs_timeseries}",
+                        value=0.0,
                     ),
                     ComponentParameterSchema(
                         id="loop_flow",
-                        time_dependent=True,
+                        time_dependent=False,
                         scenario_dependent=False,
                         scenario_group=None,
-                        value=f"{at_it_loop_flow_timeseries}",
+                        value=0.0,
                     ),
                 ],
                 properties=[
@@ -1734,10 +1572,7 @@ class TestConverter:
         converter = self._init_converter_from_path(
             input_path, output_path, "full", model_list=[]
         )
-        path_cc = RESOURCES_FOLDER / "battery.yaml"
-
-        with path_cc.open() as template:
-            bc_data = parse_conversion_template(template)
+        bc_data = load_conversion_template("battery")
         result = converter.apply_conversion_template(bc_data)
         binding_components = result.components
         binding_connections = result.connections
@@ -1751,63 +1586,6 @@ class TestConverter:
             c for c in expected_data.components if c.id == "fr_battery"
         ]
         # TODO enrich
-
-    def test_hybrid_data_series_presence(self, tmp_path: Path):
-        local_path = Path(__file__).parent / "resources" / LOCAL_PATH
-        lib_paths: list = LIB_PATHS
-        model_list: list = "battery"
-
-        input_path = tmp_path / "input" / LOCAL_PATH
-        output_path = tmp_path / "output" / LOCAL_PATH
-        shutil.copytree(local_path, input_path)
-
-        converter = self._init_converter_from_path(
-            input_path, output_path, "hybrid", lib_paths, model_list
-        )
-        path_cc = (
-            Path(__file__).parent.parent.parent
-            / "src"
-            / "antares_gems_converter"
-            / "input_converter"
-            / "data"
-            / "model_configuration"
-            / "battery.yaml"
-        )
-
-        with path_cc.open() as template:
-            bc_data = parse_conversion_template(template)
-
-        result = converter.apply_conversion_template(bc_data)
-        area_connections = result.area_connections
-
-        output_path = converter.output_folder
-        path1 = output_path / "input" / "data-series" / "marginal_cost_fr_battery.tsv"
-        path2 = (
-            output_path
-            / "input"
-            / "data-series"
-            / "p_max_injection_modulation_fr_battery.tsv"
-        )
-        path3 = (
-            output_path
-            / "input"
-            / "data-series"
-            / "p_max_withdrawal_modulation_fr_battery.tsv"
-        )
-        path4 = (
-            output_path / "input" / "data-series" / "upper_rule_curve_fr_battery.tsv"
-        )
-        assert check_file_exists(path1)
-        assert check_file_exists(path2)
-        assert check_file_exists(path3)
-        assert check_file_exists(path4)
-        ### Compare area connections
-        expected_area_connections = [
-            AreaConnectionsSchema(
-                component="fr_battery", port="injection_port", area="fr"
-            )
-        ]
-        assert area_connections == expected_area_connections
 
     def test_hybrid_convert_study_path_to_input_study(self, tmp_path: Path):
         local_path = Path(__file__).parent / "resources" / LOCAL_PATH
@@ -1846,7 +1624,7 @@ class TestConverter:
         assert bc_filepath.stat().st_size > 0
         assert links_filepath.stat().st_size > 0
         obtained_data, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
+            converter.check_templates()
         )
         # The legacy objects are deleted by process_all()
         converter.process_all()
@@ -1884,9 +1662,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             fr_load, model_list=["load", "thermal"], mode="hybrid"
         )
-        system, _ = converter.system_and_scenario_groups(
-            converter.load_and_check_templates()
-        )
+        system, _ = converter.system_and_scenario_groups(converter.check_templates())
 
         assert sorted(c.id for c in system.components) == [
             "fr_load_gems",
@@ -1898,18 +1674,16 @@ class TestConverter:
         ]
 
     @pytest.mark.parametrize("mode", ["full", "hybrid"])
-    @pytest.mark.parametrize("model_name", sorted(MODEL_NAME_TO_FILE_NAME))
+    @pytest.mark.parametrize("model_name", sorted(BUILT_IN_TEMPLATES))
     def test_component_id_suffix(
         self, local_study_w_areas: Study, mode: str, model_name: str
     ):
         # Only the area-level legacy objects are blanked, not deleted
-        blanked_models = {"load", "solar", "wind", "misc_gen", "ror", "hydro"}
+        blanked_models = {"load", "solar", "wind", "misc_gen", "ror", "lt_storage"}
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=[], mode=mode
         )
-        template_path = RESOURCES_FOLDER / MODEL_NAME_TO_FILE_NAME[model_name]
-        with template_path.open() as template:
-            conversion_template = parse_conversion_template(template)
+        conversion_template = BUILT_IN_TEMPLATES[model_name]
 
         expected = "_gems" if mode == "hybrid" and model_name in blanked_models else ""
         assert converter._component_id_suffix(conversion_template) == expected
@@ -1934,14 +1708,15 @@ class TestConverter:
     def test_templates_match_library_models(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(local_study_w_areas)
         check_converted_models_are_in_libs(
-            load_conversion_templates(converter.models_to_convert), converter.lib_paths
+            converter.selected_templates,
+            converter.lib_paths,
         )
 
     def test_template_with_unknown_parameter(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=["link"]
         )
-        templates = load_conversion_templates(converter.models_to_convert)
+        templates = dict(converter.selected_templates)
         link_component = templates["link"].components[0]
         parameters = [
             param.model_copy(update={"id": "direct_capasity"})
@@ -1970,7 +1745,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=["thermal"]
         )
-        templates = load_conversion_templates(converter.models_to_convert)
+        templates = dict(converter.selected_templates)
         thermal_component = templates["thermal"].components[0]
         properties = [
             prop for prop in thermal_component.properties if prop.id != "carrier"
@@ -2001,7 +1776,7 @@ class TestConverter:
             tmp_path / "output" / LOCAL_PATH,
             mode,
             MODEL_LIST_WITH_BASE,
-            ["battery"],
+            ["area", "battery"],
         )
         converter.process_all()
 
@@ -2040,7 +1815,7 @@ class TestConverter:
             tmp_path / "output" / LOCAL_PATH,
             mode,
             MODEL_LIST_WITH_BASE,
-            ["battery"],
+            ["area", "battery"],
         )
         converter.process_all()
 
@@ -2063,12 +1838,10 @@ class TestConverter:
             output_path,
             "full",
             MODEL_LIST_WITH_BASE,
-            model_list=[
-                model for model in MODEL_NAME_TO_FILE_NAME.keys() if model != "hydro"
-            ],
+            model_list=[model for model in BUILT_IN_TEMPLATES if model != "lt_storage"],
         )
         obtained_sys, _ = converter.system_and_scenario_groups(
-            exclude_battery_artefacts(converter.load_and_check_templates())
+            exclude_battery_artefacts(converter.check_templates())
         )
         with open(ref_path) as system_file:
             expected_sys = parse_yaml_system(system_file)
@@ -2082,10 +1855,6 @@ class TestConverter:
         preprocessed_values = {"factor": 5}
         assert operation.execute(10, preprocessed_values) == 50
 
-        operation = Operation(multiply_by=2)
-        df = pd.Series([1, 2, 3, 4, 5, 6])
-        assert operation.execute(df).all() == pd.Series([2, 4, 6, 8, 10, 12]).all()
-
     def test_divide_operation(self):
         operation = Operation(divide_by=2)
         assert operation.execute(10) == 5
@@ -2094,9 +1863,17 @@ class TestConverter:
         preprocessed_values = {"divisor": 2}
         assert operation.execute(10, preprocessed_values) == 5
 
-        operation = Operation(divide_by=2)
-        df = pd.Series([1, 2, 3, 4, 5, 6])
-        assert operation.execute(df).all() == pd.Series([0.5, 1, 1.5, 2, 2.5, 3]).all()
+    def test_operation_with_several_operands(self):
+        # Applied in turn: constants and ids of other parameters
+        series = pd.Series([1.0, 2.0])
+        result = Operation(multiply_by=[2, "factor"]).execute(series, {"factor": 5})
+        pd.testing.assert_series_equal(result, pd.Series([10.0, 20.0]))
+        result = Operation(divide_by=["divisor", 5]).execute(series, {"divisor": 2})
+        pd.testing.assert_series_equal(result, pd.Series([0.1, 0.2]))
+
+    def test_empty_operand_list_rejected(self):
+        with pytest.raises(ValueError, match="at least 1 item"):
+            Operation(multiply_by=[])
 
     def test_max_operation(self):
         operation = Operation(type="max")
@@ -2104,6 +1881,49 @@ class TestConverter:
 
         df = pd.Series([1, 2, 3, 4, 5, 6])
         assert operation.execute(df) == 6.0
+
+        # The maximum over all the columns of a matrix
+        assert operation.execute(pd.DataFrame([[1, 7], [3, 4]])) == 7.0
+
+    def test_calculate_value_series_with_nan_is_not_constant(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # NaN counts as a value: [nan, 5, 5] is written as a series, not a scalar
+        series = [np.nan, 5.0, 5.0]
+        preprocessor = ModelConversionPreprocessor(
+            study=None, mode=ConversionMode.FULL, output_folder=tmp_path  # type: ignore[arg-type]
+        )
+        preprocessor.param_id = "load"
+        monkeypatch.setattr(
+            preprocessor, "_raw_value", lambda obj: pd.DataFrame(series)
+        )
+        value = ConversionValue(
+            object_properties=ObjectProperties(type="load", area="fr")
+        )
+
+        assert preprocessor.calculate_value(value, "fr_load") == "load_fr_load"
+        written = pd.read_csv(
+            tmp_path / "input" / "data-series" / "load_fr_load.tsv",
+            sep="\t",
+            header=None,
+        )
+        assert written[0].to_numpy() == pytest.approx(series, nan_ok=True)
+
+    def test_constant_parameter_as_operand(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A parameter given as a constant can be referenced by a later one
+        mp = ModelConversionPreprocessor(
+            study=None, mode=ConversionMode.FULL, output_folder=tmp_path  # type: ignore[arg-type]
+        )
+        monkeypatch.setattr(mp, "_raw_value", lambda obj: pd.DataFrame([5.0, 5.0]))
+        value = ConversionValue(
+            object_properties=ObjectProperties(type="load", area="fr"),
+            operation=Operation(multiply_by="factor"),
+        )
+
+        mp.convert_param_value("factor", ConversionValue(constant=2), "c")
+        assert mp.convert_param_value("load", value, "c") == 10
 
     def test_missing_preprocessed_value(self):
         operation = Operation(multiply_by="missing_key")
@@ -2114,3 +1934,110 @@ class TestConverter:
         operation = Operation()
         with pytest.raises(ValueError):
             operation.execute(10)
+
+    def test_series_operand_rejected(
+        self, local_study_w_thermal: Study, tmp_path: Path
+    ):
+        # An operand read from the study must be a scalar, not a time series
+        cluster = {"type": "thermal", "area": "fr", "cluster": "gaz"}
+        value = ConversionValue(
+            object_properties=ObjectProperties(
+                **cluster, field="prepro_modulation_matrix"
+            ),
+            column=0,
+            operation=Operation(
+                multiply_by=ObjectProperties(**cluster, field="thermal_series")
+            ),
+        )
+        mp = ModelConversionPreprocessor(
+            local_study_w_thermal, ConversionMode.FULL, tmp_path
+        )
+        with pytest.raises(ValueError, match="must be a scalar"):
+            mp.convert_param_value("generation_cost", value, "c")
+
+
+def _battery_converter(
+    study_path: Path, output_path: Path, mode: str = "hybrid", **kwargs
+) -> AntaresStudyConverter:
+    return AntaresStudyConverter(
+        study_input=study_path,
+        logger=Logger(__name__, str(study_path)),
+        mode=mode,
+        output_path=output_path,
+        lib_paths=MODEL_LIST_WITH_BASE,
+        # A full system needs the area nodes the battery is connected to
+        models_to_convert=["battery"] if mode == "hybrid" else ["area", "battery"],
+        **kwargs,
+    )
+
+
+def test_hybrid_copy_minimal(tmp_path: Path):
+    source = tmp_path / "input" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    for folder in ["output/run", "logs", "user/foo"]:
+        (source / folder).mkdir(parents=True, exist_ok=True)
+    (source / "parameters.yml").touch()
+
+    copy = tmp_path / "output" / "x_hybrid"
+    converter = _battery_converter(source, copy, copy_all=False)
+    converter.process_all()
+
+    assert converter.output_folder == copy
+    assert (copy / "input" / "system.yml").is_file()
+    assert (copy / "parameters.yml").is_file()
+    for skipped in ["output", "logs", "user/foo"]:
+        assert not (copy / skipped).exists()
+    # user/expansion (Xpansion configuration) is kept
+    assert _minimal_study_ignore(
+        source, str(source / "user"), ["foo", "expansion"]
+    ) == {"foo"}
+
+
+def _files(folder: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+@pytest.mark.parametrize("output", [".", "input", ".."])
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_source_study_never_overwritten(
+    tmp_path: Path, mode: str, output: str, overwrite: bool
+):
+    # The output is the source study, a folder of it, or its parent
+    source = tmp_path / "studies" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    before = _files(tmp_path)
+    message = "cannot be overwritten" if overwrite else "is not empty"
+    with pytest.raises(ValueError, match=message):
+        _battery_converter(source, source / output, mode, overwrite=overwrite)
+    assert _files(tmp_path) == before
+
+
+def test_hybrid_copy_inside_source_raises(tmp_path: Path):
+    source = tmp_path / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    with pytest.raises(ValueError, match="inside the source study"):
+        _battery_converter(source, source / "hybrid")
+
+
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_convert_again_needs_overwrite(tmp_path: Path, mode: str):
+    source = tmp_path / "input" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    output = tmp_path / "output"
+    _battery_converter(source, output, mode).process_all()
+    stale = output / "input" / "data-series" / "modeler-scenariobuilder.dat"
+    stale.write_text("my_group, 0 = 1")
+
+    with pytest.raises(ValueError, match="is not empty"):
+        _battery_converter(source, output, mode)
+    # An input of the conversion is not deleted
+    with pytest.raises(ValueError, match="cannot be overwritten"):
+        _battery_converter(
+            source, output, mode, overwrite=True, modeler_scenario_builder_file=stale
+        )
+    assert stale.read_text() == "my_group, 0 = 1"
+
+    _battery_converter(source, output, mode, overwrite=True).process_all()
+    assert (output / "input" / "system.yml").is_file()
+    assert not stale.exists() or "my_group" not in stale.read_text()

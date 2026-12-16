@@ -290,7 +290,6 @@ def _equivalence_study(
 def test_fixed_investment_matches_legacy_cluster(
     model: str, tmp_path: Path, antares_exec_folder: Path
 ) -> None:
-    assert_antares_exec_exists(antares_exec_folder, "antares-solver")
     value = FIXED_INVESTMENTS[model]
     total = EQUIVALENCE_EXISTING + value * UNIT_SCALE[model]
     legacy = _equivalence_study(tmp_path, "legacy", total, total)

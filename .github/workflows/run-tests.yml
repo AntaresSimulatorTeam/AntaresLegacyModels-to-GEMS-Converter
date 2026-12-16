@@ -117,6 +117,19 @@ jobs:
           VERSION="${{ steps.resolve_version.outputs.version }}"
           tar -xzf "antares-${VERSION}-Ubuntu-22.04.tar.gz"
 
+      # The E2E tests read the binary folder from ANTARES_BIN_DIR, so they always use
+      # the binary downloaded above, whichever version was requested.
+      - name: Export Antares binary folder
+        run: |
+          VERSION="${{ steps.resolve_version.outputs.version }}"
+          BIN_DIR="${GITHUB_WORKSPACE}/antares-${VERSION}-Ubuntu-22.04/bin"
+          if [ ! -x "${BIN_DIR}/antares-solver" ]; then
+            echo "::error::antares-solver not found in ${BIN_DIR}"
+            exit 1
+          fi
+          echo "ANTARES_BIN_DIR=${BIN_DIR}" >> "$GITHUB_ENV"
+          echo "Tests will use ${BIN_DIR}"
+
       - name: Run tests
         id: run_tests
         run: uv run pytest -n auto --ignore=tests/consistency --cov=antares_gems_converter --cov=antares_runner --cov-report=xml -v --tb=short
