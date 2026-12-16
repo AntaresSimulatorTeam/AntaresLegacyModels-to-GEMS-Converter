@@ -9,7 +9,6 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
-import json
 import os
 import subprocess
 from pathlib import Path
@@ -26,27 +25,30 @@ from antares.craft.model.thermal import (
     ThermalCostGeneration,
 )
 
-_dependencies = json.loads(
-    (Path(__file__).resolve().parents[2] / "dependencies.json").read_text()
-)
-ANTARES_SIMULATOR_VERSION = _dependencies["antares_simulator_version"]
-
-ANTARES_VERSION_POSIX = f"antares-{ANTARES_SIMULATOR_VERSION}-Ubuntu-22.04"
-ANTARES_VERSION_WINDOWS = f"rte-antares-{ANTARES_SIMULATOR_VERSION}-installer-64bits"
-
-current_dir = Path(__file__).resolve().parents[2]
+ANTARES_BIN_DIR_ENV = "ANTARES_BIN_DIR"
 
 
 @pytest.fixture(scope="session")
 def antares_exec_folder() -> Path:
-    if os.name == "nt":
-        window_path = current_dir.parent / ANTARES_VERSION_WINDOWS / "bin"
-        return window_path
-    if os.name == "posix":
-        posix_path = current_dir / ANTARES_VERSION_POSIX / "bin"
-        return posix_path
-    else:
-        raise RuntimeError("Unsupported OS")
+    """The `bin` folder of the Antares Simulator install, read from ANTARES_BIN_DIR.
+
+    CI sets it to the binary it has just downloaded. A missing variable or folder
+    fails the test rather than skipping it, so a run never passes without them.
+    """
+    bin_dir = os.environ.get(ANTARES_BIN_DIR_ENV)
+    if not bin_dir:
+        pytest.fail(
+            f"{ANTARES_BIN_DIR_ENV} is not set: set it to the bin folder of an Antares"
+            " Simulator install (the version in dependencies.json).",
+            pytrace=False,
+        )
+    path = Path(bin_dir).expanduser().resolve()
+    if not path.is_dir():
+        pytest.fail(
+            f"{ANTARES_BIN_DIR_ENV} points to {path}, which is not a folder.",
+            pytrace=False,
+        )
+    return path
 
 
 def assert_antares_exec_exists(
