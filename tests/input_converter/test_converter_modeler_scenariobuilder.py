@@ -966,6 +966,10 @@ class TestScenarioGroupRules:
         data["components"][0]["parameters"][0]["value"]["object_properties"][
             "type"
         ] = "misc_gen"
+        # Exclude the areas without misc gen, not those without load, as fr
+        data["template_parameters"][0]["exclude"][0]["object_properties"][
+            "type"
+        ] = "misc_gen"
         return ConversionTemplate.model_validate(data)
 
     def test_group_without_source(self, fr_wind: Study, tmp_path: Path):
@@ -998,8 +1002,8 @@ class TestScenarioGroupRules:
         ]
 
     def test_skipped_component_gets_no_group(self, fr_wind: Study):
-        # Several all-zero wind series, drawn at random: the component is
-        # skipped before its group is read, so no random-draw error
+        # Several all-zero wind series, drawn at random: the template
+        # excludes the area, so its group is not read: no random-draw error
         fr_wind.get_areas()["fr"].set_wind(pd.DataFrame(np.zeros((8760, 4))))
         self._set_sb(fr_wind, wind=[None])
         converter = self._converter(fr_wind)

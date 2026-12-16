@@ -94,7 +94,7 @@ def test_year_ts():
             {"type": "st_storage", "area": "fr", "cluster": "s"},
         ),
         # No object with a legacy SB entry
-        ("misc_gen", FR, None),
+        ("misc_gen_biomass", FR, None),
     ],
 )
 def test_legacy_sb_sources(model: str, obj: StudyObject, source: Optional[dict]):

@@ -18,16 +18,21 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Optional, Sequence, Union
 
+import pandas as pd
 from antares.craft.model.area import Area
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
+    AREA_DATA_TYPES,
+    MATRIX_TYPES_TO_GET_METHOD,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
+    TIMESERIES_NAME_TO_METHOD,
 )
 from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
+    ObjectSelector,
     SelectionEntry,
     parse_conversion_template,
 )
@@ -54,8 +59,9 @@ class StudyObject:
     area_to: Optional[str] = None
     # Only a cluster can be disabled
     enabled: bool = True
-    # Its antares-craft properties (AreaProperties, LinkProperties, ...)
-    properties: Any = field(default=None, compare=False)
+    # The antares-craft Area, Link or cluster, which include and exclude
+    # filters read
+    source: Any = field(default=None, compare=False)
 
     def substitutions(self) -> dict[str, str]:
         """{placeholder: value} to instantiate a template for this object."""
@@ -152,34 +158,58 @@ def select_templates(
     return selected
 
 
-def _has_properties(
-    properties: Any, expected: Optional[Mapping[str, Union[bool, float, str]]]
-) -> bool:
-    """Whether the antares-craft `properties` have the `expected` values: enums
-    compared by value, strings case-insensitively (as Antares does groups)."""
-    for name, value in (expected or {}).items():
-        actual = getattr(properties, name)
-        if isinstance(actual, Enum):
-            actual = actual.value
-        if isinstance(actual, str) and isinstance(value, str):
-            actual, value = actual.casefold(), value.casefold()
-        if actual != value:
-            return False
-    return True
+def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
+    """The value of the `filter` key of `entry` on the antares-craft `source`:
+    a property or a series of the object, or a datum of the area (the series
+    of a matrix type for "value", a hydro property or series). A column absent
+    from the matrix is an empty series."""
+    if entry.type in MATRIX_TYPES_TO_GET_METHOD:
+        series = getattr(source, MATRIX_TYPES_TO_GET_METHOD[entry.type])()
+        if entry.column is None:
+            return series
+        return series.iloc[:, entry.column : entry.column + 1]
+    if entry.type == "hydro":
+        source = source.hydro
+    if key in TIMESERIES_NAME_TO_METHOD:
+        return getattr(source, TIMESERIES_NAME_TO_METHOD[key])()
+    return getattr(source.properties, key)
+
+
+def _equals(actual: Any, value: Union[bool, float, str, None]) -> bool:
+    """Whether `actual` is `value`: a series is null if empty or all zeros;
+    enums are compared by value, strings case-insensitively (as Antares does
+    groups)."""
+    if isinstance(actual, pd.DataFrame):
+        # Also true for an empty series
+        return bool((actual == 0).all().all())
+    if isinstance(actual, Enum):
+        actual = actual.value
+    if isinstance(actual, str) and isinstance(value, str):
+        actual, value = actual.casefold(), value.casefold()
+    return bool(actual == value)
+
+
+def _passes_filter(source: Any, entry: ObjectSelector) -> bool:
+    """Whether `source` has each of the values of the `filter` of `entry`."""
+    return all(
+        _equals(_read(source, entry, key), value)
+        for key, value in (entry.filter or {}).items()
+    )
 
 
 def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
     of the `include` or `exclude` of a template: it has each of the ids and
-    property values an entry gives.
+    `filter` values an entry gives.
 
     An area entry also matches its clusters and the links it is an end of (its
-    filter is checked at load to be only in area templates). In a cluster
+    filter is checked at load to be only in area templates). An area datum
+    entry (load, hydro...) filters the areas on their data. In a cluster
     entry, ${area} stands for the area of the cluster.
     """
     for entry in entries:
         properties = entry.object_properties
-        if properties.type == ObjectKind.AREA:
+        if properties.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
             ids_match = properties.area is None or properties.area in (
                 obj.area,
                 obj.area_from,
@@ -200,7 +230,7 @@ def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
                     or properties.cluster.replace("${area}", area) == obj.cluster
                 )
             )
-        if ids_match and _has_properties(obj.properties, properties.filter):
+        if ids_match and _passes_filter(obj.source, properties):
             return True
     return False
 
@@ -219,12 +249,12 @@ def _all_study_objects(
                 link=link.id,
                 area_from=link.area_from_id,
                 area_to=link.area_to_id,
-                properties=link.properties,
+                source=link,
             )
         return
     for area in areas.values():
         if kind == ObjectKind.AREA:
-            yield StudyObject(kind, area=area.id, properties=area.properties)
+            yield StudyObject(kind, area=area.id, source=area)
             continue
         clusters = getattr(area, TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD[kind])()
         for cluster_id, cluster in clusters.items():
@@ -233,7 +263,7 @@ def _all_study_objects(
                 area=area.id,
                 cluster=cluster_id,
                 enabled=cluster.properties.enabled,
-                properties=cluster.properties,
+                source=cluster,
             )
 
 

@@ -24,7 +24,6 @@ from antares_gems_converter.input_converter.src.parsing import (
     PropertyConversionValue,
 )
 from antares_gems_converter.input_converter.src.utils import (
-    check_dataframe_validity,
     save_to_file,
 )
 
@@ -364,9 +363,9 @@ class ModelConversionPreprocessor:
                 self.preprocessed_values[self.param_id] = float(data)
             return data
         external = obj.external_data
-        if external is not None and (obj.column or 0) >= data.shape[1]:
+        if obj.column is not None and obj.column >= data.shape[1]:
             raise ValueError(
-                f"external-data '{external.file}': no column {obj.column}, "
+                f"{external or obj.object_properties}: no column {obj.column}, "
                 f"it has {data.shape[1]}"
             )
         series: Union[pd.DataFrame, pd.Series] = data
@@ -427,36 +426,3 @@ class ModelConversionPreprocessor:
         return self.calculate_value(
             value_content, component_id, time_dependent, scenario_dependent
         )
-
-    def check_timeseries_validity(self, value_content: ConversionValue) -> bool:
-        if value_content.constant is not None:
-            return True
-        if value_content.object_properties.type in [  # type: ignore
-            "load",
-            "wind",
-            "solar",
-            "misc_gen",
-        ]:
-            time_series: pd.DataFrame = getattr(
-                self.study.get_areas()[value_content.object_properties.area],  # type: ignore
-                MATRIX_TYPES_TO_GET_METHOD[value_content.object_properties.type],  # type: ignore
-            )()
-        elif value_content.object_properties.type in ["hydro"]:  # type: ignore
-            if value_content.object_properties.field is not None and value_content.object_properties.field in TIMESERIES_NAME_TO_METHOD:  # type: ignore
-                hydro = getattr(
-                    self.study.get_areas()[value_content.object_properties.area],  # type: ignore
-                    "hydro",
-                )
-                time_series = getattr(
-                    hydro,
-                    TIMESERIES_NAME_TO_METHOD[value_content.object_properties.field],  # type: ignore
-                )()
-            else:
-                # Scalar hydro field: no time series to check.
-                return True
-        else:
-            # Not a time series type: nothing to check.
-            return True
-        if getattr(value_content, "column", None) is not None:
-            time_series: pd.Series = time_series.iloc[:, value_content.column]  # type: ignore
-        return check_dataframe_validity(time_series)

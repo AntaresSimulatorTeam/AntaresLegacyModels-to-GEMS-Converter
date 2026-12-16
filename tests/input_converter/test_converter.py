@@ -38,6 +38,7 @@ from antares_gems_converter.input_converter.src.data_preprocessing.data_classes 
 from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing import (
     ModelConversionPreprocessor,
 )
+from antares_gems_converter.input_converter.src.deletion import delete_legacy_objects
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
     ConversionValue,
@@ -58,6 +59,7 @@ from gems_craft.study.parsing import (
 from gems_craft_hybrid.study.parsing import HybridSystemSchema
 from tests.input_converter.conftest import (
     BUILT_IN_TEMPLATES,
+    MISC_GEN_MODELS,
     create_dataframe_from_constant,
     exclude_battery_artefacts,
     load_conversion_template,
@@ -81,8 +83,19 @@ LIB_PATHS = [
     "src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml",
 ]
 MODEL_LIST_WITH_BASE = [str(Path(os.getcwd()) / suffix) for suffix in LIB_PATHS]
-DATAFRAME_MISC_GEN_CONFIG = pd.DataFrame(np.zeros((3, 8), dtype=int))
-DATAFRAME_MISC_GEN_CONFIG.iloc[:, 1] = 1
+
+
+def _apply_misc_gen(
+    converter: AntaresStudyConverter,
+) -> tuple[list, list]:
+    """The components and connections of the misc_gen templates, one per
+    column of the misc_gen matrix."""
+    components, connections = [], []
+    for model in MISC_GEN_MODELS:
+        fragment = converter.apply_conversion_template(load_conversion_template(model))
+        components += fragment.components
+        connections += fragment.connections
+    return components, connections
 
 
 class TestConverter:
@@ -1086,41 +1099,6 @@ class TestConverter:
         assert wind_fr_component == expected_wind_components
 
     @pytest.mark.parametrize(
-        "fr_wind",
-        [
-            pd.DataFrame(),  # DataFrame empty
-        ],
-        indirect=True,
-    )
-    def test_convert_wind_to_component_empty_file(
-        self,
-        fr_wind: object,
-    ):
-        converter = self._init_converter_from_study(fr_wind, model_list=[])
-
-        resource_content = load_conversion_template("wind")
-
-        result = converter.apply_conversion_template(resource_content)
-        wind_components = result.components
-        assert wind_components == []
-
-    @pytest.mark.parametrize(
-        "fr_wind",
-        [
-            pd.DataFrame([0, 0, 0]),  # DataFrame full of 0
-        ],
-        indirect=True,
-    )
-    def test_convert_wind_to_component_zero_values(self, fr_wind: int):
-        converter = self._init_converter_from_study(fr_wind, model_list=[])
-
-        resource_content = load_conversion_template("wind")
-
-        result = converter.apply_conversion_template(resource_content)
-        wind_components = result.components
-        assert wind_components == []
-
-    @pytest.mark.parametrize(
         "fr_misc_gen",
         [create_dataframe_from_constant(lines=8760, columns=8)],
         indirect=True,
@@ -1128,11 +1106,7 @@ class TestConverter:
     def test_convert_misc_gen_to_components_from_study(self, fr_misc_gen: Study):
         converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
 
-        resource_content = load_conversion_template("misc_gen")
-
-        result = converter.apply_conversion_template(resource_content)
-        misc_gen_components = result.components
-        misc_gen_connections = result.connections
+        misc_gen_components, misc_gen_connections = _apply_misc_gen(converter)
 
         expected_misc_gen_connections = [
             PortConnectionsSchema(
@@ -1185,71 +1159,6 @@ class TestConverter:
                 "pumped_storage_power",
                 "rest_world",
             ]
-        ]
-        assert misc_gen_connections == expected_misc_gen_connections
-        assert misc_gen_components == expected_misc_gen_components
-
-    @pytest.mark.parametrize(
-        "fr_misc_gen",
-        [
-            pd.DataFrame(),  # DataFrame empty
-        ],
-        indirect=True,
-    )
-    def test_convert_misc_gen_to_components_empty_file(
-        self,
-        fr_misc_gen: object,
-    ):
-        converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
-
-        resource_content = load_conversion_template("misc_gen")
-
-        result = converter.apply_conversion_template(resource_content)
-        misc_gen_components = result.components
-        misc_gen_connections = result.connections
-        assert misc_gen_components == []
-        assert misc_gen_connections == []
-
-    @pytest.mark.parametrize(
-        "fr_misc_gen",
-        [DATAFRAME_MISC_GEN_CONFIG],
-        indirect=True,
-    )
-    def test_convert_misc_gen_to_components_zero_values(self, fr_misc_gen: int):
-        converter = self._init_converter_from_study(fr_misc_gen, model_list=[])
-
-        resource_content = load_conversion_template("misc_gen")
-
-        result = converter.apply_conversion_template(resource_content)
-        misc_gen_components = result.components
-        misc_gen_connections = result.connections
-
-        expected_misc_gen_connections = [
-            PortConnectionsSchema(
-                component1=f"fr_biomass",
-                port1="balance_port",
-                component2="fr_node",
-                port2="balance_port",
-            )
-        ]
-        expected_misc_gen_components = [
-            ComponentSchema(
-                id=f"fr_biomass",
-                model="antares_legacy_models.miscellaneous_generation",
-                parameters=[
-                    ComponentParameterSchema(
-                        id="available_power",
-                        time_dependent=False,
-                        scenario_dependent=False,
-                        value=1.0,
-                    )
-                ],
-                properties=[
-                    ComponentPropertySchema(id="carrier", value="electricity"),
-                    ComponentPropertySchema(id="technology", value="biomass"),
-                    ComponentPropertySchema(id="miscellaneous_type", value="misc_ndg"),
-                ],
-            )
         ]
         assert misc_gen_connections == expected_misc_gen_connections
         assert misc_gen_components == expected_misc_gen_components
@@ -1314,37 +1223,37 @@ class TestConverter:
         assert ror_fr_connection == expected_ror_connection
         assert ror_fr_component == expected_ror_component
 
-    @pytest.mark.parametrize(
-        "fr_ror",
-        [
-            pd.DataFrame(),  # DataFrame empty
-        ],
-        indirect=True,
-    )
-    def test_convert_ror_to_component_empty_file(self, fr_ror: object):
-        converter = self._init_converter_from_study(fr_ror, model_list=[])
+    @pytest.mark.parametrize("model", ["load", "solar", "wind", "ror"])
+    def test_areas_without_series_are_excluded(
+        self, local_study_w_areas: Study, model: str
+    ):
+        # The series files are empty: antares-craft reads them as zeros
+        converter = self._init_converter_from_study(local_study_w_areas, model_list=[])
+        result = converter.apply_conversion_template(load_conversion_template(model))
+        assert result.components == [] and result.connections == []
 
-        resource_content = load_conversion_template("ror")
+    @pytest.mark.parametrize("column, model", enumerate(MISC_GEN_MODELS))
+    def test_misc_gen_template_column(
+        self, local_study_w_areas: Study, column: int, model: str
+    ):
+        # A misc_gen template reads, blanks and excludes on the same column
+        misc_gen = pd.DataFrame(np.tile(np.arange(1.0, 9.0), (8760, 1)))
+        local_study_w_areas.get_areas()["fr"].set_misc_gen(misc_gen)
+        converter = self._init_converter_from_study(
+            local_study_w_areas, model_list=[], mode="hybrid"
+        )
+        template = load_conversion_template(model)
+        result = converter.apply_conversion_template(template)
+        # The other areas have no misc gen
+        assert [c.parameters[0].value for c in result.components] == [column + 1]
 
-        result = converter.apply_conversion_template(resource_content)
-        ror_components = result.components
-        assert ror_components == []
-
-    @pytest.mark.parametrize(
-        "fr_ror",
-        [
-            pd.DataFrame([0, 0, 0]),  # DataFrame full of 0
-        ],
-        indirect=True,
-    )
-    def test_convert_ror_to_component_zero_values(self, fr_ror: object):
-        converter = self._init_converter_from_study(fr_ror, model_list=[])
-
-        resource_content = load_conversion_template("ror")
-
-        result = converter.apply_conversion_template(resource_content)
-        ror_components = result.components
-        assert ror_components == []
+        delete_legacy_objects(
+            converter.study, converter.areas, result.legacy_objects, converter.logger
+        )
+        misc_gen[column] = 0.0
+        blanked = converter.areas["fr"].get_misc_gen_matrix()
+        np.testing.assert_array_equal(blanked, misc_gen)
+        assert converter.apply_conversion_template(template).components == []
 
     def test_convert_links_to_component(self, local_study_w_links: Study, lib_id: str):
         # This test is on apply_conversion_template, no need to pass a model_list to the converter constructor
@@ -1679,7 +1588,14 @@ class TestConverter:
         self, local_study_w_areas: Study, mode: str, model_name: str
     ):
         # Only the area-level legacy objects are blanked, not deleted
-        blanked_models = {"load", "solar", "wind", "misc_gen", "ror", "lt_storage"}
+        blanked_models = {
+            "load",
+            "solar",
+            "wind",
+            *MISC_GEN_MODELS,
+            "ror",
+            "lt_storage",
+        }
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=[], mode=mode
         )

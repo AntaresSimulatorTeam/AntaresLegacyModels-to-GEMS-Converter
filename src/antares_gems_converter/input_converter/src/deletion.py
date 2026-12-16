@@ -23,13 +23,14 @@ from antares_gems_converter.input_converter.src.config import (
     BLANKED_SB_TYPES,
     HYDRO_SB_SHARED_FIELDS,
     HYDRO_TYPE_TO_SET_METHOD,
+    MATRIX_TYPES_TO_GET_METHOD,
     MATRIX_TYPES_TO_SET_METHOD,
     STUDY_LEVEL_DELETION,
     STUDY_LEVEL_GET,
     TEMPLATE_CLUSTER_TYPE_TO_DELETE_METHOD,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
 )
-from antares_gems_converter.input_converter.src.parsing import ObjectProperties
+from antares_gems_converter.input_converter.src.parsing import ObjectOrColumn
 from antares_gems_converter.input_converter.src.scenario_builder import (
     clear_legacy_sb_entries,
 )
@@ -38,7 +39,7 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
 def delete_legacy_objects(
     study: Study,
     areas: Mapping[str, Area],
-    legacy_objects: list[ObjectProperties],
+    legacy_objects: list[ObjectOrColumn],
     logger: logging.Logger,
 ) -> None:
     # SB is read and written once at the end to avoid overwriting antares-craft's own SB updates
@@ -81,11 +82,20 @@ def delete_legacy_objects(
                 legacy_component.type in MATRIX_TYPES_TO_SET_METHOD
                 and legacy_component.area is not None
             ):
-                # To "delete" legacy wind, solar or load object, we simply set an empty timeseries
-                getattr(
-                    areas[legacy_component.area],
-                    MATRIX_TYPES_TO_SET_METHOD[legacy_component.type],
-                )(pd.DataFrame())
+                legacy_area = areas[legacy_component.area]
+                if legacy_component.column is None:
+                    # To "delete" legacy wind, solar or load object, we simply set an empty timeseries
+                    matrix = pd.DataFrame()
+                else:
+                    # Only this column is converted, e.g. one misc_gen technology.
+                    # Copied: antares-craft shares the zeros it reads an empty file as
+                    matrix = getattr(
+                        legacy_area, MATRIX_TYPES_TO_GET_METHOD[legacy_component.type]
+                    )().copy()
+                    matrix.iloc[:, legacy_component.column] = 0
+                getattr(legacy_area, MATRIX_TYPES_TO_SET_METHOD[legacy_component.type])(
+                    matrix
+                )
                 if legacy_component.type in BLANKED_SB_TYPES:
                     sb_cleanups.append((legacy_component.area, legacy_component.type))
             elif (

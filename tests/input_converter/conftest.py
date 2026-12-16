@@ -59,6 +59,18 @@ LIB_PATHS = [
 
 BUILT_IN_TEMPLATES = available_templates(logging.getLogger(__name__))
 
+# One template per column of the misc_gen matrix, in their order
+MISC_GEN_MODELS = [
+    "misc_gen_combined_heat_power",
+    "misc_gen_biomass",
+    "misc_gen_biogas",
+    "misc_gen_waste",
+    "misc_gen_geothermal",
+    "misc_gen_other",
+    "misc_gen_pumped_storage_power",
+    "misc_gen_rest_world",
+]
+
 
 def load_conversion_template(name: str) -> ConversionTemplate:
     """The built-in template named `name`."""

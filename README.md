@@ -48,7 +48,8 @@ lib_paths   = /path/to/antares_legacy_models.yml
 mode        = FULL
 # Optional: folder of the files that templates read with external-data
 external_data_folder = /path/to/external-data
-# Optional: the models to convert, by template name or pattern
+# Optional: the models to convert, by template name or pattern: thermal*
+# (thermal and thermal_must_run), misc_gen_* (one template per misc-gen column)
 model_list  = area, load, thermal*
 ```
 

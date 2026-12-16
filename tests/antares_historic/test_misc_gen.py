@@ -42,7 +42,7 @@ def test_misc_gen(
         misc_gen_timeseries,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name, ["misc_gen"]
+        auto_generated_studies_path, study_name, ["misc_gen_*"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, TEST_SOLVER

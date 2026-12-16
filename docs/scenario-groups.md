@@ -15,8 +15,7 @@ Then, for each component of each template instance:
 
 ```mermaid
 flowchart TD
-  E{"Load, solar, wind, misc gen or ror component<br/>with empty or all-zero series?"} -- yes --> S["Component skipped, no group"]
-  E -- no --> F{"The template gives the component a scenario-group?"}
+  F{"The template gives the component a scenario-group?"}
   F -- no --> N0["No group<br/>(it has no scenario-dependent parameter)"]
   F -- yes --> K{"Group defined in the user modeler-scenariobuilder.dat?"}
   K -- yes --> U["Group kept, entries from the user file<br/>(legacy scenario builder not read, info log)"]

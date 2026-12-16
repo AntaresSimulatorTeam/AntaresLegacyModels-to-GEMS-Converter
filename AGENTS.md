@@ -49,11 +49,11 @@ src/antares_gems_converter/
 - `HYDRO_TYPE_TO_SET_METHOD` - maps hydro field names → antares-craft hydro setter methods
 - `BLANKED_LEGACY_OBJECT_TYPES` - legacy object types that hybrid mode blanks instead of deleting; GEMS components replacing them get the `_gems` suffix
 - `TIMESERIES_NAME_TO_METHOD` - maps template timeseries keys → antares-craft getter methods
-- `MATRIX_TYPES` - templates whose components are skipped when their time series are empty or all zeros
+- `ENTRY_FILTER_KEYS` - the keys an `include`/`exclude` entry's `filter` can set, by entry type: properties and series of the object, `hydro` properties and series, `value` for a matrix
+- `AREA_DATA_TYPES` - the area datum entry types (`hydro`, `load`, `solar`, `wind`, `misc_gen`)
       utils.py - small I/O helpers
 - `resolve_path` - resolves a `Path` to absolute, raises if it doesn't exist
 - `check_file_exists` - returns `True` only if file exists and is non-empty
-- `check_dataframe_validity` - returns `False` if DataFrame is empty or all-zeros
 - `dump_to_yaml` - serializes a Pydantic model into `system.yml` (`mode="json"` + `yaml.safe_dump`: plain YAML only, unset and `None` fields omitted)
 - `save_to_file` - writes a DataFrame/Series to a tab-separated file, creating dirs as needed
 
@@ -68,7 +68,6 @@ src/antares_gems_converter/
 - Each `calculate_*` method fetches the relevant timeseries/scalar from antares-craft and optionally applies an `Operation`
 - External data (`[study] external_data_folder`): each file is read once (`_read_external`); series files go through the same path as study series (`_raw_value`), table cells are returned inline (`_cell_value`); a bad file, key, column, value, missing value or shape raises a `ValueError`
 - Timeseries are saved to `output/input/data-series/` as `.tsv`, scalars are returned directly; a single series (the `column` read, or a matrix of one column) that is constant is returned as a scalar, and the converter then writes the parameter time- and scenario-independent
-- `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component of a matrix template (a built-in one, which reads no external data)
 
         data_classes.py        # ConversionMode enum (FULL, HYBRID)
     data/
@@ -131,9 +130,9 @@ flowchart TD
             inst["<b>instantiate()</b><br/>all placeholders in one pass<br/>gives a TemplateInstance"]
             subgraph conv["_convert_instance()"]
                 direction TB
-                comps["components + .tsv series<br/>matrix components with empty or<br/>all-zero series skipped<br/><b>_scenario_group()</b> per component<br/>(docs/scenario-groups.md): no group covering<br/>every MC year, unless only single series: ValueError"]
-                full["<b>Full mode</b><br/>port connections, minus those<br/>touching a skipped component"]
-                hybrid["<b>Hybrid mode</b><br/>area connections, minus those of a<br/>skipped component<br/>+ legacy objects to delete"]
+                comps["components + .tsv series<br/><b>_scenario_group()</b> per component<br/>(docs/scenario-groups.md): no group covering<br/>every MC year, unless only single series: ValueError"]
+                full["<b>Full mode</b><br/>port connections"]
+                hybrid["<b>Hybrid mode</b><br/>area connections<br/>+ legacy objects to delete"]
                 comps --> full
                 comps --> hybrid
             end
@@ -166,8 +165,8 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
 
 - **`for_each`** is derived from the single template parameter: `name: link` → links (`${link}`, `${link.area_from_id}`, `${link.area_to_id}`); `name: area` with `cluster-type: <type>` → the clusters of that type in each area (`${area}` and `${<type>}`, e.g. `${thermal}`); `name: area` alone → areas (`${area}`). A validator rejects any other shape at load.
 - **Substitution** replaces the placeholders in every string of the template (values, not keys), in one pass. A placeholder the parameter does not give (`${aera}`, `${thermal}` in a renewable template) is rejected at load (`_placeholders()`), so `instantiate()` only asserts that none is left.
-- **`include` and `exclude`** (under the template parameter) take the same entries, matched by `templates.matches()`. An entry sets `type` (an `ObjectKind`) and at least one of the fields of its type, nothing else: `area` for an area, `link` for a link, `area` and `cluster` for a cluster type, and `filter` for all. It matches the objects with each value it gives (`{type: thermal, cluster: c}`: the clusters `c` of every area). An area entry also matches its clusters and the links it is an end of; in a cluster entry, `${area}` stands for the area of the cluster.
-- **`filter`** (in an entry's `object-properties`): the entry matches only the objects whose antares-craft properties (`AreaProperties`, `LinkProperties`, `ThermalClusterProperties`, …: `OBJECT_KIND_TO_PROPERTIES_CLASS` in `config.py`) have these values, e.g. `{group: nuclear}`. Enums are compared by value, strings case-insensitively. A property name the class lacks is rejected at load. `filter` restricts the objects the template is instantiated for, not their area: only an entry of the template's `for_each` type can set it (an area entry with `filter` only in an area template). Ids are the antares-craft ones: links are `<area 1> / <area 2>` with the areas in alphabetical order (`de / fr`, not `fr / de`).
+- **`include` and `exclude`** (under the template parameter) take the same entries, matched by `templates.matches()`. An entry sets `type` (an `ObjectKind`, or an area datum: `load`, `solar`, `wind`, `misc_gen`, `hydro`) and at least one of the fields of its type, nothing else: `area` for an area, `link` for a link, `area` and `cluster` for a cluster type, `area` and `column` for a matrix, and `filter` for all. It matches the objects with each value it gives (`{type: thermal, cluster: c}`: the clusters `c` of every area). An area entry also matches its clusters and the links it is an end of; in a cluster entry, `${area}` stands for the area of the cluster.
+- **`filter`** (in an entry's `object-properties`): the entry matches only the objects with these values, read on the antares-craft object (`ENTRY_FILTER_KEYS` in `config.py`): a property (`{group: nuclear}`), a series named as a parameter `field` (`{thermal_series: null}`). An area datum entry filters the areas on their data, and requires `filter`: `{type: hydro, filter: {ror: null}}` (a `Hydro` property or series), `{type: load, filter: {value: null}}` (`value`: the matrix, or its `column`). A series key only takes `null`, which a series empty or all zeros matches; a property key takes a value, never `null`: enums are compared by value, strings case-insensitively. The keys of a `filter` all apply (AND); the entries of an `include` or `exclude`, any of them (OR). An unknown key, or an empty `filter`, is rejected at load. `filter` reads the objects the template is instantiated for, not their area: only an entry of the template's `for_each` type can set it (an area or area datum entry with `filter` only in an area template). Ids are the antares-craft ones: links are `<area 1> / <area 2>` with the areas in alphabetical order (`de / fr`, not `fr / de`).
 - **Selection:** `study_objects()` keeps the objects matching an `include` entry, minus those matching an `exclude` entry, minus the disabled clusters. Both keys only apply to their own template. Without `include`, every object the template iterates over is kept, as in the reference templates, which declare none. An empty `include` (`[]`, or `include:` with its entries commented out) is rejected at load, so that commenting out all its entries cannot silently convert every object.
 - **Checked at load** (`ConversionTemplate._check_entries()`): an entry must be able to match an object the template iterates over, so its `type` is `area` or the template's `for_each`:
 
@@ -179,6 +178,7 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
 
   `${area}` is the only placeholder in an entry, and only in a cluster entry (`{type: area, area: ${area}}` or `link: ${area} / z_batteries` would match nothing). Any other entry is rejected.
 - **Checked against the study** (`check_include_matches_study()`, called by `check_templates()`, before anything is converted): an `include` entry matching no object of the study, before `exclude`, is a `ValueError`; an `${area}` entry fails only if no area has such a cluster. An unmatched `exclude` entry is allowed: it excludes nothing.
+- **Empty series:** `load`, `solar`, `wind` and `ror` exclude the areas whose series is empty or all zeros (`{type: load, filter: {value: null}}`), and each `misc_gen_<technology>` template its column (`{type: misc_gen, column: n, filter: {value: null}}`; a column absent from the matrix counts as empty): no component is generated for them. Keep these entries when editing their `exclude`.
 - **Must-run split:** `thermal` excludes `{type: thermal, filter: {must_run: true}}`, `thermal_must_run` `{must_run: false}`: convert both to convert every thermal cluster. Both use `exclude`, not `include`: an `include` entry must match the study, and a user `include` keeps the split. Keep these entries when editing their `exclude`.
 - **Production-factor split:** likewise, `renewable_power_generation` excludes `{type: renewable, filter: {ts_interpretation: production-factor}}` and `renewable_production_factor` `{ts_interpretation: power-generation}`; the latter multiplies the series (in [0, 1]) by `nominal_capacity` and `unit_count`. Both convert to the GEMS model `renewable`.
 - **Renewable generation is not rounded:** Antares rounds it to the nearest MW, the converter keeps the exact values, so objectives differ slightly (noted in both templates). E2E tests use whole MW.
@@ -188,7 +188,7 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
 
 ### Two Conversion Modes
 
-`models_to_convert` (`model_list`) gives the templates to convert, by name or fnmatch pattern (`thermal*`): the converter adds and drops none, but warns when `area` is listed in hybrid mode, where its nodes are connected to nothing. Without it, the templates of `model_configuration/antares_historic/` are converted, except `area` in hybrid mode (the legacy areas stay in the study). A `template_folder` without `models_to_convert` is a `ValueError`: which built-in templates the user's replace is not known. A study with batteries needs `battery` listed, with the exclusions of example 6: by default, its artefacts are converted as clusters and links, which fails in hybrid mode (the binding constraints prevent their deletion) and loses these constraints in full mode.
+`models_to_convert` (`model_list`) gives the templates to convert, by name or fnmatch pattern (`thermal*`, `misc_gen_*`): the converter adds and drops none, but warns when `area` is listed in hybrid mode, where its nodes are connected to nothing. Without it, the templates of `model_configuration/antares_historic/` are converted, except `area` in hybrid mode (the legacy areas stay in the study). A `template_folder` without `models_to_convert` is a `ValueError`: which built-in templates the user's replace is not known. A study with batteries needs `battery` listed, with the exclusions of example 6: by default, its artefacts are converted as clusters and links, which fails in hybrid mode (the binding constraints prevent their deletion) and loses these constraints in full mode.
 
 - **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections, so an area template must be listed.
 - **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). The copy goes to `output_path`; a `ValueError` is raised when it is inside the source study. With `copy_all=False`, only what antares-craft and Antares read is copied: `study.antares`, `settings/`, `input/`, `user/expansion/` (Xpansion) and the root-level `.yml` files (`_minimal_study_ignore`).
@@ -217,7 +217,7 @@ template:
           object-properties: { type: ..., area: ... }
       exclude:                          # optional: not the objects matching an entry, applied after include
         - id: <identifier>
-          object-properties: { type: ..., area: ..., filter: {<property>: <value>} }  # filter optional
+          object-properties: { type: ..., area: ..., filter: {<key>: <value>} }  # filter optional
 
   components:
     - id: <id-with-${variable}-placeholders>
@@ -269,7 +269,7 @@ template:
 
 ### `include` and `exclude` examples
 
-The rules are in "Template loop" above; these examples go from simple to complex. The same entries work in `include`, which keeps the matching objects instead (example 7). Each entry has a free `id` and `object-properties` with `type` and some of the fields of `{type: area, area: …}`, `{type: link, link: …}` or `{type: thermal|renewable|st_storage, area: …, cluster: …}`, plus `filter` (example 8). Ids are the ones antares-craft gives (e.g. link `at / fr`): an `exclude` entry with a wrong id is not rejected, it just excludes nothing.
+The rules are in "Template loop" above; these examples go from simple to complex. The same entries work in `include`, which keeps the matching objects instead (example 7). Each entry has a free `id` and `object-properties` with `type` and some of the fields of `{type: area, area: …}`, `{type: link, link: …}` or `{type: thermal|renewable|st_storage, area: …, cluster: …}`, plus `filter` (examples 8 and 9). Ids are the ones antares-craft gives (e.g. link `at / fr`): an `exclude` entry with a wrong id is not rejected, it just excludes nothing.
 
 1. **An area, in a template instantiated for each area** (load, wind, solar, hydro…): no GEMS load for `fr`; in hybrid mode its legacy load is not blanked and stays legacy.
 
@@ -388,6 +388,17 @@ The rules are in "Template loop" above; these examples go from simple to complex
              object-properties: {type: link, filter: {asset_type: dc}}
    ```
 
+9. **By area data**: the areas whose inflows are all zero and that have no reservoir (both keys apply), and, in a `misc_gen_<technology>` template, the areas whose column is empty or all zeros.
+
+   ```yaml
+       - name: area
+         exclude:
+           - id: no_inflows_no_reservoir
+             object-properties: {type: hydro, filter: {mod_inflows: null, reservoir: false}}
+           - id: no_biomass
+             object-properties: {type: misc_gen, column: 1, filter: {value: null}}
+   ```
+
 **Rejected at load:**
 
 ```yaml
@@ -397,6 +408,9 @@ The rules are in "Template loop" above; these examples go from simple to complex
 {type: area, area: "${area}"}             # ${area} is only substituted in a cluster exclusion
 {type: area}                              # no field but type: it would match every area
 {type: thermal, filter: {mustrun: true}}  # not a ThermalClusterProperties field
+{type: load, area: fr}                    # an area datum entry must set filter
+{type: hydro, filter: {ror: 0}}           # a series key only takes null
+{type: thermal, filter: {group: null}}    # a property key takes a value
 {type: thermal, filter: {}}               # empty filter: it would match every cluster
 {type: area, filter: {adequacy_patch_mode: inside}}  # in a thermal template: area properties do not filter clusters
 ```
@@ -524,7 +538,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 1. **Template ↔ model parameter and property ids must match, both ways.** Each component of a conversion template declares exactly the parameters and properties of the referenced GEMS model: no unknown id, none missing. `check_converted_models_are_in_libs` (`checks.py`) checks this for the templates in `models_to_convert` and raises a `ValueError` naming the template, component, model and ids. `test_templates_match_library_models` runs it on all templates.
 
-2. **`config.py` is the single source of truth for mappings.** A new built-in template is a `.yml` file in one of the two folders of `model_configuration/`, found by its `name`; reading a new kind of legacy object may require entries in `TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD`, `TIMESERIES_NAME_TO_METHOD`, and other mapping dictionaries. Missing entries cause `KeyError` at runtime. Except for `MATRIX_TYPES` (skipping empty series) and the default models (no `area` in hybrid mode), the converter does not branch on a template `name`: what it does depends on the data the template reads (legacy SB source) or deletes (`BLANKED_LEGACY_OBJECT_TYPES`). A copy of e.g. `load` under another name must therefore exclude the areas without series itself.
+2. **`config.py` is the single source of truth for mappings.** A new built-in template is a `.yml` file in one of the two folders of `model_configuration/`, found by its `name`; reading a new kind of legacy object may require entries in `TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD`, `TIMESERIES_NAME_TO_METHOD`, and other mapping dictionaries. Missing entries cause `KeyError` at runtime. Except for the default models (no `area` in hybrid mode), the converter does not branch on a template `name`: what it does depends on the data the template reads (legacy SB source) or deletes (`BLANKED_LEGACY_OBJECT_TYPES`).
 
 3. **Library YAML files are shared across studies.** `libs/antares_historic/antares_legacy_models.yml` and `libs/reference_models/andromede_v1_models.yml` are referenced by all conversion templates. Edits to model parameters, port definitions, or constraints affect every conversion.
 
@@ -532,7 +546,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 5. **Exclusions are local to their template** (see "Template loop"). Do not add study-specific exclusions, or study-specific templates, to the reference templates: they belong in a user `template_folder`.
 
-6. **Timeseries validity check.** `check_timeseries_validity()` rejects empty or all-zero dataframes. If a load/solar/wind area has no data, no component is generated for it. This is intentional — do not "fix" it by removing the check.
+6. **Empty series are excluded by the templates** (see "Empty series" in "Template loop"): do not remove these `exclude` entries. In hybrid mode a `misc_gen_<technology>` template blanks only its `column`.
 
 7. **Link ids in component ids.** The `" / "` of link ids (e.g. `at / fr`) is replaced with `_` in component ids (`_output_component_id`) and scenario groups, not in templates.
 

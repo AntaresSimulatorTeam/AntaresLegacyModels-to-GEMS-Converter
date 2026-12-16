@@ -25,7 +25,6 @@ from antares_gems_converter.input_converter.src.checks import (
 )
 from antares_gems_converter.input_converter.src.config import (
     BLANKED_LEGACY_OBJECT_TYPES,
-    MATRIX_TYPES,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
@@ -41,7 +40,7 @@ from antares_gems_converter.input_converter.src.optim_config import (
 from antares_gems_converter.input_converter.src.parsing import (
     ComponentConversionConfig,
     ConversionTemplate,
-    ObjectProperties,
+    ObjectOrColumn,
     TemplateInstance,
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
@@ -145,7 +144,7 @@ class SystemFragment:
     # {scenario group: its components}, to name them when their years differ
     group_components: dict[str, list[str]] = field(default_factory=dict)
     # Hybrid mode: legacy objects replaced by the components, to delete
-    legacy_objects: list[ObjectProperties] = field(default_factory=list)
+    legacy_objects: list[ObjectOrColumn] = field(default_factory=list)
 
     def merge(self, other: "SystemFragment") -> None:
         self.components.extend(other.components)
@@ -268,7 +267,7 @@ class AntaresStudyConverter:
         self.output_system_path = self.output_folder / "input" / "system.yml"
         self.output_optim_config_path = self.output_folder / "input" / OPTIM_CONFIG_FILE
         self.areas = self.study.get_areas()
-        self.legacy_objects: list[ObjectProperties] = []
+        self.legacy_objects: list[ObjectOrColumn] = []
         self._read_legacy_sb: ScenarioBuilder | None = None
         # The groups the user's file defines take their years from it, and
         # must cover every MC year
@@ -318,18 +317,8 @@ class AntaresStudyConverter:
         mp: ModelConversionPreprocessor,
         fragment: SystemFragment,
     ) -> None:
-        """Add to `fragment` what `instance` converts its study object to.
-
-        Components of a matrix type whose time series are empty or all zeros
-        are skipped, with their connections.
-        """
-        skipped_components: set[str] = set()
+        """Add to `fragment` what `instance` converts its study object to."""
         for comp in instance.components:
-            if instance.name in MATRIX_TYPES and not all(
-                mp.check_timeseries_validity(param.value) for param in comp.parameters
-            ):
-                skipped_components.add(comp.id)
-                continue
             scenario_group: Optional[str] = None
             year_ts: dict[int, int] = {}
             drawn: set[str] = set()
@@ -361,8 +350,6 @@ class AntaresStudyConverter:
 
         if self.mode == ConversionMode.HYBRID:
             for area_connection in instance.area_connections:
-                if area_connection.component in skipped_components:
-                    continue
                 fragment.area_connections.append(
                     AreaConnectionsSchema(
                         component=self._output_component_id(
@@ -377,8 +364,6 @@ class AntaresStudyConverter:
             )
         else:
             for connection in instance.connections:
-                if skipped_components & {connection.component1, connection.component2}:
-                    continue
                 fragment.connections.append(
                     PortConnectionsSchema(
                         component1=self._output_component_id(
