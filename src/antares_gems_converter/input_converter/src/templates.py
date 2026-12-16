@@ -167,9 +167,7 @@ def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
         series = getattr(source, MATRIX_TYPES_TO_GET_METHOD[entry.type])()
         if entry.column is None:
             return series
-        if entry.column < series.shape[1]:
-            return series.iloc[:, [entry.column]]
-        return pd.DataFrame()
+        return series.iloc[:, entry.column : entry.column + 1]
     if entry.type == "hydro":
         source = source.hydro
     if key in TIMESERIES_NAME_TO_METHOD:
@@ -178,11 +176,12 @@ def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
 
 
 def _equals(actual: Any, value: Union[bool, float, str, None]) -> bool:
-    """Whether `actual` is `value`: a series is null if empty or all zeros, a
-    property if unset; enums are compared by value, strings case-insensitively
-    (as Antares does groups)."""
+    """Whether `actual` is `value`: a series is null if empty or all zeros;
+    enums are compared by value, strings case-insensitively (as Antares does
+    groups)."""
     if isinstance(actual, pd.DataFrame):
-        return bool(actual.empty or (actual == 0).all().all())
+        # Also true for an empty series
+        return bool((actual == 0).all().all())
     if isinstance(actual, Enum):
         actual = actual.value
     if isinstance(actual, str) and isinstance(value, str):

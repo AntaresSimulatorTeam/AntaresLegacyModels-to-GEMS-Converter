@@ -87,7 +87,8 @@ def delete_legacy_objects(
                     # To "delete" legacy wind, solar or load object, we simply set an empty timeseries
                     matrix = pd.DataFrame()
                 else:
-                    # Only this column is converted, e.g. one misc_gen technology
+                    # Only this column is converted, e.g. one misc_gen technology.
+                    # Copied: antares-craft shares the zeros it reads an empty file as
                     matrix = getattr(
                         legacy_area, MATRIX_TYPES_TO_GET_METHOD[legacy_component.type]
                     )().copy()

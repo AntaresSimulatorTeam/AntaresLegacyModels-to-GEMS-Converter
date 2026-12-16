@@ -364,13 +364,9 @@ class ModelConversionPreprocessor:
             return data
         external = obj.external_data
         if obj.column is not None and obj.column >= data.shape[1]:
-            source = (
-                f"external-data '{external.file}'"
-                if external is not None
-                else f"Study data ({obj.object_properties})"
-            )
             raise ValueError(
-                f"{source}: no column {obj.column}, it has {data.shape[1]}"
+                f"{external or obj.object_properties}: no column {obj.column}, "
+                f"it has {data.shape[1]}"
             )
         series: Union[pd.DataFrame, pd.Series] = data
         # A single series: the column read, or the only column of the matrix

@@ -149,6 +149,8 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
         ("exclude", {"type": "load", "area": "fr"}),
         # A series is only filtered on null (empty or all zeros)
         ("exclude", {"type": "load", "filter": {"value": 0}}),
+        # A property is never null: it would match nothing
+        ("exclude", {"type": "thermal", "filter": {"group": None}}),
         # Empty filter: it would match every cluster
         ("exclude", {"type": "thermal", "filter": {}}),
     ],
@@ -266,10 +268,10 @@ def test_column_of_object_properties():
     value["object_properties"]["column"] = value.pop("column")
     with pytest.raises(ValueError, match="Extra inputs are not permitted"):
         ConversionTemplate.model_validate(data)
-    # A negative column would count from the end of the matrix
-    data = load_conversion_template("misc_gen_biogas").model_dump(exclude_unset=True)
-    data["legacy_objects_to_delete"][0]["object_properties"]["column"] = -1
-    with pytest.raises(ValueError, match="greater than or equal to 0"):
+    # Only a column of a matrix can be deleted: the whole series would be blanked
+    data = load_conversion_template("ror").model_dump(exclude_unset=True)
+    data["legacy_objects_to_delete"][0]["object_properties"]["column"] = 1
+    with pytest.raises(ValueError, match="can set column only on"):
         ConversionTemplate.model_validate(data)
 
 
@@ -580,8 +582,6 @@ def test_template_folder_needs_models(local_study: Study, tmp_path: Path):
 def test_select_templates():
     selected = select_templates(BUILT_IN_TEMPLATES, ["wind", "thermal*", "thermal"])
     assert list(selected) == ["wind", "thermal", "thermal_must_run"]
-    selected = select_templates(BUILT_IN_TEMPLATES, ["misc_gen_*"])
-    assert set(selected) == set(MISC_GEN_MODELS)
     with pytest.raises(ValueError, match=r"Unknown model 'hydro_\*'"):
         select_templates(BUILT_IN_TEMPLATES, ["wind", "hydro_*"])
 
@@ -772,21 +772,24 @@ def test_selection_by_area_data(study_w_clusters: Study):
     areas = study_w_clusters.get_areas()
     areas["it"].hydro.update_properties(HydroPropertiesUpdate(reservoir=True))
     areas["at"].hydro.set_mod_series(pd.DataFrame(np.ones((365, 1))))
-    areas["fr"].set_misc_gen(pd.DataFrame(np.ones((8760, 8))))
     # The conditions of a filter all apply: only fr has no inflows and no
     # reservoir (series empty or all zeros, as in the reference templates)
     no_hydro = _filter_entry("hydro", {"mod_inflows": None, "reservoir": False})
     hydro = with_entries(load_conversion_template("lt_storage"), exclude=[no_hydro])
     assert _selected(hydro, study_w_clusters) == ["at", "it"]
-    # A column of a matrix: only fr has misc-gen
-    no_biomass = _filter_entry("misc_gen", {"value": None})
-    no_biomass["object-properties"]["column"] = 1
-    area = with_entries(load_conversion_template("area"), exclude=[no_biomass])
-    assert _selected(area, study_w_clusters) == ["fr"]
     # Narrowed down to an area
-    no_biomass["object-properties"]["area"] = "it"
-    area = with_entries(load_conversion_template("area"), exclude=[no_biomass])
-    assert _selected(area, study_w_clusters) == ["at", "fr"]
+    no_hydro = _filter_entry("hydro", {"mod_inflows": None}, area="it")
+    hydro = with_entries(load_conversion_template("lt_storage"), exclude=[no_hydro])
+    assert _selected(hydro, study_w_clusters) == ["at", "fr"]
+
+
+def test_selection_by_cluster_series(study_w_clusters: Study):
+    # Only the coal cluster of fr has a non-zero series
+    coal = study_w_clusters.get_areas()["fr"].get_thermals()["coal"]
+    coal.set_series(pd.DataFrame(np.ones((8760, 1))))
+    no_series = _filter_entry("thermal", {"thermal_series": None})
+    thermal = with_entries(load_conversion_template("thermal"), exclude=[no_series])
+    assert _selected(thermal, study_w_clusters) == [("fr", "coal")]
 
 
 def test_user_include_keeps_the_must_run_split(study_w_clusters: Study):

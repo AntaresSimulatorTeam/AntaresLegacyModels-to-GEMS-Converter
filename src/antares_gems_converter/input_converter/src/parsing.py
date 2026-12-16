@@ -81,9 +81,9 @@ class ObjectOrColumn(ObjectProperties):
 class ObjectSelector(ObjectOrColumn):
     """The objects an include or exclude entry matches."""
 
-    # The values of the properties of the objects matched, e.g. {must_run: true}
-    # (null: unset), or null for a series empty or all zeros, e.g. {ror: null}
-    # (see ENTRY_FILTER_KEYS)
+    # The values of the properties of the objects matched, e.g. {must_run: true},
+    # or null for a series empty or all zeros, e.g. {ror: null} (see
+    # ENTRY_FILTER_KEYS)
     filter: Optional[dict[str, Union[bool, float, str, None]]] = None
 
 
@@ -444,13 +444,13 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': invalid {label}, unknown "
                     f"{properties.type} filter keys {unknown}"
                 )
-            # A series is only filtered on being empty or all zeros (null)
+            # null is for a series only, and the only value it takes
             for filter_key, value in (properties.filter or {}).items():
-                if is_series_key(filter_key) and value is not None:
+                if is_series_key(filter_key) != (value is None):
                     raise ValueError(
                         f"Template '{self.name}': invalid {label}, a series key "
-                        f"of filter only takes null (empty or all zeros): "
-                        f"'{filter_key}' got {value!r}"
+                        f"of filter takes null (empty or all zeros), a property "
+                        f"key a value: '{filter_key}' got {value!r}"
                     )
             # An area datum (load, hydro...) is not an object: it only filters
             # the areas
