@@ -1988,6 +1988,22 @@ class TestConverter:
         )
         assert written[0].to_numpy() == pytest.approx(series, nan_ok=True)
 
+    def test_constant_parameter_as_operand(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A parameter given as a constant can be referenced by a later one
+        mp = ModelConversionPreprocessor(
+            study=None, mode=ConversionMode.FULL, output_folder=tmp_path  # type: ignore[arg-type]
+        )
+        monkeypatch.setattr(mp, "_raw_value", lambda obj: pd.DataFrame([5.0, 5.0]))
+        value = ConversionValue(
+            object_properties=ObjectProperties(type="load", area="fr"),
+            operation=Operation(multiply_by="factor"),
+        )
+
+        mp.convert_param_value("factor", ConversionValue(constant=2), "c")
+        assert mp.convert_param_value("load", value, "c") == 10
+
     def test_missing_preprocessed_value(self):
         operation = Operation(multiply_by="missing_key")
         with pytest.raises(ValueError):
