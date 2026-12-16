@@ -33,7 +33,10 @@ from antares_gems_converter.input_converter.src.checks import (
     check_converted_models_are_in_libs,
 )
 from antares_gems_converter.input_converter.src.config import MODEL_NAME_TO_FILE_NAME
-from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
+from antares_gems_converter.input_converter.src.converter import (
+    AntaresStudyConverter,
+    _minimal_study_ignore,
+)
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
 )
@@ -117,7 +120,9 @@ class TestConverter:
             mode=mode,
             lib_paths=LIB_PATHS,
             models_to_convert=model_list,
-            output_folder=local_study.path.parent / "converter_output",
+            output_path=local_study.path.parent
+            / "converter_output"
+            / local_study.path.name,
         )
         return converter
 
@@ -134,7 +139,7 @@ class TestConverter:
             study_input=input_path,
             logger=logger,
             mode=mode,
-            output_folder=output_path,
+            output_path=output_path,
             lib_paths=lib_paths,
             models_to_convert=model_list,
         )
@@ -1029,9 +1034,7 @@ class TestConverter:
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
-        result = converter.apply_conversion_template(
-            resource_content, converter.study.get_scenario_builder()
-        )
+        result = converter.apply_conversion_template(resource_content)
         load_components = result.components
         load_connections = result.connections
 
@@ -1505,6 +1508,8 @@ class TestConverter:
         with path_load.open() as template:
             resource_content = parse_conversion_template(template)
 
+        # Empty legacy SB, a single series: the capacities are
+        # scenario-independent
         result = converter.apply_conversion_template(resource_content)
         links_components = result.components
         links_connections = result.connections
@@ -1518,14 +1523,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_fr_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_fr_it_link",
                     ),
@@ -1563,14 +1568,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_at_fr_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_at_fr_link",
                     ),
@@ -1608,14 +1613,14 @@ class TestConverter:
                     ComponentParameterSchema(
                         id="direct_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="direct_capacity_at_it_link",
                     ),
                     ComponentParameterSchema(
                         id="indirect_capacity",
                         time_dependent=True,
-                        scenario_dependent=True,
+                        scenario_dependent=False,
                         scenario_group=None,
                         value="indirect_capacity_at_it_link",
                     ),
@@ -2094,3 +2099,89 @@ class TestConverter:
         )
         with pytest.raises(ValueError, match="must be a scalar"):
             mp.convert_param_value("generation_cost", value, "c")
+
+
+def _battery_converter(
+    study_path: Path, output_path: Path, mode: str = "hybrid", **kwargs
+) -> AntaresStudyConverter:
+    return AntaresStudyConverter(
+        study_input=study_path,
+        logger=Logger(__name__, str(study_path)),
+        mode=mode,
+        output_path=output_path,
+        lib_paths=MODEL_LIST_WITH_BASE,
+        models_to_convert=["battery"],
+        **kwargs,
+    )
+
+
+def test_hybrid_copy_minimal(tmp_path: Path):
+    source = tmp_path / "input" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    for folder in ["output/run", "logs", "user/foo"]:
+        (source / folder).mkdir(parents=True, exist_ok=True)
+    (source / "parameters.yml").touch()
+
+    copy = tmp_path / "output" / "x_hybrid"
+    converter = _battery_converter(source, copy, copy_all=False)
+    converter.process_all()
+
+    assert converter.output_folder == copy
+    assert (copy / "input" / "system.yml").is_file()
+    assert (copy / "parameters.yml").is_file()
+    for skipped in ["output", "logs", "user/foo"]:
+        assert not (copy / skipped).exists()
+    # user/expansion (Xpansion configuration) is kept
+    assert _minimal_study_ignore(
+        source, str(source / "user"), ["foo", "expansion"]
+    ) == {"foo"}
+
+
+def _files(folder: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+@pytest.mark.parametrize("output", [".", "input", ".."])
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_source_study_never_overwritten(
+    tmp_path: Path, mode: str, output: str, overwrite: bool
+):
+    # The output is the source study, a folder of it, or its parent
+    source = tmp_path / "studies" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    before = _files(tmp_path)
+    message = "cannot be overwritten" if overwrite else "is not empty"
+    with pytest.raises(ValueError, match=message):
+        _battery_converter(source, source / output, mode, overwrite=overwrite)
+    assert _files(tmp_path) == before
+
+
+def test_hybrid_copy_inside_source_raises(tmp_path: Path):
+    source = tmp_path / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    with pytest.raises(ValueError, match="inside the source study"):
+        _battery_converter(source, source / "hybrid")
+
+
+@pytest.mark.parametrize("mode", ["full", "hybrid"])
+def test_convert_again_needs_overwrite(tmp_path: Path, mode: str):
+    source = tmp_path / "input" / LOCAL_PATH
+    shutil.copytree(Path(__file__).parent / "resources" / LOCAL_PATH, source)
+    output = tmp_path / "output"
+    _battery_converter(source, output, mode).process_all()
+    stale = output / "input" / "data-series" / "modeler-scenariobuilder.dat"
+    stale.write_text("my_group, 0 = 1")
+
+    with pytest.raises(ValueError, match="is not empty"):
+        _battery_converter(source, output, mode)
+    # An input of the conversion is not deleted
+    with pytest.raises(ValueError, match="cannot be overwritten"):
+        _battery_converter(
+            source, output, mode, overwrite=True, modeler_scenario_builder_file=stale
+        )
+    assert stale.read_text() == "my_group, 0 = 1"
+
+    _battery_converter(source, output, mode, overwrite=True).process_all()
+    assert (output / "input" / "system.yml").is_file()
+    assert not stale.exists() or "my_group" not in stale.read_text()

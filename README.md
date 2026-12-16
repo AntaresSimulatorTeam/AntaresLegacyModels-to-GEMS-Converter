@@ -41,10 +41,19 @@ First, fill in a configuration file (INI format):
 
 ```ini
 [study]
-study_path    = /path/to/your/antares-study
-output_folder = /path/to/output
-lib_paths     = /path/to/antares_legacy_models.yml
-mode          = FULL
+study_path  = /path/to/your/antares-study
+# Folder of the converted study itself, absent or empty
+output_path = /path/to/output/my_study_converted
+lib_paths   = /path/to/antares_legacy_models.yml
+mode        = FULL
+```
+
+To convert again into the same folder, add `overwrite = true` to `[study]`. **It first deletes the whole `output_path` folder, whatever it contains** (simulation results, other studies...). It is refused if this would delete the source study, a library or the `modeler-scenariobuilder.dat` given below.
+
+To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add to `[study]`:
+
+```ini
+modeler_scenario_builder_file = /path/to/modeler-scenariobuilder.dat
 ```
 
 For **HYBRID** mode, also add:
@@ -52,6 +61,9 @@ For **HYBRID** mode, also add:
 ```ini
 [hybrid]
 model_list = thermal, battery
+# Optional, default true; false copies only study.antares, settings/, input/,
+# user/expansion/ and the root .yml files (skips output/, logs/...)
+copy_all   = true
 ```
 
 Then run the converter:
@@ -61,6 +73,10 @@ antares-to-gems --conf path/to/config.ini --logging path/to/output.log
 ```
 
 The `--conf` and `--logging` arguments are optional — they default to `data/config.ini` and `data/logging.log` respectively.
+
+## Documentation
+
+- [Scenario groups](docs/scenario-groups.md): how the converter gives each GEMS component its scenario group, from the legacy scenario builder or from your own `modeler-scenariobuilder.dat`.
 
 ## Related projects
 

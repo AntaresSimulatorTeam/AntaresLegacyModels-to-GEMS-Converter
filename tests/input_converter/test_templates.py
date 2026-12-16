@@ -31,7 +31,6 @@ from antares_gems_converter.input_converter.src.parsing import (
     ObjectKind,
     SelectionEntry,
 )
-from antares_gems_converter.input_converter.src.scenario_builder import read_year_ts
 from antares_gems_converter.input_converter.src.templates import (
     StudyObject,
     check_include_matches_study,
@@ -253,6 +252,18 @@ def test_unknown_placeholder(template_parameter: dict, component_id: str):
         _template([template_parameter], components=components)
 
 
+def test_scenario_dependent_parameters_need_a_group():
+    data = load_conversion_template("wind").model_dump(exclude_unset=True)
+    del data["components"][0]["scenario_group"]
+    with pytest.raises(
+        ValueError, match="'.*_wind'.*\\['available_power'\\].*scenario-group"
+    ):
+        ConversionTemplate.model_validate(data)
+    # No scenario-dependent parameter: no group needed
+    data["components"][0]["parameters"][2]["scenario_dependent"] = False
+    ConversionTemplate.model_validate(data)
+
+
 def test_unknown_link_attribute():
     component2 = "${link}.area_frm_id._node"
     connection = {
@@ -269,28 +280,6 @@ def test_study_object_substitutions():
     assert FR_GAZ.substitutions() == {"${area}": "fr", "${thermal}": "gaz"}
     assert FR.substitutions() == {"${area}": "fr"}
     assert AT_FR.substitutions()["${link}"] == "at / fr"
-
-
-def test_read_year_ts_by_kind(fr_wind: Study):
-    sb = fr_wind.get_scenario_builder()
-    sb.wind.get_area("fr").set_new_scenario([2])
-    sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
-    sb.renewable.get_cluster("fr", "generation").set_new_scenario([4])
-    sb.link.get_link("at / fr").set_new_scenario([5])
-    sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([6])
-
-    assert read_year_ts(sb, "wind", FR) == {0: 2}
-    # Templates without a legacy SB attribute
-    assert read_year_ts(sb, "area", FR) is None
-    assert read_year_ts(sb, "misc_gen", FR) is None
-    assert read_year_ts(sb, "battery", FR) is None
-    assert read_year_ts(sb, "thermal", FR_GAZ) == {0: 3}
-    generation = StudyObject(ObjectKind.RENEWABLE, area="fr", cluster="generation")
-    assert read_year_ts(sb, "renewable", generation) == {0: 4}
-    storage = StudyObject(ObjectKind.ST_STORAGE, area="fr", cluster="storage_1")
-    assert read_year_ts(sb, "st_storage", storage) == {0: 6}
-    assert read_year_ts(sb, "link", AT_FR) == {0: 5}
-    assert read_year_ts(None, "wind", FR) is None
 
 
 def _entries(*entries: dict) -> list[SelectionEntry]:
@@ -348,14 +337,21 @@ def _study_converter(
         mode=mode,
         lib_paths=LIB_PATHS,
         models_to_convert=list(models),
-        output_folder=study.path.parent / "converter_output",
+        output_path=study.path.parent / "converter_output" / study.path.name,
     )
 
 
 def _converter(tmp_path: Path, mode: str, models: list[str]) -> AntaresStudyConverter:
     input_path = tmp_path / "input" / BATTERY_STUDY.name
     shutil.copytree(BATTERY_STUDY, input_path)
-    return _study_converter(read_study_local(input_path), mode, models)
+    return AntaresStudyConverter(
+        study_input=input_path,
+        logger=Logger(__name__, str(input_path)),
+        mode=mode,
+        output_path=tmp_path / "output" / BATTERY_STUDY.name,
+        lib_paths=LIB_PATHS,
+        models_to_convert=models,
+    )
 
 
 @pytest.mark.parametrize("mode", ["full", "hybrid"])
