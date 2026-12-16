@@ -21,7 +21,6 @@ template:
         - id: no_other
           object-properties:
             type: misc_gen
-            area: ${area}
             column: 5
             filter: {value: null} # column 5 empty or all zeros
 

@@ -21,7 +21,6 @@ template:
         - id: no_rest_world
           object-properties:
             type: misc_gen
-            area: ${area}
             column: 7
             filter: {value: null} # column 7 empty or all zeros
 

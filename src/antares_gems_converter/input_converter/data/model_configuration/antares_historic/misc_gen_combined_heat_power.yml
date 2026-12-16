@@ -21,7 +21,6 @@ template:
         - id: no_combined_heat_power
           object-properties:
             type: misc_gen
-            area: ${area}
             column: 0
             filter: {value: null} # column 0 empty or all zeros
 

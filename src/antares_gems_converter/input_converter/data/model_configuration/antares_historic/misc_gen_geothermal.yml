@@ -21,7 +21,6 @@ template:
         - id: no_geothermal
           object-properties:
             type: misc_gen
-            area: ${area}
             column: 4
             filter: {value: null} # column 4 empty or all zeros
 

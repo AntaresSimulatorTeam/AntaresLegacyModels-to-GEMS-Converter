@@ -21,7 +21,6 @@ template:
         - id: no_pumped_storage_power
           object-properties:
             type: misc_gen
-            area: ${area}
             column: 6
             filter: {value: null} # column 6 empty or all zeros
 

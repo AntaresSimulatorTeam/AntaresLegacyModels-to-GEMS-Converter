@@ -22,7 +22,6 @@ template:
         - id: no_ror
           object-properties:
             type: hydro
-            area: ${area}
             filter: {ror: null} # empty or all zeros
 
   components:

@@ -30,7 +30,7 @@ from antares_gems_converter.input_converter.src.config import (
     TEMPLATE_CLUSTER_TYPE_TO_DELETE_METHOD,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
 )
-from antares_gems_converter.input_converter.src.parsing import ObjectProperties
+from antares_gems_converter.input_converter.src.parsing import ObjectOrColumn
 from antares_gems_converter.input_converter.src.scenario_builder import (
     clear_legacy_sb_entries,
 )
@@ -39,7 +39,7 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
 def delete_legacy_objects(
     study: Study,
     areas: Mapping[str, Area],
-    legacy_objects: list[ObjectProperties],
+    legacy_objects: list[ObjectOrColumn],
     logger: logging.Logger,
 ) -> None:
     # SB is read and written once at the end to avoid overwriting antares-craft's own SB updates
@@ -91,14 +91,6 @@ def delete_legacy_objects(
                     matrix = getattr(
                         legacy_area, MATRIX_TYPES_TO_GET_METHOD[legacy_component.type]
                     )().copy()
-                    # An absent column must be excluded by the template's filter
-                    if legacy_component.column >= matrix.shape[1]:
-                        raise ValueError(
-                            f"Area '{legacy_component.area}': its "
-                            f"{legacy_component.type} matrix has no column "
-                            f"{legacy_component.column}; exclude this area with a "
-                            f"filter in the template"
-                        )
                     matrix.iloc[:, legacy_component.column] = 0
                 getattr(legacy_area, MATRIX_TYPES_TO_SET_METHOD[legacy_component.type])(
                     matrix

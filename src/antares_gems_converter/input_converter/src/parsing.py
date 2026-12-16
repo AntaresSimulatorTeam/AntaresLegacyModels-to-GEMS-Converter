@@ -22,9 +22,9 @@ from pydantic import BaseModel, Field, model_validator
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.config import (
+    AREA_DATA_TYPES,
     ENTRY_FILTER_KEYS,
     MATRIX_TYPES_TO_GET_METHOD,
-    is_area_datum,
     is_series_key,
 )
 
@@ -69,12 +69,16 @@ class ObjectProperties(ModifiedBaseModel):
     cluster: Optional[str] = None
     binding_constraint_id: Optional[str] = None
     field: Optional[str] = None
-    # A column of a matrix: in include, exclude and legacy-objects-to-delete
-    # entries (a parameter value gives it beside its object-properties)
-    column: Optional[int] = None
 
 
-class ObjectSelector(ObjectProperties):
+class ObjectOrColumn(ObjectProperties):
+    """An object, or only a `column` of a matrix. A parameter value gives its
+    column beside its object-properties instead."""
+
+    column: Optional[int] = Field(default=None, ge=0)
+
+
+class ObjectSelector(ObjectOrColumn):
     """The objects an include or exclude entry matches."""
 
     # The values of the properties of the objects matched, e.g. {must_run: true}
@@ -267,7 +271,7 @@ class ComponentConversionConfig(ModifiedBaseModel):
 
 class ReferencedLegacyObjects(ModifiedBaseModel):
     id: str
-    object_properties: ObjectProperties
+    object_properties: ObjectOrColumn
 
 
 class SelectionEntry(ModifiedBaseModel):
@@ -448,14 +452,13 @@ class ConversionTemplate(TemplateBody):
                         f"of filter only takes null (empty or all zeros): "
                         f"'{filter_key}' got {value!r}"
                     )
-            # An area datum (load, hydro...) is not an object: it is read, as
-            # in a parameter value, on its area (${area}: the object's), and
-            # only filters it
-            is_datum = is_area_datum(properties.type)
-            if is_datum and (properties.filter is None or properties.area is None):
+            # An area datum (load, hydro...) is not an object: it only filters
+            # the areas
+            is_datum = properties.type in AREA_DATA_TYPES
+            if is_datum and properties.filter is None:
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, an entry of type "
-                    f"{properties.type} must set area and filter"
+                    f"{properties.type} must set filter"
                 )
             kind = ObjectKind.AREA if is_datum else properties.type
             # Only an area entry or one of the kind the template is
@@ -475,12 +478,12 @@ class ConversionTemplate(TemplateBody):
                     f"template is instantiated for each {self.for_each}: only "
                     f"{self.for_each} entries can set filter"
                 )
-            # ${area} is the only placeholder, substituted in a cluster or
-            # area datum entry only: {type: area, area: ${area}} matches no area
+            # ${area} is the only placeholder, substituted in a cluster entry
+            # only: {type: area, area: ${area}} matches no area
             ids = " ".join(
                 v for v in (properties.area, properties.link, properties.cluster) if v
             )
-            if properties.type in CLUSTER_KINDS or is_datum:
+            if properties.type in CLUSTER_KINDS:
                 ids = ids.replace("${area}", "")
             if leftover := PLACEHOLDER_PATTERN.search(ids):
                 raise ValueError(

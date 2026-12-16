@@ -23,10 +23,10 @@ from antares.craft.model.area import Area
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
+    AREA_DATA_TYPES,
     MATRIX_TYPES_TO_GET_METHOD,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
     TIMESERIES_NAME_TO_METHOD,
-    is_area_datum,
 )
 from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
@@ -205,17 +205,12 @@ def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
 
     An area entry also matches its clusters and the links it is an end of (its
     filter is checked at load to be only in area templates). An area datum
-    entry (load, hydro...) filters the area on its data. In a cluster or area
-    datum entry, ${area} stands for the area of the object.
+    entry (load, hydro...) filters the areas on their data. In a cluster
+    entry, ${area} stands for the area of the cluster.
     """
     for entry in entries:
         properties = entry.object_properties
-        if is_area_datum(properties.type):
-            # An area datum, read on the area its `area` names (${area}: the
-            # area of the object), as in a parameter value; area set at load
-            assert properties.area is not None
-            ids_match = properties.area.replace("${area}", obj.area or "") == obj.area
-        elif properties.type == ObjectKind.AREA:
+        if properties.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
             ids_match = properties.area is None or properties.area in (
                 obj.area,
                 obj.area_from,

@@ -21,7 +21,6 @@ template:
         - id: no_biomass
           object-properties:
             type: misc_gen
-            area: ${area}
             column: 1
             filter: {value: null} # column 1 empty or all zeros
 

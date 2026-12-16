@@ -21,7 +21,6 @@ template:
         - id: no_biogas
           object-properties:
             type: misc_gen
-            area: ${area}
             column: 2
             filter: {value: null} # column 2 empty or all zeros
 

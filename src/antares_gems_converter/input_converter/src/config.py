@@ -171,12 +171,6 @@ ENTRY_FILTER_KEYS: dict[str, set[str]] = {
 AREA_DATA_TYPES = ("hydro", *MATRIX_TYPES_TO_GET_METHOD)
 
 
-def is_area_datum(entry_type: str) -> bool:
-    """Whether an entry of type `entry_type` names a datum of an area (load,
-    hydro...), not an object."""
-    return entry_type in AREA_DATA_TYPES
-
-
 def is_series_key(key: str) -> bool:
     """Whether the `filter` key `key` names a series, not a property."""
     return key == "value" or key in TIMESERIES_NAME_TO_METHOD

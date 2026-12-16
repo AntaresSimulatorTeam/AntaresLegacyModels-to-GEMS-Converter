@@ -40,7 +40,7 @@ from antares_gems_converter.input_converter.src.optim_config import (
 from antares_gems_converter.input_converter.src.parsing import (
     ComponentConversionConfig,
     ConversionTemplate,
-    ObjectProperties,
+    ObjectOrColumn,
     TemplateInstance,
 )
 from antares_gems_converter.input_converter.src.scenario_builder import (
@@ -144,7 +144,7 @@ class SystemFragment:
     # {scenario group: its components}, to name them when their years differ
     group_components: dict[str, list[str]] = field(default_factory=dict)
     # Hybrid mode: legacy objects replaced by the components, to delete
-    legacy_objects: list[ObjectProperties] = field(default_factory=list)
+    legacy_objects: list[ObjectOrColumn] = field(default_factory=list)
 
     def merge(self, other: "SystemFragment") -> None:
         self.components.extend(other.components)
@@ -267,7 +267,7 @@ class AntaresStudyConverter:
         self.output_system_path = self.output_folder / "input" / "system.yml"
         self.output_optim_config_path = self.output_folder / "input" / OPTIM_CONFIG_FILE
         self.areas = self.study.get_areas()
-        self.legacy_objects: list[ObjectProperties] = []
+        self.legacy_objects: list[ObjectOrColumn] = []
         self._read_legacy_sb: ScenarioBuilder | None = None
         # The groups the user's file defines take their years from it, and
         # must cover every MC year

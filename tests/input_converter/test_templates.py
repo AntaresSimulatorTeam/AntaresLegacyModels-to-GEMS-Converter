@@ -144,12 +144,11 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
         ("include", {"type": "area", "area": "fr", "cluster": "fr_batteries_inj"}),
         # Misspelt property
         ("exclude", {"type": "thermal", "filter": {"mustrun": True}}),
-        ("exclude", {"type": "hydro", "area": "${area}", "filter": {"typo": None}}),
-        # An area datum entry must set area and filter
-        ("exclude", {"type": "load", "area": "${area}"}),
-        ("exclude", {"type": "load", "filter": {"value": None}}),
+        ("exclude", {"type": "hydro", "filter": {"typo": None}}),
+        # An area datum entry must set filter
+        ("exclude", {"type": "load", "area": "fr"}),
         # A series is only filtered on null (empty or all zeros)
-        ("exclude", {"type": "load", "area": "${area}", "filter": {"value": 0}}),
+        ("exclude", {"type": "load", "filter": {"value": 0}}),
         # Empty filter: it would match every cluster
         ("exclude", {"type": "thermal", "filter": {}}),
     ],
@@ -203,6 +202,12 @@ FR_Z_LINK_EXCLUSION = {"type": "link", "link": "fr / z_batteries"}
             {"type": "thermal", "area": "${area}", "cluster": "${thermal}"},
             "'\\${thermal}' is not substituted in an entry of type thermal",
         ),
+        (
+            "exclude",
+            {"name": "area"},
+            {"type": "load", "area": "${area}", "filter": {"value": None}},
+            "'\\${area}' is not substituted in an entry of type load",
+        ),
         # include is checked the same way
         (
             "include",
@@ -251,6 +256,21 @@ def test_entry_that_can_match(template_parameter: dict, object_properties: dict)
     assert template.parameter.include and len(template.parameter.include) == 1
     template = _template([{**template_parameter, "exclude": entries}])
     assert template.parameter.exclude and len(template.parameter.exclude) == 1
+
+
+def test_column_of_object_properties():
+    # A parameter value gives its column beside its object-properties: inside,
+    # it would be ignored and the whole matrix read
+    data = load_conversion_template("misc_gen_biogas").model_dump(exclude_unset=True)
+    value = data["components"][0]["parameters"][0]["value"]
+    value["object_properties"]["column"] = value.pop("column")
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+        ConversionTemplate.model_validate(data)
+    # A negative column would count from the end of the matrix
+    data = load_conversion_template("misc_gen_biogas").model_dump(exclude_unset=True)
+    data["legacy_objects_to_delete"][0]["object_properties"]["column"] = -1
+    with pytest.raises(ValueError, match="greater than or equal to 0"):
+        ConversionTemplate.model_validate(data)
 
 
 @pytest.mark.parametrize("model", ["load", "lib.", ".load", "a.b.c"])
@@ -755,16 +775,18 @@ def test_selection_by_area_data(study_w_clusters: Study):
     areas["fr"].set_misc_gen(pd.DataFrame(np.ones((8760, 8))))
     # The conditions of a filter all apply: only fr has no inflows and no
     # reservoir (series empty or all zeros, as in the reference templates)
-    no_hydro = _filter_entry(
-        "hydro", {"mod_inflows": None, "reservoir": False}, area="${area}"
-    )
+    no_hydro = _filter_entry("hydro", {"mod_inflows": None, "reservoir": False})
     hydro = with_entries(load_conversion_template("lt_storage"), exclude=[no_hydro])
     assert _selected(hydro, study_w_clusters) == ["at", "it"]
     # A column of a matrix: only fr has misc-gen
-    no_biomass = _filter_entry("misc_gen", {"value": None}, area="${area}")
+    no_biomass = _filter_entry("misc_gen", {"value": None})
     no_biomass["object-properties"]["column"] = 1
     area = with_entries(load_conversion_template("area"), exclude=[no_biomass])
     assert _selected(area, study_w_clusters) == ["fr"]
+    # Narrowed down to an area
+    no_biomass["object-properties"]["area"] = "it"
+    area = with_entries(load_conversion_template("area"), exclude=[no_biomass])
+    assert _selected(area, study_w_clusters) == ["at", "fr"]
 
 
 def test_user_include_keeps_the_must_run_split(study_w_clusters: Study):
