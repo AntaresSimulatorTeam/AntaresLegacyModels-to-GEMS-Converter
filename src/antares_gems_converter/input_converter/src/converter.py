@@ -13,6 +13,7 @@ import logging
 import shutil
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Optional, Union
 
@@ -24,7 +25,6 @@ from antares_gems_converter.input_converter.src.checks import (
 )
 from antares_gems_converter.input_converter.src.config import (
     BLANKED_LEGACY_OBJECT_TYPES,
-    MODEL_NAME_TO_FILE_NAME,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
@@ -54,9 +54,11 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     year_ts,
 )
 from antares_gems_converter.input_converter.src.templates import (
+    DEFAULT_TEMPLATE_FOLDER,
+    available_templates,
     check_include_matches_study,
-    expand_models,
-    load_conversion_templates,
+    discover_templates,
+    select_templates,
     study_objects,
 )
 from antares_gems_converter.input_converter.src.utils import (
@@ -80,6 +82,52 @@ SERIES_FOLDER = "data-series"
 # clusters and links, so their GEMS components keep the legacy id, but it only
 # blanks area-level objects: the GEMS components replacing them get this suffix.
 HYBRID_COMPONENT_ID_SUFFIX = "_gems"
+# Study root entries a hybrid copy needs (antares-craft and Antares), besides root-level GEMS .yml files
+MINIMAL_STUDY_ENTRIES = {"study.antares", "settings", "input", "user"}
+
+
+def _minimal_study_ignore(source: Path, directory: str, names: list[str]) -> set[str]:
+    """`shutil.copytree` ignore, with `source` bound by `functools.partial`: skips
+    output/, logs/, UI files... and user/ but its Xpansion configuration."""
+    path = Path(directory)
+    if path == source:
+        return {
+            name
+            for name in names
+            if name not in MINIMAL_STUDY_ENTRIES
+            and Path(name).suffix not in (".yml", ".yaml")
+        }
+    if path == source / "user":
+        return {name for name in names if name != "expansion"}
+    return set()
+
+
+def _prepare_output_folder(
+    destination: Path, source: Path, other_inputs: list[Path], overwrite: bool
+) -> None:
+    """Check that `destination` is absent or empty; with `overwrite`, delete it,
+    unless an input of the conversion (source study or file) would be lost."""
+    if not destination.exists() or (
+        destination.is_dir() and not any(destination.iterdir())
+    ):
+        return
+    if not overwrite:
+        raise ValueError(
+            f"output_path {destination} is not empty: set the folder of the converted "
+            f"study itself, not its parent, or overwrite = true to delete it first"
+        )
+    destination, source = destination.resolve(), source.resolve()
+    inputs = [source, *(path.resolve() for path in other_inputs)]
+    lost = [path for path in inputs if path.is_relative_to(destination)]
+    if destination.is_relative_to(source):
+        lost = [source]
+    if lost:
+        raise ValueError(
+            f"output_path {destination} cannot be overwritten: this would delete "
+            f"{', '.join(map(str, lost))}, read by the conversion"
+        )
+    shutil.rmtree(destination)
+
 
 # TODO: Move all global variables in a config class, that is used in AntaresStudyConverter constructor
 
@@ -130,16 +178,35 @@ class AntaresStudyConverter:
         study_input: Union[Path, Study],
         logger: logging.Logger,
         mode: str = "full",
-        output_folder: Path = Path("/tmp/"),
+        output_path: Optional[Path] = None,
         period: Optional[int] = None,
         lib_paths: Optional[list[str]] = None,
         models_to_convert: Optional[list[str]] = None,
+        copy_all: bool = True,
         modeler_scenario_builder_file: Optional[Path | str] = None,
+        external_data_folder: Optional[Union[Path, str]] = None,
+        template_folder: Optional[Path] = None,
+        overwrite: bool = False,
     ):
         """
         Initialize processor
+
+        models_to_convert: the templates to convert, by `name` or fnmatch
+        pattern, and nothing else (default: see `_select_templates`)
+        template_folder: folder of user conversion templates, added to the
+        built-in ones; `models_to_convert` is then required
+        output_path: folder of the converted study, /tmp/<source study name> by default;
+        must be absent or empty, unless `overwrite`
+        copy_all: hybrid mode, copy the whole study; if False, only what the
+        conversion and the simulation need (see `_minimal_study_ignore`)
+        overwrite: delete output_path first if it is not empty, whatever it holds;
+        refused if an input of the conversion would be deleted
         """
         self.logger = logger
+        # Where templates read external-data files
+        self.external_data_folder = (
+            Path(external_data_folder) if external_data_folder is not None else None
+        )
         self.period: int = period if period else 168
         self.lib_paths: list[str] = lib_paths if lib_paths else []
         self.modeler_scenario_builder_file = modeler_scenario_builder_file
@@ -150,37 +217,39 @@ class AntaresStudyConverter:
                 f"Invalid conversion mode: {mode}, possible values are {[conv_mode.value for conv_mode in ConversionMode]}"
             )
 
-        # Names or fnmatch patterns, e.g. misc_gen_* for every misc_gen template
-        self.models_to_convert = (
-            expand_models(models_to_convert, list(MODEL_NAME_TO_FILE_NAME))
-            if models_to_convert is not None
-            else [m for m in MODEL_NAME_TO_FILE_NAME if m != "area"]
+        # Read now: an invalid template or unknown model name fails before
+        # anything is copied
+        self.selected_templates = self._select_templates(
+            models_to_convert, template_folder
         )
-        if self.mode == ConversionMode.FULL and "area" not in self.models_to_convert:
-            self.logger.warning(
-                "'area' is not in models_to_convert but conversion mode is 'full': adding it automatically."
-            )
-            self.models_to_convert.append("area")
-        if self.mode == ConversionMode.HYBRID and "area" in self.models_to_convert:
-            self.logger.warning(
-                "'area' is in models_to_convert but conversion mode is 'hybrid': removing it automatically."
-            )
-            self.models_to_convert.remove("area")
 
         # TODO: The logic is still too complicated, needs more refacto / to understand why thermal preprocessing sometimes needs different paths
-        study_input_path = (
-            study_input.path.stem
-            if isinstance(study_input, Study)
-            else study_input.stem
+        source = Path(
+            study_input.path if isinstance(study_input, Study) else study_input
         )
-        self.output_folder = output_folder / study_input_path
+        self.output_folder = output_path or Path("/tmp") / source.stem
+
+        other_inputs = [Path(path) for path in self.lib_paths]
+        if modeler_scenario_builder_file:
+            other_inputs.append(Path(modeler_scenario_builder_file))
+        if self.external_data_folder is not None:
+            other_inputs.append(self.external_data_folder)
+        _prepare_output_folder(self.output_folder, source, other_inputs, overwrite)
 
         if self.mode == ConversionMode.HYBRID:
             # In hybrid mode, the output is the input study from which we replace converted components by Gems ones, hence we copy the original study
+            source = source.resolve()
+            destination = self.output_folder.resolve()
+            if source in destination.parents:
+                raise ValueError(
+                    f"The hybrid study would be copied to {destination}, inside "
+                    f"the source study {source}: set another output_path"
+                )
             shutil.copytree(
-                study_input.path if isinstance(study_input, Study) else study_input,
+                source,
                 self.output_folder,
                 dirs_exist_ok=True,
+                ignore=None if copy_all else partial(_minimal_study_ignore, source),
             )
             if isinstance(study_input, Path):
                 study_input = self.output_folder
@@ -206,13 +275,40 @@ class AntaresStudyConverter:
             modeler_scenario_builder_file, logger
         )
         nb_years = self.study.get_settings().general_parameters.nb_years
-        group_years = user_group_years(
+        self.user_scenario_groups = user_group_years(
             self.user_sb_lines or [], nb_years, str(modeler_scenario_builder_file)
         )
         check_user_groups_cover(
-            group_years, nb_years, str(modeler_scenario_builder_file)
+            self.user_scenario_groups, nb_years, str(modeler_scenario_builder_file)
         )
-        self.user_scenario_groups = set(group_years)
+
+    def _select_templates(
+        self, models: Optional[list[str]], template_folder: Optional[Path]
+    ) -> dict[str, ConversionTemplate]:
+        """The templates to convert, by name: those of `models`, and nothing
+        else. By default, the equivalents of the Antares objects, except
+        `area` in hybrid mode."""
+        if models is None:
+            if template_folder is not None:
+                raise ValueError(
+                    f"List the models to convert: with a template folder "
+                    f"({template_folder}), there is no default"
+                )
+            templates = discover_templates(DEFAULT_TEMPLATE_FOLDER, self.logger)
+            if self.mode == ConversionMode.HYBRID:
+                # The legacy areas stay in the study
+                del templates["area"]
+            return templates
+        templates = available_templates(
+            self.logger, resolve_path(template_folder) if template_folder else None
+        )
+        selected = select_templates(templates, models)
+        if self.mode == ConversionMode.HYBRID and "area" in selected:
+            self.logger.warning(
+                "'area' is converted in hybrid mode, where the legacy areas stay "
+                "in the study: its nodes are connected to nothing"
+            )
+        return selected
 
     def _convert_instance(
         self,
@@ -223,11 +319,13 @@ class AntaresStudyConverter:
     ) -> None:
         """Add to `fragment` what `instance` converts its study object to."""
         for comp in instance.components:
-            scenario_group, year_ts, scenario_independent = None, None, False
+            scenario_group: Optional[str] = None
+            year_ts: dict[int, int] = {}
+            drawn: set[str] = set()
             if comp.scenario_group is not None:
                 # " / " in group names comes from link IDs (e.g. "at / fr")
                 group = comp.scenario_group.replace(" / ", "_")
-                scenario_group, year_ts, scenario_independent = self._scenario_group(
+                scenario_group, year_ts, drawn = self._scenario_group(
                     instance.name, comp, group, mp
                 )
             fragment.components.append(
@@ -237,12 +335,17 @@ class AntaresStudyConverter:
                     scenario_group,
                     id_suffix,
                     mp,
-                    scenario_independent,
+                    drawn,
+                    year_ts,
                 )
             )
             # Recorded once the component exists: a component that fails to
-            # convert leaves no group in modeler-scenariobuilder.dat
-            if scenario_group is not None and year_ts:
+            # convert leaves no group in modeler-scenariobuilder.dat. A group of
+            # the user file is already written there
+            if (
+                scenario_group is not None
+                and scenario_group not in self.user_scenario_groups
+            ):
                 fragment.add_group(scenario_group, year_ts, comp.id)
 
         if self.mode == ConversionMode.HYBRID:
@@ -288,58 +391,69 @@ class AntaresStudyConverter:
         comp: ComponentConversionConfig,
         group: str,
         mp: ModelConversionPreprocessor,
-    ) -> tuple[Optional[str], Optional[dict[int, int]], bool]:
-        """Return `group`, the scenario group `comp` declares, or None, the
-        years to record for it, {year: ts index}, or None, and whether the
-        parameters of `comp` must be made scenario-independent.
+    ) -> tuple[Optional[str], dict[int, int], set[str]]:
+        """Return `group`, the scenario group `comp` declares, or None, its
+        years, {year: ts index}, and the ids of the parameters drawn: the
+        scenario-dependent ones that read several series. The others do not
+        depend on the scenario.
 
         1. A group the user's modeler-scenariobuilder.dat defines takes its
-           years from it (none to record).
+           years from it.
         2. Otherwise the legacy SB entries of the legacy objects `comp` reads
            are read: a legacy object missing from the study raises. Then, if
-           the scenario-dependent parameters of `comp` read a single series,
-           there is no draw: no group, and the parameters are made
-           scenario-independent, whatever these entries.
-        3. Otherwise the years are these entries (see `legacy_sb_sources`),
-           which must be the same for all the objects and cover every MC year
-           (see `year_ts`). If `comp` reads no object with a legacy SB,
-           nothing gives the group: a ValueError.
+           no parameter is drawn, there is no group, whatever these entries.
+        3. Otherwise the years are the entries of the objects that the drawn
+           parameters read, which must be the same for all these objects and
+           cover every MC year (see `year_ts`). A drawn parameter without
+           legacy SB (e.g. external data) needs a group of the user file: a
+           ValueError.
         """
         if group in self.user_scenario_groups:
-            return group, None, False
+            return group, self.user_scenario_groups[group], self._drawn(comp, mp)
         # Read first: a legacy object missing from the study raises here.
         # A source without legacy SB (inflows before v9.3) gives no entry.
+        sources = legacy_sb_sources(comp)
         read = {
-            legacy_sb_label(source): read_legacy_sb_entries(self._legacy_sb(), source)
-            for source in legacy_sb_sources(comp)
+            param_id: entries
+            for param_id, source in sources.items()
+            if (entries := read_legacy_sb_entries(self._legacy_sb(), source))
+            is not None
         }
-        entries = {label: e for label, e in read.items() if e is not None}
-        num_series = max(
-            (
-                mp.num_series(param.value)
-                for param in comp.parameters
-                if param.scenario_dependent
-            ),
-            default=1,
-        )
-        if num_series <= 1:
-            return None, None, True
-        if not entries:
+        drawn = self._drawn(comp, mp)
+        if not drawn:
+            return None, {}, drawn
+        if without_entry := sorted(drawn - read.keys()):
             raise ValueError(
                 f"Template '{template_name}', component '{comp.id}': scenario "
                 f"group '{group}' is not in the user modeler-scenariobuilder.dat, "
-                f"and its {num_series} series have no legacy scenario builder "
-                f"entry to fill it: define it in the user file"
+                f"and the legacy scenario builder does not give the series of "
+                f"{without_entry}: define it in the user file"
             )
-        if len({tuple(e) for e in entries.values()}) > 1:
+        by_object = {
+            legacy_sb_label(sources[param_id]): entries
+            for param_id, entries in read.items()
+            if param_id in drawn
+        }
+        if len({tuple(entries) for entries in by_object.values()}) > 1:
             raise ValueError(
                 f"Template '{template_name}', component '{comp.id}': its "
                 f"scenario-dependent parameters read legacy objects with different "
                 f"legacy scenario builder entries, so its scenario group is "
-                f"ambiguous: {entries}"
+                f"ambiguous: {by_object}"
             )
-        label = " and ".join(entries)
-        return group, year_ts(next(iter(entries.values())), label, num_series), False
+        label = " and ".join(by_object)
+        return group, year_ts(next(iter(by_object.values())), label), drawn
+
+    @staticmethod
+    def _drawn(
+        comp: ComponentConversionConfig, mp: ModelConversionPreprocessor
+    ) -> set[str]:
+        """The ids of the scenario-dependent parameters that read several series."""
+        return {
+            param.id
+            for param in comp.parameters
+            if param.scenario_dependent and mp.num_series(param.value) > 1
+        }
 
     def _component_schema(
         self,
@@ -348,24 +462,39 @@ class AntaresStudyConverter:
         scenario_group: Optional[str],
         id_suffix: str,
         mp: ModelConversionPreprocessor,
-        scenario_independent: bool = False,
+        drawn: set[str],
+        year_ts: dict[int, int],
     ) -> ComponentSchema:
         """The GEMS component, its parameter and property values read from
         the study (time series are written to the data series folder).
         A parameter whose value is a number (e.g. a constant series written as
         a scalar) depends on neither time nor scenario.
-        `scenario_independent` makes all its parameters scenario-independent."""
+        Only the parameters `drawn` (see `_scenario_group`) are scenario-dependent.
+        `year_ts` gives the series numbers of `scenario_group`, if any."""
+        # The id of an operand is that of a parameter of the same component
+        mp.preprocessed_values.clear()
         parameters = []
         for param in comp.parameters:
-            value = mp.convert_param_value(param.id, param.value, comp.id)
+            value = mp.convert_param_value(
+                param.id,
+                param.value,
+                comp.id,
+                param.time_dependent,
+                param.scenario_dependent,
+            )
             is_series = isinstance(value, str)
+            if param.id in drawn and param.value.external_data is not None:
+                self._check_external_columns(
+                    comp.id,
+                    param.value.external_data.file,
+                    mp.num_series(param.value),
+                    year_ts,
+                )
             parameters.append(
                 ComponentParameterSchema(
                     id=param.id,
                     time_dependent=param.time_dependent and is_series,
-                    scenario_dependent=param.scenario_dependent
-                    and is_series
-                    and not scenario_independent,
+                    scenario_dependent=param.id in drawn,
                     value=value,
                 )
             )
@@ -383,6 +512,24 @@ class AntaresStudyConverter:
             ]
             or None,
         )
+
+    @staticmethod
+    def _check_external_columns(
+        component_id: str,
+        file: str,
+        columns: int,
+        year_ts: dict[int, int],
+    ) -> None:
+        """Raise a ValueError if the external series `file` has fewer columns
+        than GEMS reads: the largest series number of the scenario group
+        (`year_ts`, numbered from 1)."""
+        required = max(year_ts.values())
+        if columns < required:
+            raise ValueError(
+                f"Component {component_id}: external-data '{file}' has {columns} "
+                f"columns, {required} needed (the largest series number of its "
+                f"scenario group)"
+            )
 
     def _component_id_suffix(self, conversion_template: ConversionTemplate) -> str:
         # In hybrid mode, a blanked (not deleted) legacy object stays in the study
@@ -411,7 +558,7 @@ class AntaresStudyConverter:
         """
         fragment = SystemFragment()
         model_preprocessor = ModelConversionPreprocessor(
-            self.study, self.mode, self.output_folder
+            self.study, self.mode, self.output_folder, self.external_data_folder
         )
         id_suffix = self._component_id_suffix(conversion_template)
         try:
@@ -424,8 +571,7 @@ class AntaresStudyConverter:
                 )
         except (KeyError, FileNotFoundError) as e:
             # Not raised: a template is applied to every area, so the battery
-            # template fails on any area without the battery artefact (e.g. a
-            # study with no battery, while battery is converted by default).
+            # template fails on any area without the battery artefact.
             # This also stops the model's conversion at the first such area.
             self.logger.error(
                 f"Error while converting model '{conversion_template.name}' to "
@@ -454,15 +600,14 @@ class AntaresStudyConverter:
         dest_dir = self.output_folder / "input" / SERIES_FOLDER
         dest_dir.mkdir(parents=True, exist_ok=True)
 
-    def load_and_check_templates(self) -> dict[str, ConversionTemplate]:
-        """Load the templates of `models_to_convert` and check them against
-        the libraries and the study: an entry of `include` that matches nothing
-        fails before anything is converted."""
-        model_conversion_templates = load_conversion_templates(self.models_to_convert)
-        check_converted_models_are_in_libs(model_conversion_templates, self.lib_paths)
-        for conversion_template in model_conversion_templates.values():
+    def check_templates(self) -> dict[str, ConversionTemplate]:
+        """Check the selected templates against the libraries and the study, and
+        return them: an entry of `include` that matches nothing fails before
+        anything is converted."""
+        check_converted_models_are_in_libs(self.selected_templates, self.lib_paths)
+        for conversion_template in self.selected_templates.values():
             check_include_matches_study(conversion_template, self.study, self.areas)
-        return model_conversion_templates
+        return self.selected_templates
 
     def system_and_scenario_groups(
         self,
@@ -509,14 +654,31 @@ class AntaresStudyConverter:
         data = system.model_dump(exclude_none=True, exclude_unset=True)
         return SystemSchema(**data), converted.group_data
 
+    @staticmethod
+    def _check_connections(system: SystemSchema | HybridSystemSchema) -> None:
+        """Raise a ValueError if a connection, or an area connection (hybrid
+        mode), refers to a component that is not in `system`."""
+        connected = {
+            id_
+            for connection in system.connections or []
+            for id_ in (connection.component1, connection.component2)
+        }
+        if isinstance(system, HybridSystemSchema):
+            connected |= {c.component for c in system.area_connections or []}
+        if missing := sorted(connected - {c.id for c in system.components}):
+            raise ValueError(
+                f"Connections to components not in the converted system: {missing}"
+            )
+
     def process_all(self) -> None:
         self._copy_libs_to_model_librairies()
         series_folder = self.output_folder / "input" / SERIES_FOLDER
         self._create_dataseries_dir()
 
         system, scenario_groups = self.system_and_scenario_groups(
-            self.load_and_check_templates()
+            self.check_templates()
         )
+        self._check_connections(system)
 
         if self.user_sb_lines is not None or scenario_groups:
             write_scenario_builder_file(

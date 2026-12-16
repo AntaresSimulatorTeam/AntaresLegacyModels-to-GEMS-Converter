@@ -77,23 +77,23 @@ template:
   connections:
     - component1: ${link}_link
       port1: in_port
-      component2: ${link}.area_from_id._node
+      component2: ${link.area_from_id}_node
       port2: balance_port
 
     - component1: ${link}_link
       port1: out_port
-      component2: ${link}.area_to_id._node
+      component2: ${link.area_to_id}_node
       port2: balance_port
 
   # For hybrid mode
   area-connections:
     - component: ${link}_link
       port: in_port
-      area: ${link}.area_from_id
+      area: ${link.area_from_id}
 
     - component: ${link}_link
       port: out_port
-      area: ${link}.area_to_id
+      area: ${link.area_to_id}
 
   legacy-objects-to-delete:
     - id: legacy_links

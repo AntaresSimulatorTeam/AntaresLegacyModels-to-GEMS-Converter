@@ -139,35 +139,6 @@ TEMPLATE_TO_TIMESERIES_FILE_TYPE = {
     "renewable_series": "RENEWABLE_SERIES",
 }
 
-# One misc_gen template per technology, in the order of the misc_gen matrix columns
-MISC_GEN_TECHNOLOGIES = (
-    "combined_heat_power",
-    "biomass",
-    "biogas",
-    "waste",
-    "geothermal",
-    "other",
-    "pumped_storage_power",
-    "rest_world",
-)
-
-MODEL_NAME_TO_FILE_NAME = {
-    "area": "area.yaml",
-    "battery": "battery.yaml",
-    "link": "link.yaml",
-    "load": "load.yaml",
-    "solar": "solar.yaml",
-    "short-term-storage": "st-storage.yaml",
-    "thermal": "thermal.yaml",
-    "thermal_must_run": "thermal_must_run.yaml",
-    "renewable_power_generation": "renewable_power_generation.yaml",
-    "renewable_production_factor": "renewable_production_factor.yaml",
-    "wind": "wind.yaml",
-    **{f"misc_gen_{t}": f"misc_gen_{t}.yaml" for t in MISC_GEN_TECHNOLOGIES},
-    "hydro": "hydro.yaml",
-    "ror": "ror.yaml",
-}
-
 
 def _filter_keys(properties: type, data: type | None = None) -> set[str]:
     """The antares-craft property names, and the series names of

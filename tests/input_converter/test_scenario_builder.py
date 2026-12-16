@@ -26,10 +26,8 @@ from antares_gems_converter.input_converter.src.scenario_builder import (
     read_legacy_sb_entries,
     year_ts,
 )
-from antares_gems_converter.input_converter.src.templates import (
-    StudyObject,
-    load_conversion_template,
-)
+from antares_gems_converter.input_converter.src.templates import StudyObject
+from tests.input_converter.conftest import load_conversion_template
 
 FR = StudyObject(ObjectKind.AREA, area="fr")
 FR_GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
@@ -69,17 +67,17 @@ def test_read_legacy_sb_entries(fr_wind: Study):
 @pytest.mark.parametrize(
     "entries, message",
     [
-        ([None, None], "no entry while it has 2 time series"),
+        ([None, None], "no entry while it has several time series"),
         ([1, None, 2, None], r"partially filled: MC years \[1, 3\]"),
     ],
 )
 def test_year_ts_raises_on_random_draws(entries: list, message: str):
     with pytest.raises(ValueError, match=message):
-        year_ts(entries, "thermal fr / gaz", 2)
+        year_ts(entries, "thermal fr / gaz")
 
 
 def test_year_ts():
-    assert year_ts([2, 1], "thermal fr / gaz", 2) == {0: 2, 1: 1}
+    assert year_ts([2, 1], "thermal fr / gaz") == {0: 2, 1: 1}
 
 
 @pytest.mark.parametrize(
@@ -88,24 +86,24 @@ def test_year_ts():
         ("thermal", FR_GAZ, {"type": "thermal", "area": "fr", "cluster": "gaz"}),
         ("wind", FR, {"type": "wind", "area": "fr"}),
         # Several fields of the same object
-        ("hydro", FR, {"type": "hydro", "area": "fr"}),
+        ("lt_storage", FR, {"type": "hydro", "area": "fr"}),
         ("link", AT_FR, {"type": "link", "link": "at / fr"}),
         (
-            "short-term-storage",
+            "st_storage",
             StudyObject(ObjectKind.ST_STORAGE, "fr", "s"),
             {"type": "st_storage", "area": "fr", "cluster": "s"},
         ),
         # No object with a legacy SB entry
-        ("misc_gen", FR, None),
+        ("misc_gen_biomass", FR, None),
     ],
 )
 def test_legacy_sb_sources(model: str, obj: StudyObject, source: Optional[dict]):
     component = load_conversion_template(model).instantiate(obj.substitutions())
-    found = legacy_sb_sources(component.components[0])
-    expected = [] if source is None else [source]
-    assert [
-        f.model_dump(exclude={"field"}, exclude_none=True) for f in found
-    ] == expected
+    found = legacy_sb_sources(component.components[0]).values()
+    assert bool(found) == (source is not None)
+    assert all(
+        f.model_dump(exclude={"field"}, exclude_none=True) == source for f in found
+    )
 
 
 def test_legacy_sb_sources_several_objects():
@@ -120,12 +118,10 @@ def test_legacy_sb_sources_several_objects():
             ],
         }
     )
-    assert legacy_sb_sources(component) == [
-        ObjectProperties(**value["object-properties"]),
-        ObjectProperties(**other["object-properties"]),
-    ]
+    assert legacy_sb_sources(component) == {
+        "p": ObjectProperties(**value["object-properties"]),
+        "q": ObjectProperties(**other["object-properties"]),
+    }
     # A parameter that is not scenario-dependent does not count
     component.parameters[1].scenario_dependent = False
-    assert legacy_sb_sources(component) == [
-        ObjectProperties(**value["object-properties"])
-    ]
+    assert list(legacy_sb_sources(component)) == ["p"]

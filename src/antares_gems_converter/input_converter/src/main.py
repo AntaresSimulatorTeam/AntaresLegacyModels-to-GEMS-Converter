@@ -136,10 +136,16 @@ def main() -> None:
     if not config_parser.has_section("study"):
         sys.exit(f"Aborting: missing 'study' section in configuration")
 
+    # An empty path would be the current directory
+    for option in ("study_path", "output_path"):
+        if not config_parser.get("study", option, fallback="missing").strip():
+            sys.exit(f"Aborting: '{option}' is empty in 'study' section")
+
     try:
         path_validator = PathType(exists=True, dir_ok=True)
         study_path = path_validator(config_parser.get("study", "study_path"))
-        output_folder = path_validator(config_parser.get("study", "output_folder"))
+        output_path = PathType(dir_ok=True)(config_parser.get("study", "output_path"))
+        path_validator(str(output_path.parent))
         lib_paths = [
             lib_path.strip()
             for lib_path in config_parser.get("study", "lib_paths").split(",")
@@ -150,6 +156,21 @@ def main() -> None:
                 PathType(exists=True, file_ok=True)(path)
         except ArgumentTypeError as e:
             sys.exit(f"Aborting: Invalid lib_paths in configuration file: {e}")
+        raw_external_data_folder = config_parser.get(
+            "study", "external_data_folder", fallback=""
+        ).strip()
+        external_data_folder = (
+            path_validator(raw_external_data_folder)
+            if raw_external_data_folder
+            else None
+        )
+        # Optional: a folder of user conversion templates
+        raw_template_folder = config_parser.get(
+            "study", "template_folder", fallback=""
+        ).strip()
+        template_folder = (
+            path_validator(raw_template_folder) if raw_template_folder else None
+        )
         # Optional: the user's modeler-scenariobuilder.dat, whose groups
         # override those inferred from the legacy scenario builder
         raw_sb_file = config_parser.get(
@@ -172,25 +193,40 @@ def main() -> None:
             f"{[conv_mode.value for conv_mode in ConversionMode]}"
         )
 
-    models_to_convert: Optional[list[str]] = None
-    if mode == ConversionMode.HYBRID:
-        raw_model_list = config_parser.get("hybrid", "model_list", fallback="")
-        models_to_convert = [
-            model.strip() for model in raw_model_list.split(",") if model.strip()
-        ]
-        if not models_to_convert:
-            sys.exit(
-                "Aborting: 'hybrid' mode set but no 'model_list' in 'hybrid' section"
-            )
+    try:
+        overwrite = config_parser.getboolean("study", "overwrite", fallback=False)
+    except ValueError as e:
+        sys.exit(f"Aborting: Invalid 'overwrite' in 'study' section: {e}")
+
+    try:
+        copy_all = config_parser.getboolean("hybrid", "copy_all", fallback=True)
+    except ValueError as e:
+        sys.exit(f"Aborting: Invalid 'copy_all' in 'hybrid' section: {e}")
+
+    raw_model_list = config_parser.get("study", "model_list", fallback="")
+    # Former location: ignoring it would convert every template
+    if config_parser.get("hybrid", "model_list", fallback="").strip():
+        sys.exit(
+            "Aborting: 'model_list' moved from the 'hybrid' section to the "
+            "'study' section"
+        )
+    # No model listed: the converter's default
+    models_to_convert: Optional[list[str]] = [
+        model.strip() for model in raw_model_list.split(",") if model.strip()
+    ] or None
 
     converter = AntaresStudyConverter(
         study_input=study_path,
         logger=logger,
         mode=mode.value,
-        output_folder=output_folder,
+        output_path=output_path,
         lib_paths=lib_paths,
         models_to_convert=models_to_convert,
+        copy_all=copy_all,
+        external_data_folder=external_data_folder,
         modeler_scenario_builder_file=modeler_scenario_builder_file,
+        template_folder=template_folder,
+        overwrite=overwrite,
     )
     converter.process_all()
 
