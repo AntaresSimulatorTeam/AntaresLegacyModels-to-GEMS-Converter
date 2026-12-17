@@ -142,7 +142,7 @@ flowchart TD
         perObject -.-> err
     end
 
-    merge["<b>Merge the fragments</b><br/>duplicate component ids, or a scenario group<br/>with different entries across templates: ValueError<br/>hybrid: port connection to a missing component: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
+    merge["<b>Merge the fragments</b><br/>duplicate component ids, or a scenario group<br/>with different entries across templates: ValueError<br/>SystemSchema (full) or HybridSystemSchema (hybrid)<br/>+ scenario groups + legacy objects"]
     connections["<b>_check_connections()</b><br/>connection or area connection to a component<br/>missing from the system: ValueError"]
     out["<b>Output</b><br/>modeler-scenariobuilder.dat: user file lines + generated groups, if any<br/>delete_legacy_objects(), hybrid only<br/>input/system.yml<br/>optim-config.yml, unless one exists"]
 

@@ -1583,9 +1583,8 @@ class TestConverter:
             "fr_thermal_gaz",
         ]
 
-    @staticmethod
-    def _connection_template(connection_to_node_modes: list[str]) -> ConversionTemplate:
-        return ConversionTemplate.model_validate(
+    def test_hybrid_connections_between_components(self, local_study_w_areas: Study):
+        template = ConversionTemplate.model_validate(
             {
                 "name": "test",
                 "model": "lib.model",
@@ -1602,39 +1601,25 @@ class TestConverter:
                         "port2": "p",
                         "modes": ["full", "hybrid"],
                     },
+                    # Default modes: full only
                     {
                         "component1": "${area}_a",
                         "port1": "p",
                         "component2": "${area}_node",
                         "port2": "balance_port",
-                        "modes": connection_to_node_modes,
                     },
                 ],
             }
         )
-
-    def test_hybrid_connections_between_components(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(
             local_study_w_areas, model_list=[], mode="hybrid"
         )
-        system, _ = converter.system_and_scenario_groups(
-            {"test": self._connection_template(["full"])}
-        )
+        system, _ = converter.system_and_scenario_groups({"test": template})
 
         assert [(c.component1, c.component2) for c in system.connections] == [
             ("fr_a", "fr_b"),
             ("it_a", "it_b"),
         ]
-
-    def test_hybrid_connection_to_missing_component(self, local_study_w_areas: Study):
-        converter = self._init_converter_from_study(
-            local_study_w_areas, model_list=[], mode="hybrid"
-        )
-
-        with pytest.raises(ValueError, match=r"system: \['fr_node', 'it_node'\]"):
-            converter.system_and_scenario_groups(
-                {"test": self._connection_template(["hybrid"])}
-            )
 
     @pytest.mark.parametrize("mode", ["full", "hybrid"])
     @pytest.mark.parametrize("model_name", sorted(BUILT_IN_TEMPLATES))

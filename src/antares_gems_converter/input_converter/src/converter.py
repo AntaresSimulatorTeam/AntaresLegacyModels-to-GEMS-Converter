@@ -638,20 +638,6 @@ class AntaresStudyConverter:
             )
 
         if self.mode == ConversionMode.HYBRID:
-            # No area node in hybrid mode: a connection marked for hybrid must
-            # join two converted components
-            missing = sorted(
-                {
-                    id_
-                    for connection in converted.connections
-                    for id_ in (connection.component1, connection.component2)
-                }
-                - component_ids.keys()
-            )
-            if missing:
-                raise ValueError(
-                    f"Connections to components not in the converted system: {missing}"
-                )
             system = HybridSystemSchema(
                 id=self.study.name,
                 components=converted.components,
