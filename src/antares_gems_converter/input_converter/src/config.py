@@ -13,6 +13,7 @@
 from dataclasses import fields
 
 from antares.craft.model.area import AreaProperties
+from antares.craft.model.binding_constraint import BindingConstraintProperties
 from antares.craft.model.hydro import Hydro, HydroProperties
 from antares.craft.model.link import Link, LinkProperties
 from antares.craft.model.renewable import (
@@ -73,7 +74,8 @@ MATRIX_TYPES_TO_GET_METHOD = {
 }
 
 # The object-properties types with a legacy SB entry, mapped to their legacy SB
-# attribute: by cluster (thermal, renewable, st_storage), by link, else by area
+# attribute: by cluster (thermal, renewable, st_storage), by link, by group of
+# binding constraints, else by area
 LEGACY_SB_ATTRS: dict[str, str] = {
     "thermal": "thermal",
     "renewable": "renewable",
@@ -83,6 +85,7 @@ LEGACY_SB_ATTRS: dict[str, str] = {
     "wind": "wind",
     "hydro": "hydro",
     "link": "link",
+    "binding_constraint": "binding_constraint",
 }
 # The types whose legacy SB entry only covers one field: short-term storage has
 # one for its inflows only (Antares 9.3+)
@@ -163,6 +166,7 @@ ENTRY_FILTER_KEYS: dict[str, set[str]] = {
     "renewable": _filter_keys(RenewableClusterProperties, RenewableCluster),
     "st_storage": _filter_keys(STStorageProperties, STStorage),
     "hydro": _filter_keys(HydroProperties, Hydro),
+    "binding_constraint": _filter_keys(BindingConstraintProperties),
     **{matrix_type: {"value"} for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
 

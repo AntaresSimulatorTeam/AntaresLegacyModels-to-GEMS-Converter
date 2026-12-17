@@ -48,7 +48,10 @@ def delete_legacy_objects(
     hydro_sb_fields_deleted: dict[str, set[str]] = {}
     undeletable_objects: list[str] = []
 
-    for legacy_component in legacy_objects:
+    # Binding constraints first: a cluster or link they reference cannot be deleted
+    for legacy_component in sorted(
+        legacy_objects, key=lambda obj: obj.type != "binding_constraint"
+    ):
         try:
             if legacy_component.type in STUDY_LEVEL_DELETION:
                 if legacy_component.type == "area":
@@ -136,8 +139,9 @@ def delete_legacy_objects(
     if undeletable_objects:
         raise ValueError(
             "Hybrid conversion failed: some converted legacy objects cannot be"
-            " deleted. Remove these binding constraints from the study, or do"
-            " not convert these objects.\n" + "\n".join(undeletable_objects)
+            " deleted. Remove these binding constraints from the study, convert"
+            " them too, or do not convert these objects.\n"
+            + "\n".join(undeletable_objects)
         )
 
     # Clear the shared "hydro" SB bucket only when both siblings were deleted this run

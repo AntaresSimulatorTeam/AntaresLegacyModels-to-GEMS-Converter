@@ -3,7 +3,12 @@ from typing import Any, Optional, Union
 
 import numpy as np
 import pandas as pd
-from antares.craft.model.binding_constraint import BindingConstraint, ConstraintTerm
+from antares.craft.model.binding_constraint import (
+    BindingConstraint,
+    BindingConstraintFrequency,
+    BindingConstraintOperator,
+    ConstraintTerm,
+)
 from antares.craft.model.link import Link
 from antares.craft.model.study import Study
 
@@ -30,6 +35,48 @@ from antares_gems_converter.input_converter.src.utils import (
 SERIES_FOLDER = "data-series"
 HOURS_PER_YEAR = 8760
 EXTERNAL_DATA_SEPARATORS = {".csv": ",", ".tsv": "\t"}
+# The right-hand sides of a binding constraint: {field: {operator: the matrix
+# getter}}; rhs is ambiguous for both, rhs_less and rhs_greater give its bounds
+RHS_FIELDS: dict[str, dict[BindingConstraintOperator, str]] = {
+    "rhs": {
+        BindingConstraintOperator.LESS: "get_less_term_matrix",
+        BindingConstraintOperator.GREATER: "get_greater_term_matrix",
+        BindingConstraintOperator.EQUAL: "get_equal_term_matrix",
+    },
+    "rhs_less": {
+        BindingConstraintOperator.LESS: "get_less_term_matrix",
+        BindingConstraintOperator.BOTH: "get_less_term_matrix",
+        BindingConstraintOperator.EQUAL: "get_equal_term_matrix",
+    },
+    "rhs_greater": {
+        BindingConstraintOperator.GREATER: "get_greater_term_matrix",
+        BindingConstraintOperator.BOTH: "get_greater_term_matrix",
+        BindingConstraintOperator.EQUAL: "get_equal_term_matrix",
+    },
+}
+
+
+def binding_constraint_rhs(binding: BindingConstraint, field: str) -> pd.DataFrame:
+    """The right-hand side `field` of `binding` (rhs: that of its operator,
+    rhs_less: upper bound, rhs_greater: lower bound), for the 8760 hours
+    of the year (the matrices cover a leap year); zeros when the study gives no
+    matrix. A ValueError is raised when the operator has no such right-hand side.
+
+    The matrix of a daily or weekly constraint has one row per day: each day
+    gives its value / 24 to each of its hours, which the GEMS model sums over
+    the day or the week."""
+    operator = binding.properties.operator
+    getter = RHS_FIELDS[field].get(operator)
+    if getter is None:
+        hint = ": use rhs_less and rhs_greater" if field == "rhs" else ""
+        raise ValueError(
+            f"Binding constraint '{binding.id}': no {field} for operator "
+            f"{operator.value}{hint}"
+        )
+    matrix: pd.DataFrame = getattr(binding, getter)()
+    if binding.properties.time_step != BindingConstraintFrequency.HOURLY:
+        matrix = pd.DataFrame(np.repeat(matrix.to_numpy() / 24, 24, axis=0))
+    return matrix.iloc[:HOURS_PER_YEAR]
 
 
 class ModelConversionPreprocessor:
@@ -238,11 +285,19 @@ class ModelConversionPreprocessor:
         binding: BindingConstraint = self.study.get_binding_constraints()[
             obj.object_properties.binding_constraint_id
         ]
-        term: ConstraintTerm = binding.get_terms()[obj.object_properties.field]
-        if obj.operation:
-            return obj.operation.execute(term.weight)
-        else:
-            return term.weight
+        if obj.object_properties.field in RHS_FIELDS:
+            return binding_constraint_rhs(binding, obj.object_properties.field)
+        terms = binding.get_terms()
+        # Not a KeyError, which the converter only logs: a misspelt term id
+        # would silently stop the template's conversion
+        if obj.object_properties.field not in terms:
+            raise ValueError(
+                f"Binding constraint '{binding.id}': field "
+                f"'{obj.object_properties.field}' is neither one of "
+                f"{list(RHS_FIELDS)} nor a term, expected one of {list(terms)}"
+            )
+        term: ConstraintTerm = terms[obj.object_properties.field]
+        return term.weight
 
     def calculate_area_data_values(self, obj: ConversionValue) -> float:
         if (
@@ -318,7 +373,6 @@ class ModelConversionPreprocessor:
         elif type_resource in ["load", "wind", "solar", "misc_gen"]:
             return self.calculate_matrix_data_values(obj, type_resource)
         elif type_resource == "binding_constraint":
-            # TODO No timeseries linked to binding constraints for the moment
             return self.calculate_binding_constraint_data_values(obj)
         elif type_resource == "link":
             return self.calculate_link_data_values(obj)
@@ -358,26 +412,15 @@ class ModelConversionPreprocessor:
         self.output_file = self.output_folder / "input" / SERIES_FOLDER / self.file_path
 
         data = self._raw_value(obj)
-        if not isinstance(data, pd.DataFrame):
-            if isinstance(data, (int, float)):
+        if not isinstance(data, pd.DataFrame) and obj.operation is None:
+            # A scalar or a property (string, enum...), read as is; a number
+            # can be an operand of another parameter
+            if isinstance(data, (int, float)) and not isinstance(data, bool):
                 self.preprocessed_values[self.param_id] = float(data)
             return data
-        external = obj.external_data
-        if obj.column is not None and obj.column >= data.shape[1]:
-            raise ValueError(
-                f"{external or obj.object_properties}: no column {obj.column}, "
-                f"it has {data.shape[1]}"
-            )
-        series: Union[pd.DataFrame, pd.Series] = data
-        # A single series: the column read, or the only column of the matrix
-        if obj.column is not None or data.shape[1] == 1:
-            series = data.iloc[:, obj.column or 0]
-        # The maximum of a file of any shape is a scalar
-        if external is not None and not self._is_max(obj):
-            self._check_external_shape(
-                external.file, series, time_dependent, scenario_dependent
-            )
-        values: Union[pd.DataFrame, pd.Series, float, int] = series
+        values: Union[pd.DataFrame, pd.Series, float, int] = data
+        if isinstance(data, pd.DataFrame):
+            values = self._select_series(obj, data, time_dependent, scenario_dependent)
         if obj.operation is not None:
             values = self._resolved(obj.operation).execute(
                 values, self.preprocessed_values
@@ -390,6 +433,32 @@ class ModelConversionPreprocessor:
             return float(values)
         save_to_file(values, self.output_file)
         return str(self.file_path).removesuffix(".tsv")
+
+    def _select_series(
+        self,
+        obj: ConversionValue,
+        data: pd.DataFrame,
+        time_dependent: bool,
+        scenario_dependent: bool,
+    ) -> Union[pd.DataFrame, pd.Series]:
+        """The series of `data` that `obj` reads: its `column`, the only column
+        of the matrix, or the whole matrix. The shape of an external series is
+        checked."""
+        external = obj.external_data
+        if obj.column is not None and obj.column >= data.shape[1]:
+            raise ValueError(
+                f"{external or obj.object_properties}: no column {obj.column}, "
+                f"it has {data.shape[1]}"
+            )
+        series: Union[pd.DataFrame, pd.Series] = data
+        if obj.column is not None or data.shape[1] == 1:
+            series = data.iloc[:, obj.column or 0]
+        # The maximum of a file of any shape is a scalar
+        if external is not None and not self._is_max(obj):
+            self._check_external_shape(
+                external.file, series, time_dependent, scenario_dependent
+            )
+        return series
 
     def _resolved(self, operation: Operation) -> Operation:
         """`operation`, its operands read from the study when they are objects."""

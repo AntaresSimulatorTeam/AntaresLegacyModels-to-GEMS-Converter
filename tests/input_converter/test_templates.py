@@ -53,6 +53,7 @@ from tests.input_converter.conftest import (
     entry,
     exclude_battery_artefacts,
     load_conversion_template,
+    make_template,
     with_entries,
 )
 
@@ -79,18 +80,6 @@ def test_template_files_are_named_after_their_template():
         assert names == {path.stem for path in folder.glob("*.yml")}
 
 
-def _template(template_parameters: list[dict], **body: list) -> ConversionTemplate:
-    return ConversionTemplate.model_validate(
-        {
-            "name": "test",
-            "model": "lib.model",
-            "template-parameters": template_parameters,
-            "components": [{"id": "c", "parameters": []}],
-            **body,
-        }
-    )
-
-
 @pytest.mark.parametrize(
     "template_parameters, error",
     [
@@ -112,7 +101,7 @@ def _template(template_parameters: list[dict], **body: list) -> ConversionTempla
 )
 def test_invalid_template_parameters(template_parameters: list[dict], error: str):
     with pytest.raises(ValueError, match=error):
-        _template(template_parameters)
+        make_template(template_parameters)
 
 
 @pytest.mark.parametrize(
@@ -141,7 +130,7 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
 )
 def test_invalid_entry(key: str, invalid: dict):
     with pytest.raises(ValueError, match=f"invalid {key} entry {{'type'"):
-        _template([{**AREA, key: [invalid]}])
+        make_template([{**AREA, key: [invalid]}])
 
 
 THERMAL_ENTRY = {"type": "thermal", "area": "fr", "cluster": "c"}
@@ -168,7 +157,7 @@ LINK_ENTRY = {"type": "link", "link": "at / fr"}
 )
 def test_entry_that_never_matches(template_parameter: dict, excluded: dict, error: str):
     with pytest.raises(ValueError, match=f"exclude entry .*{error}"):
-        _template([{**template_parameter, "exclude": [excluded]}])
+        make_template([{**template_parameter, "exclude": [excluded]}])
 
 
 def test_column_of_object_properties():
@@ -197,9 +186,9 @@ def test_invalid_model_reference(model: str):
 def test_empty_include(include: Optional[list]):
     # `include:` with its entries commented out is null
     with pytest.raises(ValueError, match="include must not be empty"):
-        _template([{**AREA, "include": include}])
+        make_template([{**AREA, "include": include}])
     # Without include, every object
-    assert _template([AREA]).parameter.include is None
+    assert make_template([AREA]).parameter.include is None
 
 
 @pytest.mark.parametrize(
@@ -209,6 +198,7 @@ def test_empty_include(include: Optional[list]):
         (RENEWABLE, "${area}_${thermal}"),
         (LINK, "${area}_link"),
         (AREA, "${aera}_load"),
+        (LINK, "${link.area_frm_id}_node"),
         # In an entry
         ({**AREA, "exclude": [entry("area", area="${aera}")]}, "c"),
     ],
@@ -217,7 +207,7 @@ def test_unknown_placeholder(template_parameter: dict, component_id: str):
     # Rejected at load, not when the template is instantiated
     components = [{"id": component_id, "parameters": []}]
     with pytest.raises(ValueError, match="unknown placeholder"):
-        _template([template_parameter], components=components)
+        make_template([template_parameter], components=components)
 
 
 def test_scenario_dependent_parameters_need_a_group():
@@ -335,12 +325,14 @@ def test_instantiate_declared_names():
     # The names are free; the areas of a link follow the one declared
     line = {"type": "link", "placeholders": {"link": "${line}"}}
     ids = ["${line}", "${line.area_from_id}_${line.area_to_id}"]
-    template = _template([line], components=[{"id": i, "parameters": []} for i in ids])
+    template = make_template(
+        [line], components=[{"id": i, "parameters": []} for i in ids]
+    )
     instance = template.instantiate(AT_FR.substitutions(template.parameter))
     assert [c.id for c in instance.components] == ["at / fr", "at_fr"]
     # The usual name is not given unless declared
     with pytest.raises(ValueError, match="unknown placeholder '\\${link}'"):
-        _template([line], components=[{"id": "${link}", "parameters": []}])
+        make_template([line], components=[{"id": "${link}", "parameters": []}])
 
 
 def test_instantiate_battery_term_ids():
@@ -359,7 +351,7 @@ def test_instantiate_battery_term_ids():
 def test_instantiate_keeps_non_finite_constants():
     parameter = {"id": "max", "value": {"constant": float("inf")}}
     component = {"id": "${area}_c", "parameters": [parameter]}
-    template = _template([AREA], components=[component])
+    template = make_template([AREA], components=[component])
     instance = template.instantiate(FR.substitutions(template.parameter))
     assert instance.components[0].parameters[0].value.constant == float("inf")
 
@@ -711,7 +703,10 @@ def test_include_must_match_the_study(
     template = _with_include(model, *include)
     with pytest.raises(ValueError, match=error):
         check_include_matches_study(
-            template, study_w_clusters, study_w_clusters.get_areas()
+            template,
+            study_w_clusters,
+            study_w_clusters.get_areas(),
+            logging.getLogger(),
         )
 
 
@@ -722,7 +717,21 @@ def test_include_checked_before_exclude(study_w_clusters: Study):
         entry("thermal", area="it", cluster="coal"),
         exclude=[entry("area", area="it")],
     )
-    check_include_matches_study(thermal, study_w_clusters, study_w_clusters.get_areas())
+    check_include_matches_study(
+        thermal, study_w_clusters, study_w_clusters.get_areas(), logging.getLogger()
+    )
+    assert _selected(thermal, study_w_clusters) == []
+
+
+def test_include_filter_only_may_match_nothing(
+    study_w_clusters: Study, caplog: pytest.LogCaptureFixture
+):
+    # No id to misspell: e.g. a study without a cluster of this group
+    thermal = _with_include("thermal", entry("thermal", filter={"group": "no_such"}))
+    check_include_matches_study(
+        thermal, study_w_clusters, study_w_clusters.get_areas(), logging.getLogger()
+    )
+    assert "[{'group': 'no_such'}] match no thermal" in caplog.text
     assert _selected(thermal, study_w_clusters) == []
 
 
@@ -731,7 +740,7 @@ def test_included_disabled_cluster(study_w_clusters: Study):
     areas["fr"].create_thermal_cluster("off", ThermalClusterProperties(enabled=False))
     thermal = _with_include("thermal", entry("thermal", area="fr", cluster="off"))
     # It exists, so including it is not an error (it is skipped when converted)
-    check_include_matches_study(thermal, study_w_clusters, areas)
+    check_include_matches_study(thermal, study_w_clusters, areas, logging.getLogger())
 
 
 def test_include_checked_at_load(study_w_clusters: Study):

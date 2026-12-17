@@ -92,6 +92,20 @@ def entry(type_: str, **fields: Any) -> dict:
     return {"type": type_, **fields}
 
 
+def make_template(template_parameters: list[dict], **body: Any) -> ConversionTemplate:
+    """A minimal template with `template_parameters`, its body fields
+    overridden by `body`."""
+    return ConversionTemplate.model_validate(
+        {
+            "name": "test",
+            "model": "lib.model",
+            "template-parameters": template_parameters,
+            "components": [{"id": "c", "parameters": []}],
+            **body,
+        }
+    )
+
+
 def with_entries(
     template: ConversionTemplate,
     include: Optional[list[dict]] = None,

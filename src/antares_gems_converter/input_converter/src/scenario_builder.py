@@ -57,18 +57,21 @@ def legacy_sb_label(source: ObjectProperties) -> str:
     """The legacy object `source` reads, for messages."""
     if source.type == "link":
         return f"link {source.link}"
+    if source.type == "binding_constraint":
+        return f"binding_constraint {source.binding_constraint_id}"
     if source.cluster is not None:
         return f"{source.type} {source.area} / {source.cluster}"
     return f"{source.type} {source.area}"
 
 
 def read_legacy_sb_entries(
-    legacy_sb: ScenarioBuilder, source: ObjectProperties
+    legacy_sb: ScenarioBuilder, source: ObjectProperties, study: Study
 ) -> Optional[list[int | None]]:
     """Return the legacy SB entries of the legacy object `source`, one per MC
     year: the index of its series, or None when Antares draws it at random.
     Return None when the study has no legacy SB for its type (short-term
-    storage inflows before v9.3): it gives no entry.
+    storage inflows before v9.3): it gives no entry. A binding constraint has
+    the entries of its group, read in `study`.
 
     Raise a ValueError when the object is not in the study: only a
     misconfigured template can read it.
@@ -80,13 +83,18 @@ def read_legacy_sb_entries(
         if source.type == "link":
             # SB link ids are sorted alphabetically
             sb_matrix = sb_matrices.get_link(source.link)
+        elif source.type == "binding_constraint":
+            constraint = study.get_binding_constraints()[
+                source.binding_constraint_id or ""
+            ]
+            sb_matrix = sb_matrices.get_group(constraint.properties.group)
         elif source.type == "st_storage":
             sb_matrix = sb_matrices.get_storage(source.area, source.cluster)
         elif source.cluster is not None:
             sb_matrix = sb_matrices.get_cluster(source.area, source.cluster)
         else:
             sb_matrix = sb_matrices.get_area(source.area)
-    except InvalidRequestForScenarioBuilder as e:
+    except (InvalidRequestForScenarioBuilder, KeyError) as e:
         raise ValueError(
             f"The legacy scenario builder has no {legacy_sb_label(source)}: the "
             f"template reads a legacy object missing from the study ({e})"

@@ -415,7 +415,9 @@ class AntaresStudyConverter:
         read = {
             param_id: entries
             for param_id, source in sources.items()
-            if (entries := read_legacy_sb_entries(self._legacy_sb(), source))
+            if (
+                entries := read_legacy_sb_entries(self._legacy_sb(), source, self.study)
+            )
             is not None
         }
         drawn = self._drawn(comp, mp)
@@ -565,7 +567,10 @@ class AntaresStudyConverter:
                 conversion_template, self.study, self.areas, self.logger
             ):
                 instance = conversion_template.instantiate(
-                    study_object.substitutions(conversion_template.parameter)
+                    study_object.substitutions(conversion_template.parameter),
+                    study_object.term_substitutions(
+                        conversion_template.term_parameters
+                    ),
                 )
                 self._convert_instance(
                     instance, id_suffix, model_preprocessor, fragment
@@ -607,7 +612,9 @@ class AntaresStudyConverter:
         anything is converted."""
         check_converted_models_are_in_libs(self.selected_templates, self.lib_paths)
         for conversion_template in self.selected_templates.values():
-            check_include_matches_study(conversion_template, self.study, self.areas)
+            check_include_matches_study(
+                conversion_template, self.study, self.areas, self.logger
+            )
         return self.selected_templates
 
     def system_and_scenario_groups(

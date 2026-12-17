@@ -13,13 +13,14 @@
 instantiated for."""
 import fnmatch
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Optional, Sequence, Union
+from typing import Any, Iterable, Iterator, Mapping, Optional, Sequence, Union
 
 import pandas as pd
 from antares.craft.model.area import Area
+from antares.craft.model.binding_constraint import ConstraintTerm, LinkData
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
@@ -48,7 +49,8 @@ RENAMED_TEMPLATES = {"hydro": "lt_storage", "short-term-storage": "st_storage"}
 
 @dataclass(frozen=True)
 class StudyObject:
-    """A link, area or cluster of the study that a template is instantiated for."""
+    """A link, area, cluster or binding constraint of the study that a template
+    is instantiated for, or a term of a binding constraint."""
 
     kind: ObjectKind
     area: Optional[str] = None
@@ -56,10 +58,14 @@ class StudyObject:
     link: Optional[str] = None
     area_from_id: Optional[str] = None
     area_to_id: Optional[str] = None
-    # Only a cluster can be disabled
+    binding_constraint: Optional[str] = None
+    # The terms of a binding constraint, one tuple per term parameter of the
+    # template (see `study_objects`)
+    term_lists: tuple[tuple["StudyObject", ...], ...] = ()
+    # Only a cluster or a binding constraint can be disabled
     enabled: bool = True
-    # The antares-craft Area, Link or cluster, which include and exclude
-    # filters read
+    # The antares-craft Area, Link, cluster or BindingConstraint, which include
+    # and exclude filters read
     source: Any = field(default=None, compare=False)
 
     def substitutions(self, parameter: TemplateParameter) -> dict[str, str]:
@@ -69,6 +75,16 @@ class StudyObject:
             placeholder: getattr(self, attribute)
             for placeholder, attribute in parameter.placeholder_attributes().items()
         }
+
+    def term_substitutions(
+        self, term_parameters: Sequence[TemplateParameter]
+    ) -> list[list[dict[str, str]]]:
+        """The substitutions of each term of each of `term_parameters`, for
+        `ConversionTemplate.instantiate`."""
+        return [
+            [term.substitutions(parameter) for term in terms]
+            for parameter, terms in zip(term_parameters, self.term_lists)
+        ]
 
 
 def _read_template(path: Path) -> ConversionTemplate:
@@ -224,6 +240,9 @@ def matches(
                 _id_matches(obj.link, entry.link, substitutions)
                 and _id_matches(obj.area, entry.area, substitutions)
                 and _id_matches(obj.cluster, entry.cluster, substitutions)
+                and _id_matches(
+                    obj.binding_constraint, entry.binding_constraint_id, substitutions
+                )
             )
         if ids_match and _passes_filter(obj.source, entry):
             return True
@@ -235,8 +254,18 @@ def _all_study_objects(
     study: Study,
     areas: Mapping[str, Area],
 ) -> Iterator[StudyObject]:
-    """Yield, in study order, every link, area or cluster of `kind` of the
-    study, disabled clusters included."""
+    """Yield, in study order, every link, area, cluster or binding constraint
+    of `kind` of the study, disabled ones included. Binding constraints come
+    without their terms (see `study_objects`)."""
+    if kind == ObjectKind.BINDING_CONSTRAINT:
+        for constraint in study.get_binding_constraints().values():
+            yield StudyObject(
+                kind,
+                binding_constraint=constraint.id,
+                enabled=constraint.properties.enabled,
+                source=constraint,
+            )
+        return
     if kind == ObjectKind.LINK:
         for link in study.get_links().values():
             yield StudyObject(
@@ -268,47 +297,127 @@ def study_objects(
     areas: Mapping[str, Area],
     logger: logging.Logger,
 ) -> Iterator[StudyObject]:
-    """Yield, in study order, the links, areas or clusters that
-    `conversion_template` is instantiated for: those matching its `include`, if
-    given, except those matching its `exclude` and the disabled clusters."""
-    parameter = conversion_template.parameter
+    """Yield, in study order, the links, areas, clusters or binding constraints
+    that `conversion_template` is instantiated for (see `_select`). A binding
+    constraint comes with its terms, those of non-zero weight that each term
+    parameter selects; one without active term (see `_active_terms`) is skipped,
+    as Antares does."""
+    objects = _all_study_objects(conversion_template.for_each, study, areas)
+    selected = _select(conversion_template.parameter, objects, logger)
+    if conversion_template.for_each != ObjectKind.BINDING_CONSTRAINT:
+        yield from selected
+        return
+    # Antares ignores the terms on disabled or must-run clusters
+    active_clusters = {
+        _term_id(cluster)
+        for cluster in _all_study_objects(ObjectKind.THERMAL, study, areas)
+        if cluster.enabled and not cluster.source.properties.must_run
+    }
+    candidates = [
+        (
+            parameter,
+            {_term_id(o): o for o in _all_study_objects(parameter.type, study, areas)},
+        )
+        for parameter in conversion_template.term_parameters
+    ]
+    for constraint in selected:
+        terms = _active_terms(constraint, active_clusters)
+        if not terms:
+            logger.warning(
+                f"binding constraint '{constraint.binding_constraint}' has no "
+                f"active term, Antares ignores it; skipping conversion."
+            )
+            continue
+        # Weights and offsets are not checked (the template reads them, if
+        # needed, as parameters)
+        term_ids = [id_ for id_, term in terms.items() if term.weight != 0]
+        term_lists = tuple(
+            tuple(
+                _select(parameter, (by_id[i] for i in term_ids if i in by_id), logger)
+            )
+            for parameter, by_id in candidates
+        )
+        yield replace(constraint, term_lists=term_lists)
+
+
+def _select(
+    parameter: TemplateParameter,
+    objects: Iterable[StudyObject],
+    logger: logging.Logger,
+) -> Iterator[StudyObject]:
+    """Yield the `objects` matching the `include` of `parameter`, if given,
+    except those matching its `exclude` and the disabled ones."""
     include = parameter.include
     exclude = parameter.exclude or []
-    for obj in _all_study_objects(conversion_template.for_each, study, areas):
+    for obj in objects:
         if include is not None and not matches(obj, include, parameter):
             continue
         if matches(obj, exclude, parameter):
             continue
-        # A disabled cluster contributes nothing in Antares: no component, and
+        # A disabled object contributes nothing in Antares: no component, and
         # in hybrid mode it is not deleted, so it stays, disabled, in the study
         if not obj.enabled:
-            logger.warning(
-                f"{obj.kind} cluster '{obj.cluster}' in area "
-                f"'{obj.area}' is disabled; skipping conversion."
+            where = (
+                f"binding constraint '{obj.binding_constraint}'"
+                if obj.kind == ObjectKind.BINDING_CONSTRAINT
+                else f"{obj.kind} cluster '{obj.cluster}' in area '{obj.area}'"
             )
+            logger.warning(f"{where} is disabled; skipping conversion.")
             continue
         yield obj
 
 
+def _active_terms(
+    constraint: StudyObject, active_clusters: set[str]
+) -> dict[str, ConstraintTerm]:
+    """The terms of the binding constraint `constraint` that Antares reads, by
+    term id: those on links and on `active_clusters` (term ids)."""
+    return {
+        term_id: term
+        for term_id, term in constraint.source.get_terms().items()
+        if isinstance(term.data, LinkData) or term_id in active_clusters
+    }
+
+
+def _term_id(obj: StudyObject) -> str:
+    """The id antares-craft gives a term on the cluster or link `obj`."""
+    if obj.kind == ObjectKind.LINK:
+        assert obj.area_from_id and obj.area_to_id
+        return "%".join(sorted((obj.area_from_id.lower(), obj.area_to_id.lower())))
+    assert obj.area and obj.cluster
+    return f"{obj.area}.{obj.cluster}".lower()
+
+
 def check_include_matches_study(
-    conversion_template: ConversionTemplate, study: Study, areas: Mapping[str, Area]
+    conversion_template: ConversionTemplate,
+    study: Study,
+    areas: Mapping[str, Area],
+    logger: logging.Logger,
 ) -> None:
-    """Raise a ValueError if an entry of the `include` of `conversion_template`
-    matches none of the study's objects of the template's kind, ignoring
-    `exclude` and whether clusters are enabled: a misspelt id, or an area with
-    no cluster of the template's type."""
-    parameter = conversion_template.parameter
-    include = parameter.include
-    if include is None:
-        return
-    objects = list(_all_study_objects(conversion_template.for_each, study, areas))
-    unmatched = [
-        entry.set_fields
-        for entry in include
-        if not any(matches(obj, [entry], parameter) for obj in objects)
-    ]
-    if unmatched:
-        raise ValueError(
-            f"Template '{conversion_template.name}': the include entries "
-            f"{unmatched} match no {conversion_template.for_each} of the study"
-        )
+    """Raise a ValueError if an entry of the `include` of a parameter of
+    `conversion_template` (the template parameter or a term parameter)
+    matches none of the study's objects of its kind, ignoring `exclude` and
+    whether clusters are enabled: a misspelt id, or an area with no cluster of
+    the parameter's type. An entry setting only a filter, with no id to
+    misspell, may match nothing (e.g. no weekly binding constraint): a warning."""
+    for parameter in conversion_template.all_parameters:
+        if parameter.include is None:
+            continue
+        objects = list(_all_study_objects(parameter.type, study, areas))
+        unmatched = [
+            entry
+            for entry in parameter.include
+            if not any(matches(obj, [entry], parameter) for obj in objects)
+        ]
+        with_ids = [entry.set_fields for entry in unmatched if entry.ids]
+        if with_ids:
+            raise ValueError(
+                f"Template '{conversion_template.name}': the include entries "
+                f"{with_ids} match no {parameter.type} of the study"
+            )
+        if unmatched:
+            logger.warning(
+                f"Template '{conversion_template.name}': the include filters "
+                f"{[entry.filter for entry in unmatched]} match no "
+                f"{parameter.type} of the study"
+            )
