@@ -16,13 +16,13 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.load
   template-parameters:
-    - name: area
+    - type: area
+      placeholders:
+        area: ${area}
       description: "Area identifier for the load component"
       exclude:
-        - id: no_load
-          object-properties:
-            type: load
-            filter: {value: null} # empty or all zeros
+        - type: load
+          filter: {value: null} # empty or all zeros
 
   components:
     - id: ${area}_load
@@ -54,7 +54,5 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_loads
-      object-properties:
-        type: load
-        area: ${area}
+    - type: load
+      area: ${area}

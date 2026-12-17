@@ -16,7 +16,9 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.long_term_storage
   template-parameters:
-    - name: area
+    - type: area
+      placeholders:
+        area: ${area}
       description: "Area identifier for the component"
       # exclude:
 
@@ -128,24 +130,16 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_lt_storage_inflow
-      object-properties:
-        type: hydro
-        area: ${area}
-        field: mod_inflows
-    - id: legacy_lt_storage_maxpower
-      object-properties:
-        type: hydro
-        area: ${area}
-        field: maxpower
-    - id: legacy_lt_storage_reservoir
-      object-properties:
-        type: hydro
-        area: ${area}
-        field: reservoir
-    - id: legacy_lt_storage_mingen
-      object-properties:
-        type: hydro
-        area: ${area}
-        field: mingen
+    - type: hydro
+      area: ${area}
+      field: mod_inflows
+    - type: hydro
+      area: ${area}
+      field: maxpower
+    - type: hydro
+      area: ${area}
+      field: reservoir
+    - type: hydro
+      area: ${area}
+      field: mingen
 

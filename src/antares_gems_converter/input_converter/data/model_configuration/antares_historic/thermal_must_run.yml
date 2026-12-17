@@ -16,13 +16,13 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.thermal_must_run
   template-parameters:
-    - name: area
-      cluster-type: thermal
+    - type: thermal
+      placeholders:
+        area: ${area}
+        cluster: ${thermal}
       exclude:
-        - id: not_must_run
-          object-properties:
-            type: thermal
-            filter: {must_run: false} # converted by thermal.yml
+        - type: thermal
+          filter: {must_run: false} # converted by thermal.yml
 
   components:
     - id: ${area}_thermal_${thermal}
@@ -297,8 +297,6 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_thermal_cluster
-      object-properties:
-        type: thermal
-        area: ${area}
-        cluster: ${thermal}
+    - type: thermal
+      area: ${area}
+      cluster: ${thermal}
