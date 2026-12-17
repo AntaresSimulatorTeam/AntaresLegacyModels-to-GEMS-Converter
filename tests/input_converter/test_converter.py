@@ -41,6 +41,7 @@ from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing
 from antares_gems_converter.input_converter.src.deletion import delete_legacy_objects
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
+    ConversionTemplate,
     ConversionValue,
     ObjectProperties,
     Operation,
@@ -1580,6 +1581,44 @@ class TestConverter:
         assert sorted(c.component for c in system.area_connections) == [
             "fr_load_gems",
             "fr_thermal_gaz",
+        ]
+
+    def test_hybrid_connections_between_components(self, local_study_w_areas: Study):
+        template = ConversionTemplate.model_validate(
+            {
+                "name": "test",
+                "model": "lib.model",
+                "template-parameters": [{"name": "area"}],
+                "components": [
+                    {"id": "${area}_a", "parameters": []},
+                    {"id": "${area}_b", "parameters": []},
+                ],
+                "connections": [
+                    {
+                        "component1": "${area}_a",
+                        "port1": "p",
+                        "component2": "${area}_b",
+                        "port2": "p",
+                        "modes": ["full", "hybrid"],
+                    },
+                    # Default modes: full only
+                    {
+                        "component1": "${area}_a",
+                        "port1": "p",
+                        "component2": "${area}_node",
+                        "port2": "balance_port",
+                    },
+                ],
+            }
+        )
+        converter = self._init_converter_from_study(
+            local_study_w_areas, model_list=[], mode="hybrid"
+        )
+        system, _ = converter.system_and_scenario_groups({"test": template})
+
+        assert [(c.component1, c.component2) for c in system.connections] == [
+            ("fr_a", "fr_b"),
+            ("it_a", "it_b"),
         ]
 
     @pytest.mark.parametrize("mode", ["full", "hybrid"])

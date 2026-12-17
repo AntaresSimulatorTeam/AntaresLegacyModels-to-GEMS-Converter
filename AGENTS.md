@@ -131,8 +131,8 @@ flowchart TD
             subgraph conv["_convert_instance()"]
                 direction TB
                 comps["components + .tsv series<br/><b>_scenario_group()</b> per component<br/>(docs/scenario-groups.md): no group covering<br/>every MC year, unless only single series: ValueError"]
-                full["<b>Full mode</b><br/>port connections"]
-                hybrid["<b>Hybrid mode</b><br/>area connections<br/>+ legacy objects to delete"]
+                full["<b>Full mode</b><br/>port connections marked full"]
+                hybrid["<b>Hybrid mode</b><br/>area connections and port connections<br/>marked hybrid<br/>+ legacy objects to delete"]
                 comps --> full
                 comps --> hybrid
             end
@@ -191,7 +191,7 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
 `models_to_convert` (`model_list`) gives the templates to convert, by name or fnmatch pattern (`thermal*`, `misc_gen_*`): the converter adds and drops none, but warns when `area` is listed in hybrid mode, where its nodes are connected to nothing. Without it, the templates of `model_configuration/antares_historic/` are converted, except `area` in hybrid mode (the legacy areas stay in the study). A `template_folder` without `models_to_convert` is a `ValueError`: which built-in templates the user's replace is not known. A study with batteries needs `battery` listed, with the exclusions of example 6: by default, its artefacts are converted as clusters and links, which fails in hybrid mode (the binding constraints prevent their deletion) and loses these constraints in full mode.
 
 - **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections, so an area template must be listed.
-- **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). The copy goes to `output_path`; a `ValueError` is raised when it is inside the source study. With `copy_all=False`, only what antares-craft and Antares read is copied: `study.antares`, `settings/`, `input/`, `user/expansion/` (Xpansion) and the root-level `.yml` files (`_minimal_study_ignore`).
+- **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). Port connections are kept only when marked `modes: [..., hybrid]` (e.g. between two GEMS components); one to a component absent from the system (such as `${area}_node`) raises a `ValueError`. The copy goes to `output_path`; a `ValueError` is raised when it is inside the source study. With `copy_all=False`, only what antares-craft and Antares read is copied: `study.antares`, `settings/`, `input/`, `user/expansion/` (Xpansion) and the root-level `.yml` files (`_minimal_study_ignore`).
 
 **Output folder** (both modes, `_prepare_output_folder()`): `output_path` is the converted study folder itself and must be absent or empty, otherwise a `ValueError` is raised. With `overwrite` (`[study]`, default `false`), a non-empty folder is deleted first, whatever it contains, unless it is, contains or is inside the source study, or contains a library, the external data folder or the user's modeler-scenariobuilder.dat.
 
@@ -250,7 +250,12 @@ template:
               cluster: ${thermal}
               field: <antares_craft_field> # scalar field; result is converted to string
 
-  connections: [...]          # FULL mode: port-to-port
+  connections:                # port-to-port
+    - component1: ...
+      port1: ...
+      component2: ...
+      port2: ...
+      modes: [full, hybrid]     # optional, default [full]: modes the connection is kept in
   area-connections: [...]     # HYBRID mode: port-to-area
   legacy-objects-to-delete: [...]  # HYBRID mode: objects to remove from copied study
 ```
@@ -542,7 +547,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 3. **Library YAML files are shared across studies.** `libs/antares_historic/antares_legacy_models.yml` and `libs/reference_models/andromede_v1_models.yml` are referenced by all conversion templates. Edits to model parameters, port definitions, or constraints affect every conversion.
 
-4. **FULL vs HYBRID mode produce different outputs.** FULL mode uses `connections` (port-to-port). HYBRID mode uses `area-connections` and `legacy-objects-to-delete`. Both sections must be kept consistent in templates.
+4. **FULL vs HYBRID mode produce different outputs.** FULL mode uses `connections` (port-to-port). HYBRID mode uses `area-connections`, `legacy-objects-to-delete` and the `connections` whose `modes` include `hybrid` (default `[full]`: connections to `${area}_node` must stay full-only). Both sections must be kept consistent in templates.
 
 5. **Exclusions are local to their template** (see "Template loop"). Do not add study-specific exclusions, or study-specific templates, to the reference templates: they belong in a user `template_folder`.
 

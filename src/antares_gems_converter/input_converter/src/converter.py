@@ -362,20 +362,21 @@ class AntaresStudyConverter:
             fragment.legacy_objects.extend(
                 item.object_properties for item in instance.legacy_objects_to_delete
             )
-        else:
-            for connection in instance.connections:
-                fragment.connections.append(
-                    PortConnectionsSchema(
-                        component1=self._output_component_id(
-                            connection.component1, id_suffix
-                        ),
-                        port1=connection.port1,
-                        component2=self._output_component_id(
-                            connection.component2, id_suffix
-                        ),
-                        port2=connection.port2,
-                    )
+        for connection in instance.connections:
+            if self.mode not in connection.modes:
+                continue
+            fragment.connections.append(
+                PortConnectionsSchema(
+                    component1=self._output_component_id(
+                        connection.component1, id_suffix
+                    ),
+                    port1=connection.port1,
+                    component2=self._output_component_id(
+                        connection.component2, id_suffix
+                    ),
+                    port2=connection.port2,
                 )
+            )
 
     def _legacy_sb(self) -> ScenarioBuilder:
         """The legacy SB, read when a group first needs it, so that a user
