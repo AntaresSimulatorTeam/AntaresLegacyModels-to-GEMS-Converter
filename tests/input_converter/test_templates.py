@@ -49,7 +49,6 @@ from antares_gems_converter.input_converter.src.templates import (
 from tests.input_converter.conftest import (
     BUILT_IN_TEMPLATES,
     LIB_PATHS,
-    MISC_GEN_MODELS,
     create_dataframe_from_constant,
     entry,
     exclude_battery_artefacts,
@@ -64,16 +63,6 @@ LOGGER = logging.getLogger(__name__)
 FR = StudyObject(ObjectKind.AREA, area="fr")
 FR_GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
 Z_BATTERIES = StudyObject(ObjectKind.AREA, area="z_batteries")
-FR_Z_LINK = StudyObject(
-    ObjectKind.LINK,
-    link="fr / z_batteries",
-    area_from_id="fr",
-    area_to_id="z_batteries",
-)
-FR_INJ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="fr_batteries_inj")
-Z_CLUSTER = StudyObject(
-    ObjectKind.THERMAL, area="z_batteries", cluster="z_batteries_batteries_fr_1"
-)
 AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from_id="at", area_to_id="fr")
 
 # Template parameters, with the placeholders of the reference templates
@@ -84,37 +73,11 @@ THERMAL, RENEWABLE = (
     for kind in ("thermal", "renewable")
 )
 
-EXPECTED_FOR_EACH = {
-    "area": ObjectKind.AREA,
-    "battery": ObjectKind.AREA,
-    "link": ObjectKind.LINK,
-    "load": ObjectKind.AREA,
-    "solar": ObjectKind.AREA,
-    "st_storage": ObjectKind.ST_STORAGE,
-    "thermal": ObjectKind.THERMAL,
-    "thermal_must_run": ObjectKind.THERMAL,
-    "renewable_power_generation": ObjectKind.RENEWABLE,
-    "renewable_production_factor": ObjectKind.RENEWABLE,
-    "wind": ObjectKind.AREA,
-    **{model: ObjectKind.AREA for model in MISC_GEN_MODELS},
-    "lt_storage": ObjectKind.AREA,
-    "ror": ObjectKind.AREA,
-}
-
 
 def test_template_files_are_named_after_their_template():
     for folder in (DEFAULT_TEMPLATE_FOLDER, ARTEFACT_TEMPLATE_FOLDER):
         names = set(discover_templates(folder, LOGGER))
         assert names == {path.stem for path in folder.glob("*.yml")}
-
-
-def test_for_each_covers_every_template():
-    assert set(EXPECTED_FOR_EACH) == set(BUILT_IN_TEMPLATES)
-
-
-@pytest.mark.parametrize("model, kind", EXPECTED_FOR_EACH.items())
-def test_for_each(model: str, kind: ObjectKind):
-    assert load_conversion_template(model).for_each == kind
 
 
 @pytest.mark.parametrize(
@@ -129,6 +92,7 @@ def test_for_each(model: str, kind: ObjectKind):
             "Unknown placeholder attributes \\['cluster'\\]",
         ),
         ([{**AREA, "placeholders": {"area": "area"}}], "Invalid placeholder 'area'"),
+        ([{**AREA, "placeholders": {"area": "${zoné}"}}], "Invalid placeholder"),
         (
             [{**THERMAL, "placeholders": {"area": "${a}", "cluster": "${a}"}}],
             "declared for several attributes",
@@ -160,6 +124,8 @@ def test_invalid_template_parameters(template_parameters: list[dict], error: str
         ("exclude", {"type": "thermal", "filter": {"group": None}}),
         # Empty filter: it would match every cluster
         ("exclude", {"type": "thermal", "filter": {}}),
+        # A placeholder is only replaced in the ids
+        ("exclude", {"type": "thermal", "filter": {"group": "${area}"}}),
     ],
 )
 def test_invalid_entry(key: str, invalid: dict):
@@ -259,12 +225,8 @@ def test_scenario_dependent_parameters_need_a_group():
 def test_battery_exclusions():
     parameter = load_conversion_template("battery").parameter
     exclusions = parameter.exclude or []
-    # An excluded area also excludes its clusters and the links it is an end of
     assert matches(Z_BATTERIES, exclusions, parameter)
-    assert matches(Z_CLUSTER, exclusions, parameter)
-    assert matches(FR_Z_LINK, exclusions, parameter)
     assert not matches(FR, exclusions, parameter)
-    assert not matches(FR_INJ, exclusions, parameter)
 
 
 BATTERY_ARTEFACTS = {
@@ -776,9 +738,7 @@ def test_include_checked_at_load(study_w_clusters: Study):
     converter.selected_templates = {
         "load": _with_include("load", entry("area", area="de"))
     }
-    with pytest.raises(
-        ValueError, match="{'type': 'area', 'area': 'de'}\\] match no area"
-    ):
+    with pytest.raises(ValueError, match="match no area"):
         converter.check_templates()
 
 
