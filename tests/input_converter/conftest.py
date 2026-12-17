@@ -84,7 +84,7 @@ BATTERY_AREAS_EXCLUDE = [
     {"type": "area", "area": "z_batteries"},
     {"type": "area", "area": "z_batteries_pcomp"},
 ]
-INJECTION_CLUSTERS_EXCLUDE = [{"type": "thermal", "cluster": "*_batteries_inj"}]
+INJECTION_CLUSTERS_EXCLUDE = [{"type": "thermal", "cluster": "${area}_batteries_inj"}]
 
 
 def entry(type_: str, **fields: Any) -> dict:

@@ -115,7 +115,8 @@ class ObjectOrColumn(ObjectProperties):
 
 class ObjectSelector(ObjectOrColumn):
     """An include or exclude entry: the objects it matches. Its ids are
-    fnmatch patterns."""
+    fnmatch patterns, and can use the placeholders of the parameter, which
+    stand for the object examined (${area}_inj)."""
 
     # The values of the properties of the objects matched, e.g. {must_run: true},
     # or null for a series empty or all zeros, e.g. {ror: null} (see
@@ -427,20 +428,10 @@ class ConversionTemplate(TemplateBody):
                 )
             self._check_entries("include", parameter.include or [], parameter.type)
             self._check_entries("exclude", parameter.exclude or [], parameter.type)
+            entries = parameter.model_dump_json(include={"include", "exclude"})
+            self._check_placeholders(entries, [parameter])
         self._check_term_parameters()
-        # A placeholder no parameter gives, e.g. ${thermal} in a renewable
-        # template, would only fail when the template is instantiated
-        placeholders = {
-            placeholder
-            for parameter in self.all_parameters
-            for placeholder in parameter.placeholder_attributes()
-        }
-        for match in PLACEHOLDER_PATTERN.finditer(self._body_json()):
-            if match.group() not in placeholders:
-                raise ValueError(
-                    f"Template '{self.name}': unknown placeholder "
-                    f"'{match.group()}', expected one of {sorted(placeholders)}"
-                )
+        self._check_placeholders(self._body_json(), self.all_parameters)
         self._check_term_placeholders()
         self._check_external_data_files()
         # GemsPy maps MC year k to column k of the series of a component
@@ -562,13 +553,19 @@ class ConversionTemplate(TemplateBody):
                     f"parameter is a {parameter_kind}: only {parameter_kind} "
                     f"entries can set filter"
                 )
-            # A pattern (e.g. "*_inj") matches ids that depend on the area
-            ids = " ".join(entry.ids)
-            if placeholder := PLACEHOLDER_PATTERN.search(ids):
+
+    def _check_placeholders(
+        self, text: str, parameters: Sequence[TemplateParameter]
+    ) -> None:
+        """A placeholder that none of `parameters` declares, e.g. ${thermal} in
+        a renewable template, would only fail when the template is instantiated,
+        or match nothing in an entry."""
+        placeholders = {p for x in parameters for p in x.placeholder_attributes()}
+        for match in PLACEHOLDER_PATTERN.finditer(text):
+            if match.group() not in placeholders:
                 raise ValueError(
-                    f"Template '{self.name}': {label} never matches, "
-                    f"'{placeholder.group()}' is not substituted in an entry: use "
-                    f"a pattern with *"
+                    f"Template '{self.name}': unknown placeholder "
+                    f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
 
     def _check_term_placeholders(self) -> None:

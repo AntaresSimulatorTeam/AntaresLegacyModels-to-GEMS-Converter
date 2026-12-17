@@ -202,35 +202,48 @@ def _passes_filter(source: Any, entry: ObjectSelector) -> bool:
     )
 
 
-def _id_matches(id_: Optional[str], pattern: Optional[str]) -> bool:
-    """Whether `id_` matches the fnmatch `pattern` of an entry, if given."""
-    return pattern is None or (id_ is not None and fnmatch.fnmatchcase(id_, pattern))
+def _id_matches(
+    id_: Optional[str], pattern: Optional[str], substitutions: Mapping[str, str]
+) -> bool:
+    """Whether `id_` matches the fnmatch `pattern` of an entry, if given, its
+    placeholders replaced."""
+    if pattern is None:
+        return True
+    for placeholder, value in substitutions.items():
+        pattern = pattern.replace(placeholder, value)
+    return id_ is not None and fnmatch.fnmatchcase(id_, pattern)
 
 
-def matches(obj: StudyObject, entries: Sequence[ObjectSelector]) -> bool:
+def matches(
+    obj: StudyObject, entries: Sequence[ObjectSelector], parameter: TemplateParameter
+) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
-    of the `include` or `exclude` of a template: it has each of the ids and
+    of the `include` or `exclude` of `parameter`: it has each of the ids and
     `filter` values an entry gives.
 
     An area entry also matches its clusters and the links it is an end of (its
     filter is checked at load to be only in area templates). An area datum
-    entry (load, hydro...) filters the areas on their data.
+    entry (load, hydro...) filters the areas on their data. The placeholders
+    of `parameter` in the ids of an entry stand for `obj`.
     """
+    substitutions = obj.substitutions(parameter)
     for entry in entries:
         if entry.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
             ids_match = any(
-                _id_matches(area, entry.area)
+                _id_matches(area, entry.area, substitutions)
                 for area in (obj.area, obj.area_from_id, obj.area_to_id)
             )
         elif entry.type == ObjectKind.LINK:
-            ids_match = _id_matches(obj.link, entry.link)
+            ids_match = _id_matches(obj.link, entry.link, substitutions)
         elif entry.type == ObjectKind.BINDING_CONSTRAINT:
-            ids_match = _id_matches(obj.binding_constraint, entry.binding_constraint_id)
+            ids_match = _id_matches(
+                obj.binding_constraint, entry.binding_constraint_id, substitutions
+            )
         else:
             ids_match = (
                 entry.type == obj.kind
-                and _id_matches(obj.area, entry.area)
-                and _id_matches(obj.cluster, entry.cluster)
+                and _id_matches(obj.area, entry.area, substitutions)
+                and _id_matches(obj.cluster, entry.cluster, substitutions)
             )
         if ids_match and _passes_filter(obj.source, entry):
             return True
@@ -317,9 +330,9 @@ def _select(
     include = parameter.include
     exclude = parameter.exclude or []
     for obj in objects:
-        if include is not None and not matches(obj, include):
+        if include is not None and not matches(obj, include, parameter):
             continue
-        if matches(obj, exclude):
+        if matches(obj, exclude, parameter):
             continue
         # A disabled object contributes nothing in Antares: no component, and
         # in hybrid mode it is not deleted, so it stays, disabled, in the study
@@ -385,7 +398,8 @@ def check_include_matches_study(
         unmatched = [
             entry.set_fields
             for entry in parameter.include
-            if entry.ids and not any(matches(obj, [entry]) for obj in objects)
+            if entry.ids
+            and not any(matches(obj, [entry], parameter) for obj in objects)
         ]
         if unmatched:
             raise ValueError(

@@ -181,11 +181,6 @@ LINK_ENTRY = {"type": "link", "link": "at / fr"}
         (LINK, THERMAL_ENTRY, "only area and link entries"),
         (RENEWABLE, THERMAL_ENTRY, "only area and renewable entries"),
         (THERMAL, LINK_ENTRY, "only area and thermal entries"),
-        (
-            THERMAL,
-            {"type": "thermal", "cluster": "${area}_inj"},
-            "'\\${area}' is not substituted in an entry",
-        ),
         # Properties filter the objects the template is instantiated for only
         (
             THERMAL,
@@ -238,6 +233,8 @@ def test_empty_include(include: Optional[list]):
         (LINK, "${area}_link"),
         (AREA, "${aera}_load"),
         (LINK, "${link.area_frm_id}_node"),
+        # In an entry
+        ({**AREA, "exclude": [entry("area", area="${aera}")]}, "c"),
     ],
 )
 def test_unknown_placeholder(template_parameter: dict, component_id: str):
@@ -260,13 +257,14 @@ def test_scenario_dependent_parameters_need_a_group():
 
 
 def test_battery_exclusions():
-    exclusions = load_conversion_template("battery").parameter.exclude or []
+    parameter = load_conversion_template("battery").parameter
+    exclusions = parameter.exclude or []
     # An excluded area also excludes its clusters and the links it is an end of
-    assert matches(Z_BATTERIES, exclusions)
-    assert matches(Z_CLUSTER, exclusions)
-    assert matches(FR_Z_LINK, exclusions)
-    assert not matches(FR, exclusions)
-    assert not matches(FR_INJ, exclusions)
+    assert matches(Z_BATTERIES, exclusions, parameter)
+    assert matches(Z_CLUSTER, exclusions, parameter)
+    assert matches(FR_Z_LINK, exclusions, parameter)
+    assert not matches(FR, exclusions, parameter)
+    assert not matches(FR_INJ, exclusions, parameter)
 
 
 BATTERY_ARTEFACTS = {
@@ -627,6 +625,9 @@ def test_include_selects(study_w_clusters: Study):
     # A pattern, in every area
     thermal = _with_include("thermal", entry("thermal", cluster="it_*"))
     assert _selected(thermal, study_w_clusters) == [("fr", "it_gaz"), ("it", "it_gaz")]
+    # The area of the cluster: not the cluster it_gaz of fr
+    thermal = _with_include("thermal", entry("thermal", cluster="${area}_*"))
+    assert _selected(thermal, study_w_clusters) == [("it", "it_gaz")]
     # The union of the entries: all of fr, and only coal in it
     thermal = _with_include(
         "thermal",

@@ -131,6 +131,17 @@ def _bc(*terms: dict) -> dict:
             {},
             "only area and link entries apply",
         ),
+        # Declared by the other list, not by the one of the entry
+        (
+            [
+                _bc(
+                    THERMAL_LIST,
+                    {**LINK_LIST, "include": [entry("area", area="${area}")]},
+                )
+            ],
+            {},
+            "unknown placeholder",
+        ),
         (
             [_bc(THERMAL_LIST, LINK_LIST)],
             {"components": [{"id": "${thermal}_${link}", "parameters": []}]},
