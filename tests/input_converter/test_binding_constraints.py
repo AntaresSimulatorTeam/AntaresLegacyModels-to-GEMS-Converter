@@ -151,7 +151,7 @@ def test_binding_constraints_selected(local_study_w_thermal: Study):
     study.create_binding_constraint(
         name="bc",
         terms=[GAZ_TERM],
-        properties=BindingConstraintProperties(operator=less, group="g"),
+        properties=BindingConstraintProperties(operator=less),
     )
     study.create_binding_constraint(
         name="bc_off",
@@ -183,7 +183,7 @@ def test_binding_constraints_selected(local_study_w_thermal: Study):
 
     objects = study_objects(template, study, study.get_areas(), logging.getLogger())
 
-    assert [(o.binding_constraint, o.group) for o in objects] == [("bc", "g")]
+    assert [o.binding_constraint for o in objects] == ["bc"]
 
 
 GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
@@ -282,7 +282,7 @@ def test_instantiate_repeats_term_items():
         ],
         connections=[
             {
-                "component1": "${link}.area_from_id._node",
+                "component1": "${link.area_from_id}_node",
                 "port1": "out",
                 "component2": "${binding_constraint}",
                 "port2": "flow",
@@ -465,14 +465,15 @@ def test_hybrid_conversion(local_study_w_thermal: Study):
     sb.binding_constraint.get_group("g").set_new_scenario([2])
     study.set_scenario_builder(sb)
     converter = AntaresStudyConverter(
-        study_input=study,
+        # A path: given a Study, antares-craft deletes in the source files
+        study_input=study.path,
         logger=Logger(__name__, study.path),
         mode="hybrid",
         lib_paths=[*LIB_PATHS, TEST_LIB],
         models_to_convert=["thermal"],
-        output_folder=study.path.parent / "converter_output",
+        output_path=study.path.parent / "converter_output",
     )
-    templates = converter.load_and_check_templates()
+    templates = converter.check_templates()
     # Only the fr cluster: the twin area is deleted whole
     templates["thermal"] = with_entries(
         templates["thermal"],

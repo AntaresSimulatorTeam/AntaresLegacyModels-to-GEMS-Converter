@@ -12,50 +12,56 @@
 # Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
 
 template:
-  name: load
+  name: misc_gen_waste
   generator-version-compatibility: X.Y #TODO: find this information
-  model: antares_legacy_models.load
+  model: antares_legacy_models.miscellaneous_generation
   template-parameters:
     - name: area
-      description: "Area identifier for the load component"
       exclude:
-        - id: no_load
+        - id: no_waste
           object-properties:
-            type: load
-            area: ${area}
-            filter: {value: null} # empty or all zeros
+            type: misc_gen
+            column: 3
+            filter: {value: null} # column 3 empty or all zeros
 
   components:
-    - id: ${area}_load
-      scenario-group: load_${area}_group
+    - id: ${area}_waste
       parameters:
-        - id: load
+        - id: available_power
           time-dependent: true
-          scenario-dependent: true
+          scenario-dependent: false
           value:
             object-properties:
-              type: load
+              type: misc_gen
               area: ${area}
+            column: 3
       properties:
         - id: carrier
           value:
             constant: electricity
+        - id: technology
+          value:
+            constant: waste
+        - id: miscellaneous_type
+          value:
+            constant: misc_ndg
 
   # For full modeler mode
   connections:
-    - component1: ${area}_load
+    - component1: ${area}_waste
       port1: balance_port
       component2: ${area}_node
       port2: balance_port
 
   # For hybrid mode
   area-connections:
-    - component: ${area}_load
+    - component: ${area}_waste
       port: balance_port
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_loads
+    - id: legacy_misc_gen_waste
       object-properties:
-        type: load
+        type: misc_gen
         area: ${area}
+        column: 3

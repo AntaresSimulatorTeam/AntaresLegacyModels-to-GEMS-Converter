@@ -23,11 +23,10 @@ from antares.craft.model.area import Area
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
+    AREA_DATA_TYPES,
     MATRIX_TYPES_TO_GET_METHOD,
-    MODEL_NAME_TO_FILE_NAME,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
     TIMESERIES_NAME_TO_METHOD,
-    is_area_datum,
 )
 from antares_gems_converter.input_converter.src.parsing import (
     CLUSTER_KINDS,
@@ -40,6 +39,13 @@ from antares_gems_converter.input_converter.src.parsing import (
 )
 
 MODEL_TEMPLATE_FOLDER = Path(__file__).parents[1] / "data" / "model_configuration"
+# The direct equivalents of the Antares objects: converted by default
+DEFAULT_TEMPLATE_FOLDER = MODEL_TEMPLATE_FOLDER / "antares_historic"
+# Each replaces a set of Antares objects that imitates another one (e.g. a
+# battery). Converted only if listed: the default templates convert them too
+ARTEFACT_TEMPLATE_FOLDER = MODEL_TEMPLATE_FOLDER / "modelling_artefacts"
+# Former model names (MODEL_NAME_TO_FILE_NAME keys), to help old configs
+RENAMED_TEMPLATES = {"hydro": "lt_storage", "short-term-storage": "st_storage"}
 
 
 @dataclass(frozen=True)
@@ -54,9 +60,6 @@ class StudyObject:
     area_from: Optional[str] = None
     area_to: Optional[str] = None
     binding_constraint: Optional[str] = None
-    # The group of a binding constraint, whose legacy scenario builder entries
-    # it shares
-    group: Optional[str] = None
     # The terms of a binding constraint, one tuple per term parameter of the
     # template (see `_terms`)
     term_lists: tuple[tuple["StudyObject", ...], ...] = ()
@@ -73,14 +76,10 @@ class StudyObject:
             return {"${binding_constraint}": self.binding_constraint}
         if self.kind == ObjectKind.LINK:
             assert self.link and self.area_from and self.area_to
-            # The attributes of parsing.LINK_ATTRIBUTES, a following "." dropped:
-            # "${link}.area_from_id._node" -> "<area from>_node"
             return {
-                "${link}.area_from_id.": self.area_from,
-                "${link}.area_to_id.": self.area_to,
-                "${link}.area_from_id": self.area_from,
-                "${link}.area_to_id": self.area_to,
                 "${link}": self.link,
+                "${link.area_from_id}": self.area_from,
+                "${link.area_to_id}": self.area_to,
             }
         assert self.area
         substitutions = {"${area}": self.area}
@@ -96,31 +95,81 @@ class StudyObject:
         return [[term.substitutions() for term in terms] for terms in self.term_lists]
 
 
-def load_conversion_template(model: str) -> ConversionTemplate:
-    model_conversion_template_file = (
-        MODEL_TEMPLATE_FOLDER / MODEL_NAME_TO_FILE_NAME[model]
-    )
-    if not model_conversion_template_file.exists():
-        raise FileNotFoundError(
-            f"The model configuration file for {model} has not been found at the location {model_conversion_template_file}"
+def _read_template(path: Path) -> ConversionTemplate:
+    try:
+        with path.open(encoding="utf-8") as file:
+            return parse_conversion_template(file)
+    except Exception as e:
+        raise ValueError(f"Invalid conversion template {path}: {e}") from e
+
+
+def discover_templates(
+    folder: Path, logger: logging.Logger
+) -> dict[str, ConversionTemplate]:
+    """The templates of the *.yml files of `folder` (not its subfolders), by
+    template name. Raise a ValueError naming the file of an invalid template,
+    or the files of two templates with the same name."""
+    if yaml_files := sorted(path.name for path in folder.glob("*.yaml")):
+        logger.warning(
+            f"The files {yaml_files} of {folder} are not read: conversion "
+            f"templates are *.yml files, rename them"
         )
-    with model_conversion_template_file.open() as template:
-        return parse_conversion_template(template)
+    templates: dict[str, ConversionTemplate] = {}
+    files: dict[str, Path] = {}
+    for path in sorted(folder.glob("*.yml")):
+        template = _read_template(path)
+        if template.name in files:
+            raise ValueError(
+                f"The conversion templates {files[template.name]} and {path} "
+                f"have the same name '{template.name}'"
+            )
+        templates[template.name] = template
+        files[template.name] = path
+    return templates
 
 
-def load_conversion_templates(models: list[str]) -> dict[str, ConversionTemplate]:
-    return {model: load_conversion_template(model) for model in models}
+def available_templates(
+    logger: logging.Logger, template_folder: Optional[Path] = None
+) -> dict[str, ConversionTemplate]:
+    """The built-in templates and those of `template_folder`, by template name.
+    A user template cannot have the name of a built-in one."""
+    templates = {
+        **discover_templates(DEFAULT_TEMPLATE_FOLDER, logger),
+        **discover_templates(ARTEFACT_TEMPLATE_FOLDER, logger),
+    }
+    if template_folder is not None:
+        user_templates = discover_templates(template_folder, logger)
+        if not user_templates:
+            logger.warning(
+                f"The template folder {template_folder} has no conversion template"
+            )
+        if clashes := sorted(templates.keys() & user_templates.keys()):
+            raise ValueError(
+                f"The conversion templates {clashes} of {template_folder} have the "
+                f"name of a built-in template: rename them, e.g. "
+                f"'my_{clashes[0]}'"
+            )
+        templates.update(user_templates)
+    return templates
 
 
-def expand_models(patterns: Sequence[str], names: Sequence[str]) -> list[str]:
-    """The `names` matching one of the fnmatch `patterns` (e.g. misc_gen_*), in
-    the order of `names`. Raise a ValueError for a pattern matching none."""
-    if unmatched := [p for p in patterns if not fnmatch.filter(names, p)]:
-        raise ValueError(
-            f"Unknown models {unmatched} to convert, expected template names "
-            f"or patterns among {list(names)}"
-        )
-    return [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
+def select_templates(
+    templates: Mapping[str, ConversionTemplate], models: Sequence[str]
+) -> dict[str, ConversionTemplate]:
+    """The `templates` that `models` lists, in its order, by name or fnmatch
+    pattern (e.g. thermal*). Raise a ValueError for a model matching none."""
+    selected: dict[str, ConversionTemplate] = {}
+    for model in models:
+        matching = {n: t for n, t in templates.items() if fnmatch.fnmatchcase(n, model)}
+        if not matching:
+            renamed = RENAMED_TEMPLATES.get(model)
+            raise ValueError(
+                f"Unknown model '{model}' to convert"
+                + (f" (renamed '{renamed}')" if renamed else "")
+                + f", expected template names or patterns among {list(templates)}"
+            )
+        selected.update(matching)
+    return selected
 
 
 def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
@@ -132,9 +181,7 @@ def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
         series = getattr(source, MATRIX_TYPES_TO_GET_METHOD[entry.type])()
         if entry.column is None:
             return series
-        if entry.column < series.shape[1]:
-            return series.iloc[:, [entry.column]]
-        return pd.DataFrame()
+        return series.iloc[:, entry.column : entry.column + 1]
     if entry.type == "hydro":
         source = source.hydro
     if key in TIMESERIES_NAME_TO_METHOD:
@@ -143,11 +190,12 @@ def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
 
 
 def _equals(actual: Any, value: Union[bool, float, str, None]) -> bool:
-    """Whether `actual` is `value`: a series is null if empty or all zeros, a
-    property if unset; enums are compared by value, strings case-insensitively
-    (as Antares does groups)."""
+    """Whether `actual` is `value`: a series is null if empty or all zeros;
+    enums are compared by value, strings case-insensitively (as Antares does
+    groups)."""
     if isinstance(actual, pd.DataFrame):
-        return bool(actual.empty or (actual == 0).all().all())
+        # Also true for an empty series
+        return bool((actual == 0).all().all())
     if isinstance(actual, Enum):
         actual = actual.value
     if isinstance(actual, str) and isinstance(value, str):
@@ -170,17 +218,12 @@ def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
 
     An area entry also matches its clusters and the links it is an end of (its
     filter is checked at load to be only in area templates). An area datum
-    entry (load, hydro...) filters the area on its data. In a cluster or area
-    datum entry, ${area} stands for the area of the object.
+    entry (load, hydro...) filters the areas on their data. In a cluster
+    entry, ${area} stands for the area of the cluster.
     """
     for entry in entries:
         properties = entry.object_properties
-        if is_area_datum(properties.type):
-            # An area datum, read on the area its `area` names (${area}: the
-            # area of the object), as in a parameter value; area set at load
-            assert properties.area is not None
-            ids_match = properties.area.replace("${area}", obj.area or "") == obj.area
-        elif properties.type == ObjectKind.AREA:
+        if properties.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
             ids_match = properties.area is None or properties.area in (
                 obj.area,
                 obj.area_from,
@@ -224,7 +267,6 @@ def _all_study_objects(
             yield StudyObject(
                 kind,
                 binding_constraint=constraint.id,
-                group=constraint.properties.group,
                 enabled=constraint.properties.enabled,
                 source=constraint,
             )

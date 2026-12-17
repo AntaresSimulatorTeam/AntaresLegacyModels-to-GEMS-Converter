@@ -14,7 +14,7 @@ import json
 import re
 from enum import StrEnum
 from pathlib import Path
-from typing import Mapping, Optional, Sequence, TextIO, Union
+from typing import Annotated, Mapping, Optional, Sequence, TextIO, Union
 
 import pandas as pd
 from gems_craft.model.parsing import LibrarySchema, parse_yaml_library
@@ -22,9 +22,9 @@ from pydantic import BaseModel, Field, model_validator
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.config import (
+    AREA_DATA_TYPES,
     ENTRY_FILTER_KEYS,
     MATRIX_TYPES_TO_GET_METHOD,
-    is_area_datum,
     is_series_key,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
@@ -46,9 +46,6 @@ class ObjectKind(StrEnum):
 CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE)
 # The kinds of the terms of a binding constraint (see TemplateParameter.terms)
 TERM_KINDS = (ObjectKind.THERMAL, ObjectKind.LINK)
-# Attributes of a link that templates can reference as ${link}.<attribute>
-LINK_ATTRIBUTES = ("area_from_id", "area_to_id")
-LINK_ATTRIBUTE_PATTERN = re.compile(r"\$\{link\}\.(\w*)")
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
 # Fields an entry of include or exclude can set besides filter, by type
 # (area and cluster for a cluster type)
@@ -64,14 +61,11 @@ TERM_FIELDS = ("components", "connections", "area_connections")
 
 
 def substitute(text: str, substitutions: Mapping[str, str]) -> str:
-    """Replace in `text` each placeholder of `substitutions`, in one pass: the
-    longest first ("${link}.area_from_id." before "${link}"), and no value
-    substituted again. `text` is JSON: values are escaped as JSON."""
+    """Replace in `text` each placeholder of `substitutions`, in one pass: no
+    value is substituted again. `text` is JSON: values are escaped as JSON."""
     if not substitutions:
         return text
-    pattern = re.compile(
-        "|".join(map(re.escape, sorted(substitutions, key=len, reverse=True)))
-    )
+    pattern = re.compile("|".join(map(re.escape, substitutions)))
     return pattern.sub(
         lambda match: json.dumps(substitutions[match.group()])[1:-1], text
     )
@@ -95,17 +89,21 @@ class ObjectProperties(ModifiedBaseModel):
     cluster: Optional[str] = None
     binding_constraint_id: Optional[str] = None
     field: Optional[str] = None
-    # A column of a matrix: in include, exclude and legacy-objects-to-delete
-    # entries (a parameter value gives it beside its object-properties)
-    column: Optional[int] = None
 
 
-class ObjectSelector(ObjectProperties):
+class ObjectOrColumn(ObjectProperties):
+    """An object, or only a `column` of a matrix. A parameter value gives its
+    column beside its object-properties instead."""
+
+    column: Optional[int] = Field(default=None, ge=0)
+
+
+class ObjectSelector(ObjectOrColumn):
     """The objects an include or exclude entry matches."""
 
-    # The values of the properties of the objects matched, e.g. {must_run: true}
-    # (null: unset), or null for a series empty or all zeros, e.g. {ror: null}
-    # (see ENTRY_FILTER_KEYS)
+    # The values of the properties of the objects matched, e.g. {must_run: true},
+    # or null for a series empty or all zeros, e.g. {ror: null} (see
+    # ENTRY_FILTER_KEYS)
     filter: Optional[dict[str, Union[bool, float, str, None]]] = None
 
     @property
@@ -119,6 +117,7 @@ class ObjectSelector(ObjectProperties):
 
 
 Operand = Union[float, str, ObjectProperties]
+Operands = Annotated[list[Operand], Field(min_length=1)]
 
 
 class Operation(ModifiedBaseModel):
@@ -127,8 +126,8 @@ class Operation(ModifiedBaseModel):
     read from the study (resolved by the preprocessor)."""
 
     type: Optional[str] = None
-    multiply_by: Optional[Union[Operand, list[Operand]]] = None
-    divide_by: Optional[Union[Operand, list[Operand]]] = None
+    multiply_by: Optional[Union[Operand, Operands]] = None
+    divide_by: Optional[Union[Operand, Operands]] = None
 
     @property
     def operands(self) -> list[Operand]:
@@ -151,9 +150,9 @@ class Operation(ModifiedBaseModel):
             # The maximum of all the values, for a series or a matrix
             if isinstance(initial_value, pd.DataFrame):
                 return float(initial_value.max().max())
-            if isinstance(initial_value, pd.Series):
-                return float(max(initial_value))
-            return float(initial_value)
+            if isinstance(initial_value, (int, float)):
+                return float(initial_value)
+            return float(max(initial_value))
 
         multiply = self.multiply_by is not None
         if not self.operands:
@@ -193,22 +192,82 @@ ALLOWED_TYPES: list = [
 ]
 
 
+class TableCell(ModifiedBaseModel):
+    """One value of a keyed table: the row `key` (first column) and the column
+    `field` (header)."""
+
+    key: str
+    field: str
+
+
+class ExternalData(ModifiedBaseModel):
+    """A file of the external data folder: a series file (rows are time
+    steps, columns are series), or a keyed table when `cell` is set. A .csv
+    has a header row, a .tsv (series only) has none."""
+
+    file: str
+    cell: Optional[TableCell] = None
+
+    @model_validator(mode="after")
+    def _check_file(self) -> "ExternalData":
+        # A link id contains " / ", which breaks a file path
+        if "${link}" in self.file:
+            raise ValueError(
+                f"'${{link}}' in the external-data file '{self.file}', use "
+                f"'${{link.area_from_id}}' and '${{link.area_to_id}}'"
+            )
+        if self.cell is not None and not self.file.endswith(".csv"):
+            raise ValueError(
+                f"external-data '{self.file}': a cell is read from a .csv file"
+            )
+        return self
+
+
 class ConversionValue(ModifiedBaseModel):
     object_properties: Optional[ObjectProperties] = None
-    column: Optional[int] = None
+    external_data: Optional[ExternalData] = None
+    column: Optional[int] = Field(default=None, ge=0)
     operation: Optional[Operation] = None
     constant: Optional[float] = None
 
-    def check_validity(self) -> bool:
-        if not self.object_properties:
-            raise ValueError(f"Object properties from {self} must not be None")
-        if self.object_properties.type not in ALLOWED_TYPES:
+    @model_validator(mode="after")
+    def _check_source(self) -> "ConversionValue":
+        sources = [
+            name
+            for name in ("constant", "object_properties", "external_data")
+            if getattr(self, name) is not None
+        ]
+        if len(sources) != 1:
+            raise ValueError(
+                f"A value must have exactly one of constant, object-properties "
+                f"and external-data, got {sources or 'none'}"
+            )
+        if (
+            self.object_properties is not None
+            and self.object_properties.type not in ALLOWED_TYPES
+        ):
             raise ValueError(f"Unknown value type: {self.object_properties.type}")
-        return True
+        is_max = self.operation is not None and self.operation.type == "max"
+        if self.is_table_cell and (self.column is not None or is_max):
+            raise ValueError(
+                "column and type: max do not apply to an external-data cell"
+            )
+        return self
+
+    @property
+    def is_table_cell(self) -> bool:
+        return self.external_data is not None and self.external_data.cell is not None
 
 
 class PropertyConversionValue(ConversionValue):
     constant: Optional[Union[float, str]] = None  # type: ignore[assignment]
+
+    @model_validator(mode="after")
+    def _check_property_source(self) -> "PropertyConversionValue":
+        # A property is a single value
+        if self.external_data is not None and self.external_data.cell is None:
+            raise ValueError("external-data of a property must set a cell")
+        return self
 
 
 class ParameterConversionConfig(ModifiedBaseModel):
@@ -216,6 +275,17 @@ class ParameterConversionConfig(ModifiedBaseModel):
     time_dependent: bool = False
     scenario_dependent: bool = False
     value: ConversionValue
+
+    @model_validator(mode="after")
+    def _check_dependencies(self) -> "ParameterConversionConfig":
+        if self.value.is_table_cell and (
+            self.time_dependent or self.scenario_dependent
+        ):
+            raise ValueError(
+                f"Parameter '{self.id}': an external-data cell is a single value, "
+                f"the parameter must be neither time- nor scenario-dependent"
+            )
+        return self
 
 
 class PropertyConversionConfig(ModifiedBaseModel):
@@ -232,7 +302,7 @@ class ComponentConversionConfig(ModifiedBaseModel):
 
 class ReferencedLegacyObjects(ModifiedBaseModel):
     id: str
-    object_properties: ObjectProperties
+    object_properties: ObjectOrColumn
 
 
 class SelectionEntry(ModifiedBaseModel):
@@ -273,10 +343,12 @@ class TemplateParameter(ModifiedBaseModel):
         return ObjectKind(self.cluster_type or self.name)
 
     def placeholders(self) -> set[str]:
-        """The placeholders this parameter gives (attributes are checked
-        apart: `${link}.area_from_id` contains `${link}`)."""
-        if self.name in (ObjectKind.BINDING_CONSTRAINT, ObjectKind.LINK):
-            return {f"${{{self.name}}}"}
+        """The placeholders this parameter gives (see
+        `templates.StudyObject.substitutions`)."""
+        if self.name == ObjectKind.LINK:
+            return {"${link}", "${link.area_from_id}", "${link.area_to_id}"}
+        if self.name == ObjectKind.BINDING_CONSTRAINT:
+            return {"${binding_constraint}"}
         if self.cluster_type is not None:
             return {"${area}", f"${{{self.cluster_type}}}"}
         return {"${area}"}
@@ -327,28 +399,34 @@ class ConversionTemplate(TemplateBody):
                 f"Template '{self.name}' must have exactly one template "
                 f"parameter, got {len(self.template_parameters)}"
             )
+        if not re.fullmatch(r"[^.]+\.[^.]+", self.model):
+            raise ValueError(
+                f"Template '{self.name}': model must be "
+                f"'<library id>.<model id>', got '{self.model}'"
+            )
         for parameter in [self.parameter, *self.term_parameters]:
             self._check_parameter(parameter)
         self._check_term_parameters()
-        body_json = self._body_json()
-        # A typo such as ${link}.area_frm_id would be substituted as ${link}
-        # and leave no placeholder for `instantiate` to report
-        for match in LINK_ATTRIBUTE_PATTERN.finditer(body_json):
-            if match.group(1) not in LINK_ATTRIBUTES:
-                raise ValueError(
-                    f"Template '{self.name}': unknown link attribute "
-                    f"'{match.group()}', expected one of {list(LINK_ATTRIBUTES)}"
-                )
         # A placeholder no parameter gives, e.g. ${thermal} in a renewable
         # template, would only fail when the template is instantiated
         placeholders = self._placeholders()
-        for match in PLACEHOLDER_PATTERN.finditer(body_json):
+        for match in PLACEHOLDER_PATTERN.finditer(self._body_json()):
             if match.group() not in placeholders:
                 raise ValueError(
                     f"Template '{self.name}': unknown placeholder "
                     f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
         self._check_term_placeholders()
+        # GemsPy maps MC year k to column k of the series of a component
+        # without scenario group, unlike the legacy scenario builder
+        for component in self.components:
+            dependent = [p.id for p in component.parameters if p.scenario_dependent]
+            if dependent and component.scenario_group is None:
+                raise ValueError(
+                    f"Template '{self.name}', component '{component.id}': "
+                    f"scenario-dependent parameters {dependent} need a "
+                    f"scenario-group"
+                )
         for item in self.legacy_objects_to_delete:
             deleted = item.object_properties
             if (
@@ -458,22 +536,21 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': invalid {label}, unknown "
                     f"{properties.type} filter keys {unknown}"
                 )
-            # A series is only filtered on being empty or all zeros (null)
+            # null is for a series only, and the only value it takes
             for filter_key, value in (properties.filter or {}).items():
-                if is_series_key(filter_key) and value is not None:
+                if is_series_key(filter_key) != (value is None):
                     raise ValueError(
                         f"Template '{self.name}': invalid {label}, a series key "
-                        f"of filter only takes null (empty or all zeros): "
-                        f"'{filter_key}' got {value!r}"
+                        f"of filter takes null (empty or all zeros), a property "
+                        f"key a value: '{filter_key}' got {value!r}"
                     )
-            # An area datum (load, hydro...) is not an object: it is read, as
-            # in a parameter value, on its area (${area}: the object's), and
-            # only filters it
-            is_datum = is_area_datum(properties.type)
-            if is_datum and (properties.filter is None or properties.area is None):
+            # An area datum (load, hydro...) is not an object: it only filters
+            # the areas
+            is_datum = properties.type in AREA_DATA_TYPES
+            if is_datum and properties.filter is None:
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, an entry of type "
-                    f"{properties.type} must set area and filter"
+                    f"{properties.type} must set filter"
                 )
             kind = ObjectKind.AREA if is_datum else properties.type
             # Only an area entry or one of the kind of the parameter can match;
@@ -497,10 +574,10 @@ class ConversionTemplate(TemplateBody):
                     f"parameter is a {parameter_kind}: only {parameter_kind} "
                     f"entries can set filter"
                 )
-            # ${area} is the only placeholder, substituted in a cluster or
-            # area datum entry only: {type: area, area: ${area}} matches no area
+            # ${area} is the only placeholder, substituted in a cluster entry
+            # only: {type: area, area: ${area}} matches no area
             ids = " ".join(properties.ids)
-            if properties.type in CLUSTER_KINDS or is_datum:
+            if properties.type in CLUSTER_KINDS:
                 ids = ids.replace("${area}", "")
             if leftover := PLACEHOLDER_PATTERN.search(ids):
                 raise ValueError(
@@ -539,8 +616,7 @@ class ConversionTemplate(TemplateBody):
         ]
 
     def _placeholders(self) -> set[str]:
-        """The placeholders the template parameters give (attributes are
-        checked apart: `${link}.area_from_id` contains `${link}`)."""
+        """The placeholders the template parameters give."""
         return set[str]().union(
             *(p.placeholders() for p in [self.parameter, *self.term_parameters])
         )

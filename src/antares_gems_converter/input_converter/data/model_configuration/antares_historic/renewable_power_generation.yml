@@ -9,20 +9,22 @@
 #
 # This file is part of the Antares project.
 
-# Configuration file to convert the renewable clusters of an Antares study whose series are production factors in [0, 1] (the others: renewable.yaml).
+# Configuration file to convert the renewable clusters of an Antares study whose series are in MW (the production-factor ones: renewable_production_factor.yml).
+# Known difference: Antares rounds the generation to the nearest MW, available_power is not rounded. The objectives differ slightly
+# (up to 0.5 % on a week in a small test study), unless the generation is in whole MW.
 
 template:
-  name: renewable_production_factor
+  name: renewable_power_generation
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.renewable
   template-parameters:
     - name: area
       cluster-type: renewable
       exclude:
-        - id: power_generation
+        - id: production_factor
           object-properties:
             type: renewable
-            filter: {ts_interpretation: power-generation} # converted by renewable.yaml
+            filter: {ts_interpretation: production-factor} # converted by renewable_production_factor.yml
 
   components:
     - id: ${area}_renewable_${renewable}
@@ -46,7 +48,7 @@ template:
               area: ${area}
               cluster: ${renewable}
               field: unit_count
-        - id: available_power # production factor * nominal capacity * unit count
+        - id: available_power
           time-dependent: true
           scenario-dependent: true
           value:
@@ -55,16 +57,6 @@ template:
               area: ${area}
               cluster: ${renewable}
               field: renewable_series
-            operation:
-              multiply-by:
-                - type: renewable
-                  area: ${area}
-                  cluster: ${renewable}
-                  field: nominal_capacity
-                - type: renewable
-                  area: ${area}
-                  cluster: ${renewable}
-                  field: unit_count
       properties:
         - id: carrier
           value:
