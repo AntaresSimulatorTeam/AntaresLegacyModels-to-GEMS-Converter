@@ -97,7 +97,8 @@ class ObjectOrColumn(ObjectProperties):
 
 class ObjectSelector(ObjectOrColumn):
     """An include or exclude entry: the objects it matches. Its ids are
-    fnmatch patterns."""
+    fnmatch patterns, and can use the placeholders of the parameter, which
+    stand for the object examined (${area}_inj)."""
 
     # The values of the properties of the objects matched, e.g. {must_run: true},
     # or null for a series empty or all zeros, e.g. {ror: null} (see
@@ -388,9 +389,11 @@ class ConversionTemplate(TemplateBody):
             )
         parameter = self.parameter
         # A placeholder no parameter gives, e.g. ${thermal} in a renewable
-        # template, would only fail when the template is instantiated
+        # template, would only fail when the template is instantiated, or match
+        # nothing in an entry
         placeholders = parameter.placeholder_attributes()
-        for match in PLACEHOLDER_PATTERN.finditer(self._body_json()):
+        entries = parameter.model_dump_json(include={"include", "exclude"})
+        for match in PLACEHOLDER_PATTERN.finditer(self._body_json() + entries):
             if match.group() not in placeholders:
                 raise ValueError(
                     f"Template '{self.name}': unknown placeholder "
@@ -488,14 +491,6 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': {label} never matches, the "
                     f"template is instantiated for each {self.for_each}: only "
                     f"{self.for_each} entries can set filter"
-                )
-            # A pattern (e.g. "*_inj") matches ids that depend on the area
-            ids = " ".join(v for v in (entry.area, entry.link, entry.cluster) if v)
-            if placeholder := PLACEHOLDER_PATTERN.search(ids):
-                raise ValueError(
-                    f"Template '{self.name}': {label} never matches, "
-                    f"'{placeholder.group()}' is not substituted in an entry: use "
-                    f"a pattern with *"
                 )
 
     def _check_external_data_files(self) -> None:
