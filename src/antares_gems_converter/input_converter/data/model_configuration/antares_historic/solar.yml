@@ -12,57 +12,65 @@
 # Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
 
 template:
-  name: misc_gen_rest_world
+  name: solar
   generator-version-compatibility: X.Y #TODO: find this information
-  model: antares_legacy_models.miscellaneous_generation
+  model: antares_legacy_models.renewable
   template-parameters:
     - name: area
+      description: "Area identifier for the solar component"
       exclude:
-        - id: no_rest_world
+        - id: no_solar
           object-properties:
-            type: misc_gen
-            area: ${area}
-            column: 7
-            filter: {value: null} # column 7 empty or all zeros
+            type: solar
+            filter: {value: null} # empty or all zeros
 
   components:
-    - id: ${area}_rest_world
+    - id: ${area}_solar
+      scenario-group: solar_${area}_group
       parameters:
-        - id: available_power
-          time-dependent: true
+        - id: nominal_capacity
+          time-dependent: false
           scenario-dependent: false
           value:
+            constant: 1
+        - id: num_units
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 1
+        - id: available_power
+          time-dependent: true
+          scenario-dependent: true
+          value:
             object-properties:
-              type: misc_gen
+              type: solar
               area: ${area}
-            column: 7
       properties:
         - id: carrier
           value:
             constant: electricity
         - id: technology
           value:
-            constant: rest_world
-        - id: miscellaneous_type
+            constant: solar
+        - id: name
           value:
-            constant: rest_world
+            constant: solar
 
   # For full modeler mode
   connections:
-    - component1: ${area}_rest_world
+    - component1: ${area}_solar
       port1: balance_port
       component2: ${area}_node
       port2: balance_port
 
   # For hybrid mode
   area-connections:
-    - component: ${area}_rest_world
+    - component: ${area}_solar
       port: balance_port
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_misc_gen_rest_world
+    - id: legacy_solar
       object-properties:
-        type: misc_gen
+        type: solar
         area: ${area}
-        column: 7

@@ -14,52 +14,6 @@ system:
       properties:
         - id: carrier
           value: electricity
-    - id: fr_battery
-      model: andromede-v1-models.battery
-      parameters:
-        - id: reservoir_capacity
-          scenario-dependent: false
-          time-dependent: false
-          value: 2000.0
-        - id: injection_nominal_capacity
-          scenario-dependent: false
-          time-dependent: false
-          value: 1100.0
-        - id: withdrawal_nominal_capacity
-          scenario-dependent: false
-          time-dependent: false
-          value: 1000.0
-        - id: efficiency_injection
-          scenario-dependent: false
-          time-dependent: false
-          value: 0.923
-        - id: efficiency_withdrawal
-          scenario-dependent: false
-          time-dependent: false
-          value: 1.026
-        - id: lower_rule_curve
-          scenario-dependent: false
-          time-dependent: false
-          value: 0.0
-        - id: upper_rule_curve
-          scenario-dependent: false
-          time-dependent: false
-          value: 1.0
-        - id: p_max_injection_modulation
-          scenario-dependent: false
-          time-dependent: false
-          value: 1.0
-        - id: p_max_withdrawal_modulation
-          scenario-dependent: false
-          time-dependent: false
-          value: 1.0
-        - id: marginal_cost
-          scenario-dependent: false
-          time-dependent: false
-          value: 0.02
-      properties:
-        - id: carrier
-          value: electricity
     - id: fr_load
       model: antares_legacy_models.load
       parameters:
@@ -180,6 +134,52 @@ system:
           value: nuclear
         - id: name
           value: fr_nuclear_epr
+    - id: fr_battery
+      model: andromede-v1-models.battery
+      parameters:
+        - id: reservoir_capacity
+          scenario-dependent: false
+          time-dependent: false
+          value: 2000.0
+        - id: injection_nominal_capacity
+          scenario-dependent: false
+          time-dependent: false
+          value: 1100.0
+        - id: withdrawal_nominal_capacity
+          scenario-dependent: false
+          time-dependent: false
+          value: 1000.0
+        - id: efficiency_injection
+          scenario-dependent: false
+          time-dependent: false
+          value: 0.923
+        - id: efficiency_withdrawal
+          scenario-dependent: false
+          time-dependent: false
+          value: 1.026
+        - id: lower_rule_curve
+          scenario-dependent: false
+          time-dependent: false
+          value: 0.0
+        - id: upper_rule_curve
+          scenario-dependent: false
+          time-dependent: false
+          value: 1.0
+        - id: p_max_injection_modulation
+          scenario-dependent: false
+          time-dependent: false
+          value: 1.0
+        - id: p_max_withdrawal_modulation
+          scenario-dependent: false
+          time-dependent: false
+          value: 1.0
+        - id: marginal_cost
+          scenario-dependent: false
+          time-dependent: false
+          value: 0.02
+      properties:
+        - id: carrier
+          value: electricity
   connections:
     - component1: fr_battery
       component2: fr_node

@@ -12,66 +12,56 @@
 # Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
 
 template:
-  name: wind
+  name: misc_gen_combined_heat_power
   generator-version-compatibility: X.Y #TODO: find this information
-  model: antares_legacy_models.renewable
+  model: antares_legacy_models.miscellaneous_generation
   template-parameters:
     - name: area
-      description: "Area identifier for the wind component"
       exclude:
-        - id: no_wind
+        - id: no_combined_heat_power
           object-properties:
-            type: wind
-            area: ${area}
-            filter: {value: null} # empty or all zeros
+            type: misc_gen
+            column: 0
+            filter: {value: null} # column 0 empty or all zeros
 
   components:
-    - id: ${area}_wind
-      scenario-group: wind_${area}_group
+    - id: ${area}_combined_heat_power
       parameters:
-        - id: nominal_capacity
-          time-dependent: false
-          scenario-dependent: false
-          value:
-            constant: 1
-        - id: num_units
-          time-dependent: false
-          scenario-dependent: false
-          value:
-            constant: 1
         - id: available_power
           time-dependent: true
-          scenario-dependent: true
+          scenario-dependent: false
           value:
             object-properties:
-              type: wind
+              type: misc_gen
               area: ${area}
+            column: 0
       properties:
         - id: carrier
           value:
             constant: electricity
         - id: technology
           value:
-            constant: wind
-        - id: name
+            constant: combined_heat_power
+        - id: miscellaneous_type
           value:
-            constant: wind
+            constant: misc_ndg
 
   # For full modeler mode
   connections:
-    - component1: ${area}_wind
+    - component1: ${area}_combined_heat_power
       port1: balance_port
       component2: ${area}_node
       port2: balance_port
 
   # For hybrid mode
   area-connections:
-    - component: ${area}_wind
+    - component: ${area}_combined_heat_power
       port: balance_port
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_wind
+    - id: legacy_misc_gen_combined_heat_power
       object-properties:
-        type: wind
+        type: misc_gen
         area: ${area}
+        column: 0

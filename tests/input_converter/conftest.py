@@ -9,6 +9,7 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
+import logging
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
@@ -25,6 +26,7 @@ from antares.craft.model.thermal import ThermalClusterProperties
 from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
+from antares_gems_converter.input_converter.src.templates import available_templates
 
 
 @pytest.fixture
@@ -54,6 +56,26 @@ LIB_PATHS = [
         "reference_models/andromede_v1_models.yml",
     ]
 ]
+
+BUILT_IN_TEMPLATES = available_templates(logging.getLogger(__name__))
+
+# One template per column of the misc_gen matrix, in their order
+MISC_GEN_MODELS = [
+    "misc_gen_combined_heat_power",
+    "misc_gen_biomass",
+    "misc_gen_biogas",
+    "misc_gen_waste",
+    "misc_gen_geothermal",
+    "misc_gen_other",
+    "misc_gen_pumped_storage_power",
+    "misc_gen_rest_world",
+]
+
+
+def load_conversion_template(name: str) -> ConversionTemplate:
+    """The built-in template named `name`."""
+    return BUILT_IN_TEMPLATES[name]
+
 
 # The `exclude` entries a user declares in their templates so that only the
 # battery template converts the battery legacy artefacts: the z_batteries areas
