@@ -50,11 +50,12 @@ def test_yaml_file_is_a_known_artifact_in_the_directory_of_its_kind(
     yaml_file: Path,
 ) -> None:
     """Every YAML file under `src/antares_gems_converter/` has a single root key among
-    `library`, `catalog`, `taxonomy`, `view` and `template`, so no file escapes the
-    consistency tests. It is stored under the directory of its kind (`libs/`,
+    `library`, `catalog`, `taxonomy`, `view`, `template` and `conversion`, so no file
+    escapes the consistency tests. It is stored under the directory of its kind (`libs/`,
     `catalogs/`, `taxonomies/`, `views_config/`,
-    `input_converter/data/model_configuration/`, subdirectories allowed); libraries,
-    catalogs, taxonomies and view configs use the `.yml` extension.
+    `input_converter/data/model_configuration/`, `input_converter/data/`,
+    subdirectories allowed); libraries, catalogs, taxonomies and view configs use the
+    `.yml` extension.
     """
     kind = kind_of(yaml_file)
     assert kind is not None, (

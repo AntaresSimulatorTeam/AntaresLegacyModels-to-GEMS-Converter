@@ -19,6 +19,7 @@ CATALOG = "catalog"
 TAXONOMY = "taxonomy"
 VIEW_CONFIG = "view"
 CONVERSION_TEMPLATE = "template"
+CONVERSION_CONFIG = "conversion"
 
 # Directory each kind of artifact must be stored in (subdirectories allowed).
 KIND_DIRS = {
@@ -27,6 +28,7 @@ KIND_DIRS = {
     TAXONOMY: SRC_DIR / "taxonomies",
     VIEW_CONFIG: SRC_DIR / "views_config",
     CONVERSION_TEMPLATE: SRC_DIR / "input_converter" / "data" / "model_configuration",
+    CONVERSION_CONFIG: SRC_DIR / "input_converter" / "data",
 }
 
 # File name suffix of the flattened copy of a taxonomy (no parent categories),

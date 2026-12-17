@@ -1,0 +1,22 @@
+# Example of configuration file: copy it, then set the paths.
+# Uncomment an optional key to set it.
+conversion:
+  study-path: /path/to/your/antares-study
+  # Folder of the converted study itself, absent or empty
+  output-path: /path/to/output/my_study_converted
+  lib-paths:
+    - /path/to/antares_legacy_models.yml
+  # full (default) or hybrid
+  mode: full
+  # Delete the whole output-path folder first, whatever it contains (default: false)
+  # overwrite: true
+  # Names or patterns of the conversion templates (default: the Antares historic models)
+  # models-to-convert: [area, load, thermal*]
+  # Folder of your own conversion templates; models-to-convert is then required
+  # template-folder: /path/to/my_templates
+  # Folder of the files that templates read with external-data
+  # external-data-folder: /path/to/external-data
+  # Your scenario groups, which override those inferred from the legacy scenario builder
+  # modeler-scenario-builder-file: /path/to/modeler-scenariobuilder.dat
+  # Hybrid mode: false copies only what the conversion and the simulation need (default: true)
+  # copy-all: false

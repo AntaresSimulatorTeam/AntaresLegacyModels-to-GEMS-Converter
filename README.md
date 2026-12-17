@@ -37,58 +37,61 @@ uv sync --group dev
 
 ## Usage
 
-First, fill in a configuration file (INI format):
+First, fill in a YAML configuration file (you can start from this [example](src/antares_gems_converter/input_converter/data/config.yml)):
 
-```ini
-[study]
-study_path  = /path/to/your/antares-study
-# Folder of the converted study itself, absent or empty
-output_path = /path/to/output/my_study_converted
-lib_paths   = /path/to/antares_legacy_models.yml
-mode        = FULL
-# Optional: folder of the files that templates read with external-data
-external_data_folder = /path/to/external-data
-# Optional: the models to convert, by template name or pattern
-model_list  = area, load, thermal*
+```yaml
+conversion:
+  study-path: /path/to/your/antares-study
+  # Folder of the converted study itself, absent or empty
+  output-path: /path/to/output/my_study_converted
+  lib-paths:
+    - /path/to/antares_legacy_models.yml
+  # Optional: full (default) or hybrid
+  mode: full
+  # Optional: folder of the files that templates read with external-data
+  external-data-folder: /path/to/external-data
+  # Optional: the models to convert, by template name or pattern
+  models-to-convert: [area, load, thermal*]
 ```
 
-Without `model_list`, the converter converts the Antares historic models:
+Two YAML pitfalls: do not put a Windows path between double quotes (`"C:\Users"` is invalid, `C:\Users` is fine), and quote a pattern that starts with `*` (`"*_storage"`).
 
-- **FULL** mode: all of them;
-- **HYBRID** mode: all of them except `area`.
+Without `models-to-convert`, the converter converts the Antares historic models:
 
-To use your own conversion templates (`*.yml`), add their folder to `[study]`:
+- **full** mode: all of them;
+- **hybrid** mode: all of them except `area`.
 
-```ini
-template_folder = /path/to/my_templates
+To use your own conversion templates (`*.yml`), add their folder:
+
+```yaml
+  template-folder: /path/to/my_templates
 ```
 
-`model_list` is then required. A template cannot reuse a built-in name: to adapt one, copy it under a new name (e.g. `my_thermal`) and list the copy instead of the original. The model libraries of your templates go in `lib_paths`.
+`models-to-convert` is then required. A template cannot reuse a built-in name: to adapt one, copy it under a new name (e.g. `my_thermal`) and list the copy instead of the original. The model libraries of your templates go in `lib-paths`.
 
-To convert again into the same folder, add `overwrite = true` to `[study]`. **It first deletes the whole `output_path` folder, whatever it contains** (simulation results, other studies...). It is refused if this would delete the source study, a library, the `external_data_folder` or the `modeler-scenariobuilder.dat` given below.
+To convert again into the same folder, add `overwrite: true`. **It first deletes the whole `output-path` folder, whatever it contains** (simulation results, other studies...). It is refused if this would delete the source study, a library, the `external-data-folder` or the `modeler-scenariobuilder.dat` given below.
 
-To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add to `[study]`:
+To give your own `modeler-scenariobuilder.dat`, whose scenario groups override those inferred from the legacy scenario builder (see [Scenario groups](docs/scenario-groups.md)), add:
 
-```ini
-modeler_scenario_builder_file = /path/to/modeler-scenariobuilder.dat
+```yaml
+  modeler-scenario-builder-file: /path/to/modeler-scenariobuilder.dat
 ```
 
-In **HYBRID** mode, the whole study is copied by default. To copy only what the conversion and the simulation need, add:
+In **hybrid** mode, the whole study is copied by default. To copy only what the conversion and the simulation need, add:
 
-```ini
-[hybrid]
-# Optional, default true; false copies only study.antares, settings/, input/,
-# user/expansion/ and the root .yml files (skips output/, logs/...)
-copy_all = false
+```yaml
+  # Optional, default true; false copies only study.antares, settings/, input/,
+  # user/expansion/ and the root .yml files (skips output/, logs/...)
+  copy-all: false
 ```
 
 Then run the converter:
 
 ```bash
-antares-to-gems --conf path/to/config.ini --logging path/to/output.log
+antares-to-gems --conf path/to/config.yml --logging path/to/output.log
 ```
 
-The `--conf` and `--logging` arguments are optional — they default to `data/config.ini` and `data/logging.log` respectively.
+The `--logging` argument is optional, it defaults to `data/logging.log` in the package.
 
 ## Documentation
 

@@ -41,6 +41,7 @@ src/antares_gems_converter/
 - Operation - max / multiply_by / divide_by on a value, a timeseries or a matrix of several columns (max: the maximum of all its values); the operand is a constant, another parameter id, or an `object-properties` scalar read from the study, or a list of these applied in turn
 - parse_conversion_template() - YAML file → ConversionTemplate
 - parse_library() - GEMS library YAML file → LibrarySchema (raises ValueError naming the file)
+      conversion_config.py - the YAML configuration file of the CLI: `read_conversion_config()` validates it into a `ConversionConfig`, whose fields are arguments of `AntaresStudyConverter` (a new option is added there, in `main.py` and in `data/config.yml`); a `ValueError` lists all its errors
       config.py  - lookup dictionaries used by the converter
 
 -   `TEMPLATE_CLUSTER_TYPE_TO_GET/DELETE_METHOD` - maps thermal/renewable/st_storage → antares-craft area methods
@@ -66,13 +67,13 @@ src/antares_gems_converter/
 - `convert_param_value(id, value_content, component_id, time_dependent, scenario_dependent)` - entry point: returns a constant directly, an external-data cell, or delegates to `calculate_value()`
 - `calculate_value(obj, component_id, time_dependent, scenario_dependent)` - the two flags give the expected shape of an external series; dispatches by object type: area, matrix (load/wind/solar/misc_gen), binding constraint, link, cluster, or hydro; builds the output `.tsv` path as `{param_id}_{component_id}.tsv`
 - Each `calculate_*` method fetches the relevant timeseries/scalar from antares-craft and optionally applies an `Operation`
-- External data (`[study] external_data_folder`): each file is read once (`_read_external`); series files go through the same path as study series (`_raw_value`), table cells are returned inline (`_cell_value`); a bad file, key, column, value, missing value or shape raises a `ValueError`
+- External data (`external_data_folder`): each file is read once (`_read_external`); series files go through the same path as study series (`_raw_value`), table cells are returned inline (`_cell_value`); a bad file, key, column, value, missing value or shape raises a `ValueError`
 - Timeseries are saved to `output/input/data-series/` as `.tsv`, scalars are returned directly; a single series (the `column` read, or a matrix of one column) that is constant is returned as a scalar, and the converter then writes the parameter time- and scenario-independent
 - `check_timeseries_validity()` - checks a matrix is non-empty and non-zero before emitting a component of a matrix template (a built-in one, which reads no external data)
 
         data_classes.py        # ConversionMode enum (FULL, HYBRID)
     data/
-      config.ini               # Default INI config template
+      config.yml               # Example of CLI configuration file
       model_configuration/     # Built-in YAML conversion templates, found by their `name`
         antares_historic/      # Equivalents of the Antares objects, converted by default
         modelling_artefacts/   # Replace objects that imitate another one (battery), converted only if listed
@@ -106,7 +107,7 @@ dependencies.json                # Antares Simulator version for CI
 
 ### Overview
 
-1. **CLI** (`main.py`) reads an INI config specifying study path, output folder, library paths, conversion mode and, optionally, the models to convert (`model_list`) and a user template folder (`template_folder`). A non-empty `model_list` in the former `[hybrid]` section aborts the conversion: it would otherwise convert every template.
+1. **CLI** (`main.py`) reads a YAML config (`conversion_config.py`, root key `conversion`, kebab-case keys) specifying study path, output folder, library paths, conversion mode and, optionally, the models to convert (`models-to-convert`) and a user template folder (`template-folder`). An unknown key aborts the conversion.
 2. **AntaresStudyConverter** (`converter.py`) loads the Antares study via `antares-craft`, loads YAML conversion templates, and iterates through each model type.
 3. **Template loop** (`templates.py`, `parsing.py`): each template is instantiated for each link, area or cluster it applies to, its `${area}`, `${thermal}`, `${link}`, etc. placeholders replaced with the object IDs (see below).
 4. **Data extraction** (`preprocessing.py`) reads timeseries and scalar parameters from the study, writes timeseries to TSV files in `data-series/`.
@@ -188,12 +189,12 @@ The template loop and the merge run in `system_and_scenario_groups()`, which `pr
 
 ### Two Conversion Modes
 
-`models_to_convert` (`model_list`) gives the templates to convert, by name or fnmatch pattern (`thermal*`): the converter adds and drops none, but warns when `area` is listed in hybrid mode, where its nodes are connected to nothing. Without it, the templates of `model_configuration/antares_historic/` are converted, except `area` in hybrid mode (the legacy areas stay in the study). A `template_folder` without `models_to_convert` is a `ValueError`: which built-in templates the user's replace is not known. A study with batteries needs `battery` listed, with the exclusions of example 6: by default, its artefacts are converted as clusters and links, which fails in hybrid mode (the binding constraints prevent their deletion) and loses these constraints in full mode.
+`models_to_convert` gives the templates to convert, by name or fnmatch pattern (`thermal*`): the converter adds and drops none, but warns when `area` is listed in hybrid mode, where its nodes are connected to nothing. Without it, the templates of `model_configuration/antares_historic/` are converted, except `area` in hybrid mode (the legacy areas stay in the study). A `template_folder` without `models_to_convert` is a `ValueError`: which built-in templates the user's replace is not known. A study with batteries needs `battery` listed, with the exclusions of example 6: by default, its artefacts are converted as clusters and links, which fails in hybrid mode (the binding constraints prevent their deletion) and loses these constraints in full mode.
 
 - **FULL** — generates a standalone GEMS study from scratch. Components are connected via port-to-port connections, so an area template must be listed.
 - **HYBRID** — copies the original Antares study, replaces selected components with GEMS equivalents using area-connections, and deletes the replaced legacy objects from the copy. Antares >= 10.2 gives legacy objects the same ids as the templates (e.g. `<area>_thermal_<cluster>`, `<area>_load`) and rejects GEMS components that reuse the id of a legacy object still in the study. Replaced clusters and links are deleted, so their GEMS components keep the template id. When antares-craft refuses a deletion because a binding constraint references the object, the conversion fails with a `ValueError`: the legacy object would be counted twice, and Antares would reject the GEMS id. Area-level objects (load, wind, solar, misc gen, hydro, ror) cannot be deleted, only blanked: the GEMS components that replace them get the `_gems` suffix (`HYBRID_COMPONENT_ID_SUFFIX`, e.g. `fr_load_gems`). The converter adds it, not the templates, for every template whose `legacy-objects-to-delete` has a type in `BLANKED_LEGACY_OBJECT_TYPES` (`config.py`). The copy goes to `output_path`; a `ValueError` is raised when it is inside the source study. With `copy_all=False`, only what antares-craft and Antares read is copied: `study.antares`, `settings/`, `input/`, `user/expansion/` (Xpansion) and the root-level `.yml` files (`_minimal_study_ignore`).
 
-**Output folder** (both modes, `_prepare_output_folder()`): `output_path` is the converted study folder itself and must be absent or empty, otherwise a `ValueError` is raised. With `overwrite` (`[study]`, default `false`), a non-empty folder is deleted first, whatever it contains, unless it is, contains or is inside the source study, or contains a library, the external data folder or the user's modeler-scenariobuilder.dat.
+**Output folder** (both modes, `_prepare_output_folder()`): `output_path` is the converted study folder itself and must be absent or empty, otherwise a `ValueError` is raised. With `overwrite` (default `false`), a non-empty folder is deleted first, whatever it contains, unless it is, contains or is inside the source study, or contains a library, the external data folder or the user's modeler-scenariobuilder.dat.
 
 ### Config Registry (`config.py`)
 
@@ -203,7 +204,7 @@ This module is a central lookup table that maps component types to `antares-craf
 
 ## YAML Conversion Templates
 
-Templates in `input_converter/data/model_configuration/` (built-in) and in the user `template_folder` define how each Antares component type maps to a GEMS model. `models_to_convert` / `model_list` names them by their `name` (e.g. `st_storage`, `lt_storage`), which must be unique: to adapt a built-in template to a study, copy it to the user folder under another name. Every template follows this structure:
+Templates in `input_converter/data/model_configuration/` (built-in) and in the user `template_folder` define how each Antares component type maps to a GEMS model. `models_to_convert` names them by their `name` (e.g. `st_storage`, `lt_storage`), which must be unique: to adapt a built-in template to a study, copy it to the user folder under another name. Every template follows this structure:
 
 ```yaml
 template:
@@ -232,7 +233,7 @@ template:
               area: ${area}
               cluster: ${thermal}         # for cluster types
               field: <antares_craft_field>
-            external-data:                # a .csv/.tsv file of [study] external_data_folder
+            external-data:                # a .csv/.tsv file of external_data_folder
               file: ${area}/<file>.csv    # series: header row in a .csv, none in a .tsv; rows = 8760 hours (1 if not time-dependent; any with type: max), columns = series
               cell:                       # optional: one value of a keyed .csv table (first column = key);
                 key: ${area}              #   parameter neither time- nor scenario-dependent, or property
@@ -544,7 +545,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 11. **`system.yml` must stay loadable by GemsPy.** GemsPy reads it with `yaml.safe_load`, so it must contain plain YAML only (no `!!python` tags): keep `mode="json"` and `yaml.safe_dump` in `dump_to_yaml`. Schema defaults the converter does not set (e.g. `integer-strategy`) must stay unset so `exclude_unset` omits them: any `model_dump` → schema round-trip must use `exclude_unset=True`. `test_dumped_system_yaml_has_no_python_tags` guards this.
 
-12. **YAML artifacts are discovered by their root key.** The consistency tests (`tests/consistency/`) run on every YAML file under `src/antares_gems_converter/`, classified by its single root key (`library`, `catalog`, `taxonomy`, `view`, `template`) in `tests/consistency/yaml_artifacts.py`. A new library, catalog, taxonomy or view config is therefore checked without touching the tests, provided it is a `.yml` file stored under the directory of its kind (`libs/`, `catalogs/`, `taxonomies/`, `views_config/`, subdirectories allowed); `test_yaml_artifacts.py` fails on an unrecognised YAML file or a misplaced one. The flattened copy of a taxonomy `<name>.yml` is `<name>_flattened.yml`, with the same id; when it exists, the view builder is given it instead of the main one.
+12. **YAML artifacts are discovered by their root key.** The consistency tests (`tests/consistency/`) run on every YAML file under `src/antares_gems_converter/`, classified by its single root key (`library`, `catalog`, `taxonomy`, `view`, `template`, `conversion`) in `tests/consistency/yaml_artifacts.py`. A new library, catalog, taxonomy or view config is therefore checked without touching the tests, provided it is a `.yml` file stored under the directory of its kind (`libs/`, `catalogs/`, `taxonomies/`, `views_config/`, subdirectories allowed); `test_yaml_artifacts.py` fails on an unrecognised YAML file or a misplaced one. The flattened copy of a taxonomy `<name>.yml` is `<name>_flattened.yml`, with the same id; when it exists, the view builder is given it instead of the main one.
 
 13. **No random draw of legacy time series.** A `None` legacy SB entry means Antares draws the series at random, which GEMS cannot reproduce, and GemsPy maps MC year *k* to column *k* of a component without group. So a component with scenario-dependent parameters declares a `scenario-group` (checked at load). A parameter reading a single series is written scenario-independent; if any reads several, the entries of the group must cover every MC year, otherwise the conversion stops with a `ValueError`. Never fill missing MC years. See [docs/scenario-groups.md](docs/scenario-groups.md).
 
