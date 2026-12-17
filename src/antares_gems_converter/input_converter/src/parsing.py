@@ -46,7 +46,7 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
 # The attributes a template parameter declares a placeholder for, by type: the
 # StudyObject fields the placeholders are replaced by
-PLACEHOLDER_ATTRIBUTES: dict[ObjectKind, tuple[str, ...]] = {
+PLACEHOLDER_ATTRIBUTES: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
     **{kind: ("area", "cluster") for kind in CLUSTER_KINDS},
@@ -54,10 +54,8 @@ PLACEHOLDER_ATTRIBUTES: dict[ObjectKind, tuple[str, ...]] = {
 # The areas of a link: declaring ${link} also gives ${link.area_from_id}...
 LINK_AREA_ATTRIBUTES = ("area_from_id", "area_to_id")
 # Fields an entry of include or exclude can set besides filter, by type
-# (area and cluster for a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
-    ObjectKind.AREA: ("area",),
-    ObjectKind.LINK: ("link",),
+    **PLACEHOLDER_ATTRIBUTES,
     "hydro": ("area",),
     **{matrix_type: ("area", "column") for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
@@ -317,7 +315,7 @@ class TemplateParameter(ModifiedBaseModel):
                 f"expected {', '.join(attributes)}"
             )
         for placeholder in self.placeholders.values():
-            if not re.fullmatch(r"\$\{\w+\}", placeholder):
+            if not re.fullmatch(r"\$\{\w+\}", placeholder, re.ASCII):
                 raise ValueError(
                     f"Invalid placeholder '{placeholder}', expected the form "
                     f"'${{name}}'"
@@ -434,10 +432,7 @@ class ConversionTemplate(TemplateBody):
             label = f"{key} entry {entry.set_fields}"
             # An ill-formed entry would silently match nothing, or more than
             # meant: {type: area, area: fr, cluster: c} matches the whole area fr
-            fields = (
-                *ENTRY_FIELDS.get(entry.type, ("area", "cluster")),
-                "filter",
-            )
+            fields = (*ENTRY_FIELDS.get(entry.type, ()), "filter")
             given = set(entry.set_fields) - {"type"}
             if entry.type not in ENTRY_FILTER_KEYS or not given or given - {*fields}:
                 raise ValueError(
@@ -465,6 +460,12 @@ class ConversionTemplate(TemplateBody):
                         f"Template '{self.name}': invalid {label}, a series key "
                         f"of filter takes null (empty or all zeros), a property "
                         f"key a value: '{filter_key}' got {value!r}"
+                    )
+                # It would not be replaced, and match nothing
+                if isinstance(value, str) and PLACEHOLDER_PATTERN.search(value):
+                    raise ValueError(
+                        f"Template '{self.name}': invalid {label}, only the ids "
+                        f"can use placeholders, not filter"
                     )
             # An area datum (load, hydro...) is not an object: it only filters
             # the areas

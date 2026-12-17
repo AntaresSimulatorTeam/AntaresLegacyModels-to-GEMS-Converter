@@ -967,9 +967,7 @@ class TestScenarioGroupRules:
             "type"
         ] = "misc_gen"
         # Exclude the areas without misc gen, not those without load, as fr
-        data["template_parameters"][0]["exclude"][0]["object_properties"][
-            "type"
-        ] = "misc_gen"
+        data["template_parameters"][0]["exclude"][0]["type"] = "misc_gen"
         return ConversionTemplate.model_validate(data)
 
     def test_group_without_source(self, fr_wind: Study, tmp_path: Path):

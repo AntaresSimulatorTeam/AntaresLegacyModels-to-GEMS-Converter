@@ -218,11 +218,10 @@ def matches(
                 _id_matches(area, entry.area, substitutions)
                 for area in (obj.area, obj.area_from_id, obj.area_to_id)
             )
-        elif entry.type == ObjectKind.LINK:
-            ids_match = _id_matches(obj.link, entry.link, substitutions)
         else:
+            # Checked at load: the entry is of the type of `obj`
             ids_match = (
-                entry.type == obj.kind
+                _id_matches(obj.link, entry.link, substitutions)
                 and _id_matches(obj.area, entry.area, substitutions)
                 and _id_matches(obj.cluster, entry.cluster, substitutions)
             )
