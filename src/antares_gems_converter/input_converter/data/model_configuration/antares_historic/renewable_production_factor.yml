@@ -18,13 +18,13 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.renewable
   template-parameters:
-    - name: area
-      cluster-type: renewable
+    - type: renewable
+      placeholders:
+        area: ${area}
+        cluster: ${renewable}
       exclude:
-        - id: power_generation
-          object-properties:
-            type: renewable
-            filter: {ts_interpretation: power-generation} # converted by renewable_power_generation.yml
+        - type: renewable
+          filter: {ts_interpretation: power-generation} # converted by renewable_power_generation.yml
 
   components:
     - id: ${area}_renewable_${renewable}
@@ -88,8 +88,6 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_renewable_cluster
-      object-properties:
-        type: renewable
-        area: ${area}
-        cluster: ${renewable}
+    - type: renewable
+      area: ${area}
+      cluster: ${renewable}

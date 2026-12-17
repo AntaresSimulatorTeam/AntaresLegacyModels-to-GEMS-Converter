@@ -16,13 +16,13 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.renewable
   template-parameters:
-    - name: area
+    - type: area
+      placeholders:
+        area: ${area}
       description: "Area identifier for the wind component"
       exclude:
-        - id: no_wind
-          object-properties:
-            type: wind
-            filter: {value: null} # empty or all zeros
+        - type: wind
+          filter: {value: null} # empty or all zeros
 
   components:
     - id: ${area}_wind
@@ -70,7 +70,5 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_wind
-      object-properties:
-        type: wind
-        area: ${area}
+    - type: wind
+      area: ${area}

@@ -16,8 +16,10 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.short_term_storage
   template-parameters:
-    - name: area
-      cluster-type: st_storage
+    - type: st_storage
+      placeholders:
+        area: ${area}
+        cluster: ${st_storage}
       description: "Area identifier for the component"
       # exclude:
 
@@ -242,8 +244,6 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_st_storages
-      object-properties:
-        type: st_storage
-        area: ${area}
-        cluster: ${st_storage}
+    - type: st_storage
+      area: ${area}
+      cluster: ${st_storage}

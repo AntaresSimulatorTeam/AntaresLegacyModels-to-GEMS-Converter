@@ -359,9 +359,7 @@ class AntaresStudyConverter:
                         area=area_connection.area,
                     )
                 )
-            fragment.legacy_objects.extend(
-                item.object_properties for item in instance.legacy_objects_to_delete
-            )
+            fragment.legacy_objects.extend(instance.legacy_objects_to_delete)
         for connection in instance.connections:
             if self.mode not in connection.modes:
                 continue
@@ -536,7 +534,7 @@ class AntaresStudyConverter:
         # In hybrid mode, a blanked (not deleted) legacy object stays in the study
         # under the id that the GEMS components replacing it would have.
         if self.mode == ConversionMode.HYBRID and any(
-            item.object_properties.type in BLANKED_LEGACY_OBJECT_TYPES
+            item.type in BLANKED_LEGACY_OBJECT_TYPES
             for item in conversion_template.legacy_objects_to_delete
         ):
             return HYBRID_COMPONENT_ID_SUFFIX
@@ -566,7 +564,9 @@ class AntaresStudyConverter:
             for study_object in study_objects(
                 conversion_template, self.study, self.areas, self.logger
             ):
-                instance = conversion_template.instantiate(study_object.substitutions())
+                instance = conversion_template.instantiate(
+                    study_object.substitutions(conversion_template.parameter)
+                )
                 self._convert_instance(
                     instance, id_suffix, model_preprocessor, fragment
                 )

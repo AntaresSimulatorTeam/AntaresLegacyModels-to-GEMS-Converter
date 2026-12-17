@@ -11,7 +11,7 @@
 # This file is part of the Antares project.
 import logging
 from pathlib import Path
-from typing import Optional, Sequence, Union
+from typing import Any, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -23,7 +23,6 @@ from antares.craft.model.renewable import RenewableClusterProperties
 from antares.craft.model.st_storage import STStorageProperties
 from antares.craft.model.study import Study, create_study_local
 from antares.craft.model.thermal import ThermalClusterProperties
-from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
 from antares_gems_converter.input_converter.src.templates import available_templates
@@ -81,28 +80,16 @@ def load_conversion_template(name: str) -> ConversionTemplate:
 # battery template converts the battery legacy artefacts: the z_batteries areas
 # (with their clusters and the links they are an end of) and the injection
 # clusters
-BATTERY_AREAS_EXCLUDE = safe_load(
-    """
-- id: z_batteries
-  object-properties: {type: area, area: z_batteries}
-- id: z_batteries_pcomp
-  object-properties: {type: area, area: z_batteries_pcomp}
-"""
-)
-INJECTION_CLUSTERS_EXCLUDE = safe_load(
-    """
-- id: batteries_inj
-  object-properties: {type: thermal, area: "${area}", cluster: "${area}_batteries_inj"}
-"""
-)
+BATTERY_AREAS_EXCLUDE = [
+    {"type": "area", "area": "z_batteries"},
+    {"type": "area", "area": "z_batteries_pcomp"},
+]
+INJECTION_CLUSTERS_EXCLUDE = [{"type": "thermal", "cluster": "*_batteries_inj"}]
 
 
-def entry(type_: str, **fields: str) -> dict:
-    """An entry of `include` or `exclude`, its id made of its fields."""
-    return {
-        "id": "_".join([type_, *fields.values()]),
-        "object-properties": {"type": type_, **fields},
-    }
+def entry(type_: str, **fields: Any) -> dict:
+    """An entry of `include` or `exclude`."""
+    return {"type": type_, **fields}
 
 
 def with_entries(

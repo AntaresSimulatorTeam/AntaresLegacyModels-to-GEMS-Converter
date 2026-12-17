@@ -29,11 +29,10 @@ from antares_gems_converter.input_converter.src.config import (
     TIMESERIES_NAME_TO_METHOD,
 )
 from antares_gems_converter.input_converter.src.parsing import (
-    CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
     ObjectSelector,
-    SelectionEntry,
+    TemplateParameter,
     parse_conversion_template,
 )
 
@@ -55,30 +54,21 @@ class StudyObject:
     area: Optional[str] = None
     cluster: Optional[str] = None
     link: Optional[str] = None
-    area_from: Optional[str] = None
-    area_to: Optional[str] = None
+    area_from_id: Optional[str] = None
+    area_to_id: Optional[str] = None
     # Only a cluster can be disabled
     enabled: bool = True
     # The antares-craft Area, Link or cluster, which include and exclude
     # filters read
     source: Any = field(default=None, compare=False)
 
-    def substitutions(self) -> dict[str, str]:
-        """{placeholder: value} to instantiate a template for this object."""
-        if self.kind == ObjectKind.LINK:
-            assert self.link and self.area_from and self.area_to
-            return {
-                "${link}": self.link,
-                "${link.area_from_id}": self.area_from,
-                "${link.area_to_id}": self.area_to,
-            }
-        assert self.area
-        substitutions = {"${area}": self.area}
-        if self.kind in CLUSTER_KINDS:
-            assert self.cluster
-            # The cluster placeholder is named after the cluster type
-            substitutions[f"${{{self.kind}}}"] = self.cluster
-        return substitutions
+    def substitutions(self, parameter: TemplateParameter) -> dict[str, str]:
+        """{placeholder: value} for this object, with the placeholders that
+        `parameter` declares."""
+        return {
+            placeholder: getattr(self, attribute)
+            for placeholder, attribute in parameter.placeholder_attributes().items()
+        }
 
 
 def _read_template(path: Path) -> ConversionTemplate:
@@ -197,40 +187,35 @@ def _passes_filter(source: Any, entry: ObjectSelector) -> bool:
     )
 
 
-def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
+def _id_matches(id_: Optional[str], pattern: Optional[str]) -> bool:
+    """Whether `id_` matches the fnmatch `pattern` of an entry, if given."""
+    return pattern is None or (id_ is not None and fnmatch.fnmatchcase(id_, pattern))
+
+
+def matches(obj: StudyObject, entries: Sequence[ObjectSelector]) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
     of the `include` or `exclude` of a template: it has each of the ids and
     `filter` values an entry gives.
 
     An area entry also matches its clusters and the links it is an end of (its
     filter is checked at load to be only in area templates). An area datum
-    entry (load, hydro...) filters the areas on their data. In a cluster
-    entry, ${area} stands for the area of the cluster.
+    entry (load, hydro...) filters the areas on their data.
     """
     for entry in entries:
-        properties = entry.object_properties
-        if properties.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
-            ids_match = properties.area is None or properties.area in (
-                obj.area,
-                obj.area_from,
-                obj.area_to,
+        if entry.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
+            ids_match = any(
+                _id_matches(area, entry.area)
+                for area in (obj.area, obj.area_from_id, obj.area_to_id)
             )
-        elif properties.type == ObjectKind.LINK:
-            ids_match = properties.link in (None, obj.link)
+        elif entry.type == ObjectKind.LINK:
+            ids_match = _id_matches(obj.link, entry.link)
         else:
-            area = obj.area or ""
             ids_match = (
-                properties.type == obj.kind
-                and (
-                    properties.area is None
-                    or properties.area.replace("${area}", area) == obj.area
-                )
-                and (
-                    properties.cluster is None
-                    or properties.cluster.replace("${area}", area) == obj.cluster
-                )
+                entry.type == obj.kind
+                and _id_matches(obj.area, entry.area)
+                and _id_matches(obj.cluster, entry.cluster)
             )
-        if ids_match and _passes_filter(obj.source, properties):
+        if ids_match and _passes_filter(obj.source, entry):
             return True
     return False
 
@@ -247,8 +232,8 @@ def _all_study_objects(
             yield StudyObject(
                 kind,
                 link=link.id,
-                area_from=link.area_from_id,
-                area_to=link.area_to_id,
+                area_from_id=link.area_from_id,
+                area_to_id=link.area_to_id,
                 source=link,
             )
         return
@@ -307,7 +292,7 @@ def check_include_matches_study(
         return
     objects = list(_all_study_objects(conversion_template.for_each, study, areas))
     unmatched = [
-        entry.id
+        entry.set_fields
         for entry in include
         if not any(matches(obj, [entry]) for obj in objects)
     ]

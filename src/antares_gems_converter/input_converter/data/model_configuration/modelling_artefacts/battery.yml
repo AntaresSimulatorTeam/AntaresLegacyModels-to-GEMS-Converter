@@ -19,17 +19,15 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: andromede-v1-models.battery
   template-parameters:
-    - name: area
+    - type: area
+      placeholders:
+        area: ${area}
       description: "Area identifier for the battery component"
       exclude:
-        - id: z_batteries
-          object-properties:
-            type: area
-            area: z_batteries
-        - id: z_batteries_pcomp
-          object-properties:
-            type: area
-            area: z_batteries_pcomp
+        - type: area
+          area: z_batteries
+        - type: area
+          area: z_batteries_pcomp
 
 
   components:
@@ -158,34 +156,20 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: batteries_binding_constraints
-      object-properties:
-        type: binding_constraint
-        binding-constraint-id: batteries_${area}
-    - id: battery_
-      object-properties:
-        type: binding_constraint
-        binding-constraint-id: battery_level_${area}
-    - id: battery_links
-      object-properties:
-        type: link
-        link: ${area} / z_batteries
-    - id: battery_nodes
-      object-properties:
-        type: area
-        area: z_batteries
-    - id: thermal_batteries_inj
-      object-properties:
-        type: thermal
-        area: ${area}
-        cluster: ${area}_batteries_inj
-    - id: thermal_z_batteries_1
-      object-properties:
-        type: thermal
-        area: z_batteries
-        cluster: z_batteries_batteries_${area}_1
-    - id: thermal_z_batteries_2
-      object-properties:
-        type: thermal
-        area: z_batteries
-        cluster: z_batteries_batteries_${area}_2
+    - type: binding_constraint
+      binding-constraint-id: batteries_${area}
+    - type: binding_constraint
+      binding-constraint-id: battery_level_${area}
+    - type: link
+      link: ${area} / z_batteries
+    - type: area
+      area: z_batteries
+    - type: thermal
+      area: ${area}
+      cluster: ${area}_batteries_inj
+    - type: thermal
+      area: z_batteries
+      cluster: z_batteries_batteries_${area}_1
+    - type: thermal
+      area: z_batteries
+      cluster: z_batteries_batteries_${area}_2

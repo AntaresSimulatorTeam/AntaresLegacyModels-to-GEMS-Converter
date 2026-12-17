@@ -36,11 +36,11 @@ AREAS = ["fr", "it"]
 def _template(
     parameters: list[dict],
     properties: Optional[list[dict]] = None,
-    parameter_name: str = "area",
+    parameter_type: str = "area",
     scenario_group: Optional[str] = None,
 ) -> ConversionTemplate:
     component: dict = {
-        "id": f"${{{parameter_name}}}_external",
+        "id": f"${{{parameter_type}}}_external",
         "parameters": parameters,
         "properties": properties or [],
     }
@@ -50,7 +50,12 @@ def _template(
         {
             "name": "external",
             "model": "lib.model",
-            "template-parameters": [{"name": parameter_name}],
+            "template-parameters": [
+                {
+                    "type": parameter_type,
+                    "placeholders": {parameter_type: f"${{{parameter_type}}}"},
+                }
+            ],
             "components": [component],
         }
     )
@@ -172,12 +177,6 @@ def folder(tmp_path: Path) -> Path:
             [],
             "read from a .csv",
             id="cell of a tsv",
-        ),
-        pytest.param(
-            [_parameter(_external("${link}.csv"))],
-            [],
-            "area_from_id",
-            id="link id in a path",
         ),
     ],
 )
@@ -533,7 +532,7 @@ def test_link_files_and_keys(local_study_w_links: Study, folder: Path):
     file = "${link.area_from_id}_${link.area_to_id}.csv"
     carrier = {"id": "carrier", "value": _external("links.csv", "${link}", "carrier")}
     template = _template(
-        [_parameter(_external(file))], [carrier], parameter_name="link"
+        [_parameter(_external(file))], [carrier], parameter_type="link"
     )
 
     fragment = _converter(local_study_w_links, folder).apply_conversion_template(
@@ -548,6 +547,9 @@ def test_link_files_and_keys(local_study_w_links: Study, folder: Path):
         "at_it_external": (1.0, "None"),
         "fr_it_external": (2.0, "gas"),
     }
+    # The " / " of a link id would break the path
+    with pytest.raises(ValueError, match="link.area_from_id"):
+        _template([_parameter(_external("${link}.csv"))], parameter_type="link")
 
 
 def test_table_cells(local_study_w_areas: Study, folder: Path):
