@@ -29,11 +29,9 @@ from antares_gems_converter.input_converter.src.config import (
     TIMESERIES_NAME_TO_METHOD,
 )
 from antares_gems_converter.input_converter.src.parsing import (
-    CLUSTER_KINDS,
     ConversionTemplate,
     ObjectKind,
     ObjectSelector,
-    SelectionEntry,
     TemplateParameter,
     parse_conversion_template,
 )
@@ -57,8 +55,8 @@ class StudyObject:
     area: Optional[str] = None
     cluster: Optional[str] = None
     link: Optional[str] = None
-    area_from: Optional[str] = None
-    area_to: Optional[str] = None
+    area_from_id: Optional[str] = None
+    area_to_id: Optional[str] = None
     binding_constraint: Optional[str] = None
     # The terms of a binding constraint, one tuple per term parameter of the
     # template (see `_terms`)
@@ -69,30 +67,23 @@ class StudyObject:
     # filters read
     source: Any = field(default=None, compare=False)
 
-    def substitutions(self) -> dict[str, str]:
-        """{placeholder: value} to instantiate a template for this object."""
-        if self.kind == ObjectKind.BINDING_CONSTRAINT:
-            assert self.binding_constraint
-            return {"${binding_constraint}": self.binding_constraint}
-        if self.kind == ObjectKind.LINK:
-            assert self.link and self.area_from and self.area_to
-            return {
-                "${link}": self.link,
-                "${link.area_from_id}": self.area_from,
-                "${link.area_to_id}": self.area_to,
-            }
-        assert self.area
-        substitutions = {"${area}": self.area}
-        if self.kind in CLUSTER_KINDS:
-            assert self.cluster
-            # The cluster placeholder is named after the cluster type
-            substitutions[f"${{{self.kind}}}"] = self.cluster
-        return substitutions
+    def substitutions(self, parameter: TemplateParameter) -> dict[str, str]:
+        """{placeholder: value} for this object, with the placeholders that
+        `parameter` declares."""
+        return {
+            placeholder: getattr(self, attribute)
+            for placeholder, attribute in parameter.placeholder_attributes().items()
+        }
 
-    def term_substitutions(self) -> list[list[dict[str, str]]]:
-        """The substitutions of each term of each term parameter,
-        for `ConversionTemplate.instantiate`."""
-        return [[term.substitutions() for term in terms] for terms in self.term_lists]
+    def term_substitutions(
+        self, term_parameters: Sequence[TemplateParameter]
+    ) -> list[list[dict[str, str]]]:
+        """The substitutions of each term of each of `term_parameters`, for
+        `ConversionTemplate.instantiate`."""
+        return [
+            [term.substitutions(parameter) for term in terms]
+            for parameter, terms in zip(term_parameters, self.term_lists)
+        ]
 
 
 def _read_template(path: Path) -> ConversionTemplate:
@@ -211,45 +202,37 @@ def _passes_filter(source: Any, entry: ObjectSelector) -> bool:
     )
 
 
-def matches(obj: StudyObject, entries: Sequence[SelectionEntry]) -> bool:
+def _id_matches(id_: Optional[str], pattern: Optional[str]) -> bool:
+    """Whether `id_` matches the fnmatch `pattern` of an entry, if given."""
+    return pattern is None or (id_ is not None and fnmatch.fnmatchcase(id_, pattern))
+
+
+def matches(obj: StudyObject, entries: Sequence[ObjectSelector]) -> bool:
     """Whether the study object `obj` matches one of `entries`, the entries
     of the `include` or `exclude` of a template: it has each of the ids and
     `filter` values an entry gives.
 
     An area entry also matches its clusters and the links it is an end of (its
     filter is checked at load to be only in area templates). An area datum
-    entry (load, hydro...) filters the areas on their data. In a cluster
-    entry, ${area} stands for the area of the cluster.
+    entry (load, hydro...) filters the areas on their data.
     """
     for entry in entries:
-        properties = entry.object_properties
-        if properties.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
-            ids_match = properties.area is None or properties.area in (
-                obj.area,
-                obj.area_from,
-                obj.area_to,
+        if entry.type in (ObjectKind.AREA, *AREA_DATA_TYPES):
+            ids_match = any(
+                _id_matches(area, entry.area)
+                for area in (obj.area, obj.area_from_id, obj.area_to_id)
             )
-        elif properties.type == ObjectKind.LINK:
-            ids_match = properties.link in (None, obj.link)
-        elif properties.type == ObjectKind.BINDING_CONSTRAINT:
-            ids_match = properties.binding_constraint_id in (
-                None,
-                obj.binding_constraint,
-            )
+        elif entry.type == ObjectKind.LINK:
+            ids_match = _id_matches(obj.link, entry.link)
+        elif entry.type == ObjectKind.BINDING_CONSTRAINT:
+            ids_match = _id_matches(obj.binding_constraint, entry.binding_constraint_id)
         else:
-            area = obj.area or ""
             ids_match = (
-                properties.type == obj.kind
-                and (
-                    properties.area is None
-                    or properties.area.replace("${area}", area) == obj.area
-                )
-                and (
-                    properties.cluster is None
-                    or properties.cluster.replace("${area}", area) == obj.cluster
-                )
+                entry.type == obj.kind
+                and _id_matches(obj.area, entry.area)
+                and _id_matches(obj.cluster, entry.cluster)
             )
-        if ids_match and _passes_filter(obj.source, properties):
+        if ids_match and _passes_filter(obj.source, entry):
             return True
     return False
 
@@ -276,8 +259,8 @@ def _all_study_objects(
             yield StudyObject(
                 kind,
                 link=link.id,
-                area_from=link.area_from_id,
-                area_to=link.area_to_id,
+                area_from_id=link.area_from_id,
+                area_to_id=link.area_to_id,
                 source=link,
             )
         return
@@ -371,7 +354,7 @@ def _terms(
 ) -> list[StudyObject]:
     """The objects the term parameter `parameter` lists (see `_select`) among
     those whose term id is in `term_ids`, in study order."""
-    objects = _all_study_objects(parameter.kind, study, areas)
+    objects = _all_study_objects(parameter.type, study, areas)
     return list(
         _select(parameter, (o for o in objects if _term_id(o) in term_ids), logger)
     )
@@ -380,8 +363,8 @@ def _terms(
 def _term_id(obj: StudyObject) -> str:
     """The id antares-craft gives a term on the cluster or link `obj`."""
     if obj.kind == ObjectKind.LINK:
-        assert obj.area_from and obj.area_to
-        return "%".join(sorted((obj.area_from.lower(), obj.area_to.lower())))
+        assert obj.area_from_id and obj.area_to_id
+        return "%".join(sorted((obj.area_from_id.lower(), obj.area_to_id.lower())))
     assert obj.area and obj.cluster
     return f"{obj.area}.{obj.cluster}".lower()
 
@@ -395,21 +378,17 @@ def check_include_matches_study(
     whether clusters are enabled: a misspelt id, or an area with no cluster of
     the parameter's type. An entry setting only a filter, with no id to
     misspell, may match nothing: e.g. no weekly binding constraint."""
-    for parameter in [
-        conversion_template.parameter,
-        *conversion_template.term_parameters,
-    ]:
+    for parameter in conversion_template.all_parameters:
         if parameter.include is None:
             continue
-        objects = list(_all_study_objects(parameter.kind, study, areas))
+        objects = list(_all_study_objects(parameter.type, study, areas))
         unmatched = [
-            entry.id
+            entry.set_fields
             for entry in parameter.include
-            if entry.object_properties.ids
-            and not any(matches(obj, [entry]) for obj in objects)
+            if entry.ids and not any(matches(obj, [entry]) for obj in objects)
         ]
         if unmatched:
             raise ValueError(
                 f"Template '{conversion_template.name}': the include entries "
-                f"{unmatched} match no {parameter.kind} of the study"
+                f"{unmatched} match no {parameter.type} of the study"
             )

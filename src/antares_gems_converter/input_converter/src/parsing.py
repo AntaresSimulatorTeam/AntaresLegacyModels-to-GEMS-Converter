@@ -14,7 +14,7 @@ import json
 import re
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Mapping, Optional, Sequence, TextIO, Union
+from typing import Annotated, Any, Mapping, Optional, Sequence, TextIO, Union
 
 import pandas as pd
 from gems_craft.model.parsing import LibrarySchema, parse_yaml_library
@@ -47,6 +47,16 @@ CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE
 # The kinds of the terms of a binding constraint (see TemplateParameter.terms)
 TERM_KINDS = (ObjectKind.THERMAL, ObjectKind.LINK)
 PLACEHOLDER_PATTERN = re.compile(r"\$\{[^}]*\}")
+# The attributes a template parameter declares a placeholder for, by type: the
+# StudyObject fields the placeholders are replaced by
+PLACEHOLDER_ATTRIBUTES: dict[ObjectKind, tuple[str, ...]] = {
+    ObjectKind.AREA: ("area",),
+    ObjectKind.LINK: ("link",),
+    ObjectKind.BINDING_CONSTRAINT: ("binding_constraint",),
+    **{kind: ("area", "cluster") for kind in CLUSTER_KINDS},
+}
+# The areas of a link: declaring ${link} also gives ${link.area_from_id}...
+LINK_AREA_ATTRIBUTES = ("area_from_id", "area_to_id")
 # Fields an entry of include or exclude can set besides filter, by type
 # (area and cluster for a cluster type)
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
@@ -97,9 +107,15 @@ class ObjectOrColumn(ObjectProperties):
 
     column: Optional[int] = Field(default=None, ge=0)
 
+    @property
+    def set_fields(self) -> dict[str, Any]:
+        """The fields given, to name this entry in the error messages."""
+        return {name: value for name, value in self if value is not None}
+
 
 class ObjectSelector(ObjectOrColumn):
-    """The objects an include or exclude entry matches."""
+    """An include or exclude entry: the objects it matches. Its ids are
+    fnmatch patterns."""
 
     # The values of the properties of the objects matched, e.g. {must_run: true},
     # or null for a series empty or all zeros, e.g. {ror: null} (see
@@ -210,12 +226,6 @@ class ExternalData(ModifiedBaseModel):
 
     @model_validator(mode="after")
     def _check_file(self) -> "ExternalData":
-        # A link id contains " / ", which breaks a file path
-        if "${link}" in self.file:
-            raise ValueError(
-                f"'${{link}}' in the external-data file '{self.file}', use "
-                f"'${{link.area_from_id}}' and '${{link.area_to_id}}'"
-            )
         if self.cell is not None and not self.file.endswith(".csv"):
             raise ValueError(
                 f"external-data '{self.file}': a cell is read from a .csv file"
@@ -300,18 +310,6 @@ class ComponentConversionConfig(ModifiedBaseModel):
     properties: list[PropertyConversionConfig] = Field(default_factory=list)
 
 
-class ReferencedLegacyObjects(ModifiedBaseModel):
-    id: str
-    object_properties: ObjectOrColumn
-
-
-class SelectionEntry(ModifiedBaseModel):
-    """An entry of include or exclude."""
-
-    id: str
-    object_properties: ObjectSelector
-
-
 class AreaConnectionConversionConfig(ModifiedBaseModel):
     component: str
     port: str
@@ -328,30 +326,48 @@ class PortConnectionConversionConfig(ModifiedBaseModel):
 
 
 class TemplateParameter(ModifiedBaseModel):
-    name: str
+    """The study objects of a `type`, those that `include` and `exclude` keep,
+    and the `placeholders` replaced by their attributes: {attribute:
+    placeholder}, e.g. {area: ${area}, cluster: ${thermal}}."""
+
+    type: ObjectKind
+    placeholders: Annotated[dict[str, str], Field(min_length=1)]
     description: Optional[str] = None
-    cluster_type: Optional[str] = None
-    include: Optional[list[SelectionEntry]] = None
-    exclude: Optional[list[SelectionEntry]] = None
-    # On a binding_constraint parameter: the parameters listing its terms, one
-    # per kind, which create no instance but repeat the TERM_FIELDS items
+    include: Optional[list[ObjectSelector]] = None
+    exclude: Optional[list[ObjectSelector]] = None
+    # On a binding_constraint parameter: the parameters listing its terms,
+    # which create no instance but repeat the TERM_FIELDS items
     terms: Optional[list["TemplateParameter"]] = None
 
-    @property
-    def kind(self) -> ObjectKind:
-        """The type of the objects of this parameter."""
-        return ObjectKind(self.cluster_type or self.name)
+    @model_validator(mode="after")
+    def _check_placeholders(self) -> "TemplateParameter":
+        attributes = PLACEHOLDER_ATTRIBUTES[self.type]
+        if unknown := sorted(self.placeholders.keys() - {*attributes}):
+            raise ValueError(
+                f"Unknown placeholder attributes {unknown} of type {self.type}, "
+                f"expected {', '.join(attributes)}"
+            )
+        for placeholder in self.placeholders.values():
+            if not re.fullmatch(r"\$\{\w+\}", placeholder):
+                raise ValueError(
+                    f"Invalid placeholder '{placeholder}', expected the form "
+                    f"'${{name}}'"
+                )
+        if len({*self.placeholders.values()}) < len(self.placeholders):
+            raise ValueError(
+                f"A placeholder is declared for several attributes: "
+                f"{self.placeholders}"
+            )
+        return self
 
-    def placeholders(self) -> set[str]:
-        """The placeholders this parameter gives (see
-        `templates.StudyObject.substitutions`)."""
-        if self.name == ObjectKind.LINK:
-            return {"${link}", "${link.area_from_id}", "${link.area_to_id}"}
-        if self.name == ObjectKind.BINDING_CONSTRAINT:
-            return {"${binding_constraint}"}
-        if self.cluster_type is not None:
-            return {"${area}", f"${{{self.cluster_type}}}"}
-        return {"${area}"}
+    def placeholder_attributes(self) -> dict[str, str]:
+        """{placeholder: attribute of the object}: the placeholders declared
+        and, for a link, those of its areas."""
+        attributes = {p: attribute for attribute, p in self.placeholders.items()}
+        if link := self.placeholders.get("link"):
+            for attribute in LINK_AREA_ATTRIBUTES:
+                attributes[f"{link[:-1]}.{attribute}}}"] = attribute
+        return attributes
 
 
 class TemplateBody(ModifiedBaseModel):
@@ -369,9 +385,7 @@ class TemplateBody(ModifiedBaseModel):
     components: list[ComponentConversionConfig]
     connections: list[PortConnectionConversionConfig] = Field(default_factory=list)
     area_connections: list[AreaConnectionConversionConfig] = Field(default_factory=list)
-    legacy_objects_to_delete: list[ReferencedLegacyObjects] = Field(
-        default_factory=list
-    )
+    legacy_objects_to_delete: list[ObjectOrColumn] = Field(default_factory=list)
 
 
 class TemplateInstance(TemplateBody):
@@ -404,12 +418,23 @@ class ConversionTemplate(TemplateBody):
                 f"Template '{self.name}': model must be "
                 f"'<library id>.<model id>', got '{self.model}'"
             )
-        for parameter in [self.parameter, *self.term_parameters]:
-            self._check_parameter(parameter)
+        for parameter in self.all_parameters:
+            # `include:` with its entries commented out would convert every object
+            if "include" in parameter.model_fields_set and not parameter.include:
+                raise ValueError(
+                    f"Template '{self.name}': include must not be empty: remove it "
+                    f"to convert every object"
+                )
+            self._check_entries("include", parameter.include or [], parameter.type)
+            self._check_entries("exclude", parameter.exclude or [], parameter.type)
         self._check_term_parameters()
         # A placeholder no parameter gives, e.g. ${thermal} in a renewable
         # template, would only fail when the template is instantiated
-        placeholders = self._placeholders()
+        placeholders = {
+            placeholder
+            for parameter in self.all_parameters
+            for placeholder in parameter.placeholder_attributes()
+        }
         for match in PLACEHOLDER_PATTERN.finditer(self._body_json()):
             if match.group() not in placeholders:
                 raise ValueError(
@@ -417,6 +442,7 @@ class ConversionTemplate(TemplateBody):
                     f"'{match.group()}', expected one of {sorted(placeholders)}"
                 )
         self._check_term_placeholders()
+        self._check_external_data_files()
         # GemsPy maps MC year k to column k of the series of a component
         # without scenario group, unlike the legacy scenario builder
         for component in self.components:
@@ -428,45 +454,12 @@ class ConversionTemplate(TemplateBody):
                     f"scenario-group"
                 )
         for item in self.legacy_objects_to_delete:
-            deleted = item.object_properties
-            if (
-                deleted.column is not None
-                and deleted.type not in MATRIX_TYPES_TO_GET_METHOD
-            ):
+            if item.column is not None and item.type not in MATRIX_TYPES_TO_GET_METHOD:
                 raise ValueError(
-                    f"Template '{self.name}': legacy object '{item.id}' can set "
-                    f"column only on {', '.join(MATRIX_TYPES_TO_GET_METHOD)}"
+                    f"Template '{self.name}': legacy object {item.set_fields} can "
+                    f"set column only on {', '.join(MATRIX_TYPES_TO_GET_METHOD)}"
                 )
         return self
-
-    def _check_parameter(self, parameter: TemplateParameter) -> None:
-        """Check the name, cluster-type, include and exclude of `parameter`."""
-        if parameter.name not in (
-            ObjectKind.AREA,
-            ObjectKind.LINK,
-            ObjectKind.BINDING_CONSTRAINT,
-        ):
-            raise ValueError(
-                f"Template '{self.name}': the template parameter must be named "
-                f"'area', 'link' or 'binding_constraint', got '{parameter.name}'"
-            )
-        if parameter.cluster_type is not None and (
-            parameter.name != ObjectKind.AREA
-            or parameter.cluster_type not in CLUSTER_KINDS
-        ):
-            raise ValueError(
-                f"Template '{self.name}': cluster-type must be one of "
-                f"{', '.join(CLUSTER_KINDS)} on an 'area' parameter, "
-                f"got '{parameter.cluster_type}'"
-            )
-        # `include:` with its entries commented out would convert every object
-        if "include" in parameter.model_fields_set and not parameter.include:
-            raise ValueError(
-                f"Template '{self.name}': include must not be empty: remove it "
-                f"to convert every object"
-            )
-        self._check_entries("include", parameter.include or [], parameter.kind)
-        self._check_entries("exclude", parameter.exclude or [], parameter.kind)
 
     def _check_term_parameters(self) -> None:
         """Only a binding_constraint parameter has terms, not empty, which
@@ -481,63 +474,58 @@ class ConversionTemplate(TemplateBody):
         # `terms:` with its entries commented out would reject every term
         if not self.parameter.terms:
             raise ValueError(f"Template '{self.name}': terms must not be empty")
-        placeholders: set[str] = set()
+        placeholders = {*self.parameter.placeholder_attributes()}
         for parameter in self.term_parameters:
-            if parameter.kind not in TERM_KINDS or parameter.terms is not None:
+            if parameter.type not in TERM_KINDS or parameter.terms is not None:
                 raise ValueError(
                     f"Template '{self.name}': a parameter of terms lists the "
                     f"terms of one of {', '.join(TERM_KINDS)}, without terms, "
-                    f"got {parameter.kind}"
+                    f"got {parameter.type}"
                 )
-            if placeholders & parameter.placeholders():
+            given = {*parameter.placeholder_attributes()}
+            if placeholders & given:
                 raise ValueError(
-                    f"Template '{self.name}': several parameters give "
-                    f"{sorted(placeholders & parameter.placeholders())}"
+                    f"Template '{self.name}': several parameters declare "
+                    f"{sorted(placeholders & given)}"
                 )
-            placeholders |= parameter.placeholders()
+            placeholders |= given
 
     def _check_entries(
-        self, key: str, entries: list[SelectionEntry], parameter_kind: ObjectKind
+        self, key: str, entries: list[ObjectSelector], parameter_kind: ObjectKind
     ) -> None:
         """Check the entries of `include` or `exclude` (`key`) of a parameter
         of objects of `parameter_kind`: each must be able to match one of them (see
         `templates.matches`)."""
         for entry in entries:
-            properties = entry.object_properties
-            set_fields = {name: v for name, v in properties if v is not None}
-            label = f"{key} entry '{entry.id}' {set_fields}"
+            label = f"{key} entry {entry.set_fields}"
             # An ill-formed entry would silently match nothing, or more than
             # meant: {type: area, area: fr, cluster: c} matches the whole area fr
             fields = (
-                *ENTRY_FIELDS.get(properties.type, ("area", "cluster")),
+                *ENTRY_FIELDS.get(entry.type, ("area", "cluster")),
                 "filter",
             )
-            given = set(set_fields) - {"type"}
-            if (
-                properties.type not in ENTRY_FILTER_KEYS
-                or not given
-                or given - {*fields}
-            ):
+            given = set(entry.set_fields) - {"type"}
+            if entry.type not in ENTRY_FILTER_KEYS or not given or given - {*fields}:
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, its type must be "
                     f"one of {', '.join(ENTRY_FILTER_KEYS)} and it must set only "
                     f"some of {', '.join(fields)}"
                 )
             # filter: {} would match every object of the type
-            if properties.filter == {}:
+            if entry.filter == {}:
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, filter must not "
                     f"be empty"
                 )
             # A misspelt key would match nothing
-            known = ENTRY_FILTER_KEYS[properties.type]
-            if unknown := sorted(set(properties.filter or {}) - known):
+            known = ENTRY_FILTER_KEYS[entry.type]
+            if unknown := sorted(set(entry.filter or {}) - known):
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, unknown "
-                    f"{properties.type} filter keys {unknown}"
+                    f"{entry.type} filter keys {unknown}"
                 )
             # null is for a series only, and the only value it takes
-            for filter_key, value in (properties.filter or {}).items():
+            for filter_key, value in (entry.filter or {}).items():
                 if is_series_key(filter_key) != (value is None):
                     raise ValueError(
                         f"Template '{self.name}': invalid {label}, a series key "
@@ -546,13 +534,13 @@ class ConversionTemplate(TemplateBody):
                     )
             # An area datum (load, hydro...) is not an object: it only filters
             # the areas
-            is_datum = properties.type in AREA_DATA_TYPES
-            if is_datum and properties.filter is None:
+            is_datum = entry.type in AREA_DATA_TYPES
+            if is_datum and entry.filter is None:
                 raise ValueError(
                     f"Template '{self.name}': invalid {label}, an entry of type "
-                    f"{properties.type} must set filter"
+                    f"{entry.type} must set filter"
                 )
-            kind = ObjectKind.AREA if is_datum else properties.type
+            kind = ObjectKind.AREA if is_datum else entry.type
             # Only an area entry or one of the kind of the parameter can match;
             # a binding constraint has no area
             allowed = dict.fromkeys(
@@ -568,22 +556,19 @@ class ConversionTemplate(TemplateBody):
                 )
             # filter reads the objects of the parameter: an area entry cannot
             # filter clusters or links on their area's
-            if properties.filter is not None and kind != parameter_kind:
+            if entry.filter is not None and kind != parameter_kind:
                 raise ValueError(
                     f"Template '{self.name}': {label} never matches, the "
                     f"parameter is a {parameter_kind}: only {parameter_kind} "
                     f"entries can set filter"
                 )
-            # ${area} is the only placeholder, substituted in a cluster entry
-            # only: {type: area, area: ${area}} matches no area
-            ids = " ".join(properties.ids)
-            if properties.type in CLUSTER_KINDS:
-                ids = ids.replace("${area}", "")
-            if leftover := PLACEHOLDER_PATTERN.search(ids):
+            # A pattern (e.g. "*_inj") matches ids that depend on the area
+            ids = " ".join(entry.ids)
+            if placeholder := PLACEHOLDER_PATTERN.search(ids):
                 raise ValueError(
                     f"Template '{self.name}': {label} never matches, "
-                    f"'{leftover.group()}' is not substituted in an entry of "
-                    f"type {properties.type}"
+                    f"'{placeholder.group()}' is not substituted in an entry: use "
+                    f"a pattern with *"
                 )
 
     def _check_term_placeholders(self) -> None:
@@ -612,14 +597,28 @@ class ConversionTemplate(TemplateBody):
         return [
             index
             for index, parameter in enumerate(self.term_parameters)
-            if any(p in text for p in parameter.placeholders())
+            if any(p in text for p in parameter.placeholder_attributes())
         ]
 
-    def _placeholders(self) -> set[str]:
-        """The placeholders the template parameters give."""
-        return set[str]().union(
-            *(p.placeholders() for p in [self.parameter, *self.term_parameters])
-        )
+    def _check_external_data_files(self) -> None:
+        """A link id contains " / ", which breaks a file path."""
+        for parameter in self.all_parameters:
+            link = parameter.placeholders.get("link")
+            if link is None:
+                continue
+            for component in self.components:
+                values: list[ConversionValue] = [
+                    *(param.value for param in component.parameters),
+                    *(prop.value for prop in component.properties),
+                ]
+                for value in values:
+                    if value.external_data and link in value.external_data.file:
+                        areas = parameter.placeholder_attributes().keys() - {link}
+                        raise ValueError(
+                            f"Template '{self.name}': '{link}' in the external-data "
+                            f"file '{value.external_data.file}', use the areas of "
+                            f"the link: {sorted(areas)}"
+                        )
 
     def _body_json(self) -> str:
         # json.dumps, unlike model_dump_json, keeps inf and nan constants
@@ -636,9 +635,14 @@ class ConversionTemplate(TemplateBody):
         return self.parameter.terms or []
 
     @property
+    def all_parameters(self) -> list[TemplateParameter]:
+        """The template parameter and the term parameters."""
+        return [self.parameter, *self.term_parameters]
+
+    @property
     def for_each(self) -> ObjectKind:
         """The type of the study objects this template is instantiated for."""
-        return self.parameter.kind
+        return self.parameter.type
 
     def instantiate(
         self,

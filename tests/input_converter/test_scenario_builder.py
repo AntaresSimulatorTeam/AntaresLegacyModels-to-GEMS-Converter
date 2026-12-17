@@ -32,7 +32,7 @@ from tests.input_converter.conftest import load_conversion_template
 
 FR = StudyObject(ObjectKind.AREA, area="fr")
 FR_GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
-AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from="at", area_to="fr")
+AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from_id="at", area_to_id="fr")
 
 
 def test_read_legacy_sb_entries(fr_wind: Study):
@@ -117,7 +117,8 @@ def test_year_ts():
     ],
 )
 def test_legacy_sb_sources(model: str, obj: StudyObject, source: Optional[dict]):
-    component = load_conversion_template(model).instantiate(obj.substitutions())
+    template = load_conversion_template(model)
+    component = template.instantiate(obj.substitutions(template.parameter))
     found = legacy_sb_sources(component.components[0]).values()
     assert bool(found) == (source is not None)
     assert all(

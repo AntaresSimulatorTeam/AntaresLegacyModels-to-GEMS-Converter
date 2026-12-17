@@ -1588,7 +1588,9 @@ class TestConverter:
             {
                 "name": "test",
                 "model": "lib.model",
-                "template-parameters": [{"name": "area"}],
+                "template-parameters": [
+                    {"type": "area", "placeholders": {"area": "${area}"}}
+                ],
                 "components": [
                     {"id": "${area}_a", "parameters": []},
                     {"id": "${area}_b", "parameters": []},

@@ -87,9 +87,15 @@ def _add_twin(study: Study) -> None:
     )
 
 
-BC = {"name": "binding_constraint"}
-THERMAL_LIST = {"name": "area", "cluster-type": "thermal"}
-LINK_LIST = {"name": "link"}
+BC = {
+    "type": "binding_constraint",
+    "placeholders": {"binding_constraint": "${binding_constraint}"},
+}
+THERMAL_LIST = {
+    "type": "thermal",
+    "placeholders": {"area": "${area}", "cluster": "${thermal}"},
+}
+LINK_LIST = {"type": "link", "placeholders": {"link": "${link}"}}
 FR = entry("area", area="fr")
 LESS = BindingConstraintProperties(operator=BindingConstraintOperator.LESS)
 
@@ -103,7 +109,7 @@ def _bc(*terms: dict) -> dict:
     "template_parameters, body, error",
     [
         (
-            [{"name": "link", "terms": [THERMAL_LIST]}],
+            [{**LINK_LIST, "terms": [THERMAL_LIST]}],
             {},
             "only a binding_constraint parameter has terms",
         ),
@@ -114,12 +120,12 @@ def _bc(*terms: dict) -> dict:
         ),
         ([_bc()], {}, "terms must not be empty"),
         (
-            [_bc({**THERMAL_LIST, "cluster-type": "renewable"})],
+            [_bc({**THERMAL_LIST, "type": "renewable"})],
             {},
             "lists the terms of one of",
         ),
         ([_bc({**LINK_LIST, "terms": [LINK_LIST]})], {}, "without terms"),
-        ([_bc(LINK_LIST, LINK_LIST)], {}, "several parameters give"),
+        ([_bc(LINK_LIST, LINK_LIST)], {}, "several parameters declare"),
         (
             [_bc({**LINK_LIST, "include": [entry("thermal", area="fr", cluster="c")]})],
             {},
@@ -187,7 +193,7 @@ def test_binding_constraints_selected(local_study_w_thermal: Study):
 
 
 GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
-AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from="at", area_to="fr")
+AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from_id="at", area_to_id="fr")
 
 
 @pytest.mark.parametrize(
@@ -195,29 +201,18 @@ AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from="at", area_to="fr
     [
         # Weights and offsets are not checked
         (
-            ConstraintTerm(data=ClusterData(area="fr", cluster="gaz"), weight=2),
-            [THERMAL_LIST],
-            ((GAZ,),),
-        ),
-        (
             ConstraintTerm(
-                data=ClusterData(area="fr", cluster="gaz"), weight=1, offset=1
+                data=ClusterData(area="fr", cluster="gaz"), weight=2, offset=1
             ),
             [THERMAL_LIST],
             ((GAZ,),),
         ),
-        # Skipped: weight 0, disabled cluster, in no term parameter
+        # Skipped: weight 0, not kept by include or exclude
         (
             ConstraintTerm(data=ClusterData(area="fr", cluster="gaz"), weight=0),
             [THERMAL_LIST],
             ((),),
         ),
-        (
-            ConstraintTerm(data=ClusterData(area="fr", cluster="off"), weight=1),
-            [THERMAL_LIST],
-            ((),),
-        ),
-        (AT_FR_TERM, [THERMAL_LIST], ((),)),
         (TWIN_TERM, [{**THERMAL_LIST, "include": [FR]}], ((),)),
         (GAZ_TERM, [{**THERMAL_LIST, "exclude": [FR]}], ((),)),
         (
@@ -235,9 +230,6 @@ def test_terms(
 ):
     study = local_study_w_thermal
     _add_twin(study)
-    study.get_areas()["fr"].create_thermal_cluster(
-        "off", ThermalClusterProperties(enabled=False)
-    )
     study.create_binding_constraint(name="bc", terms=[term])
 
     [obj] = study_objects(
@@ -258,31 +250,43 @@ def test_terms_of_several_constraints(
     study.create_binding_constraint(name="bc1", terms=[GAZ_TERM, off_term])
     study.create_binding_constraint(name="bc2", terms=[GAZ_TERM, AT_FR_TERM, off_term])
 
+    # Two lists of the same type, with their own placeholders
+    gaz_list = {
+        "type": "thermal",
+        "placeholders": {"cluster": "${gaz}"},
+        "include": [entry("thermal", cluster="g*")],
+    }
+
     objects = study_objects(
-        make_template([_bc(THERMAL_LIST, LINK_LIST)]),
+        make_template([_bc(THERMAL_LIST, LINK_LIST, gaz_list)]),
         study,
         study.get_areas(),
         logging.getLogger(),
     )
 
     assert [(o.binding_constraint, o.term_lists) for o in objects] == [
-        ("bc1", ((GAZ,), ())),
-        ("bc2", ((GAZ,), (AT_FR,))),
+        ("bc1", ((GAZ,), (), (GAZ,))),
+        ("bc2", ((GAZ,), (AT_FR,), (GAZ,))),
     ]
     # A disabled term is reported once, not once per constraint
     assert caplog.text.count("cluster 'off' in area 'fr' is disabled") == 1
 
 
 def test_instantiate_repeats_term_items():
+    units = {
+        "type": "thermal",
+        "placeholders": {"area": "${unit_area}", "cluster": "${unit}"},
+    }
+    lines = {"type": "link", "placeholders": {"link": "${line}"}}
     template = make_template(
-        [_bc(THERMAL_LIST, LINK_LIST)],
+        [_bc(units, lines)],
         components=[
             {"id": "${binding_constraint}", "parameters": []},
-            {"id": "${area}_${thermal}_copy", "parameters": []},
+            {"id": "${unit_area}_${unit}_copy", "parameters": []},
         ],
         connections=[
             {
-                "component1": "${link.area_from_id}_node",
+                "component1": "${line.area_from_id}_node",
                 "port1": "out",
                 "component2": "${binding_constraint}",
                 "port2": "flow",
@@ -291,21 +295,24 @@ def test_instantiate_repeats_term_items():
         **{
             "area-connections": [
                 {
-                    "component": "${area}_thermal_${thermal}",
+                    "component": "${unit_area}_thermal_${unit}",
                     "port": "p",
-                    "area": "${area}",
+                    "area": "${unit_area}",
                 }
             ]
         },
     )
     it_coal = StudyObject(ObjectKind.THERMAL, area="it", cluster="coal")
 
+    constraint = StudyObject(
+        ObjectKind.BINDING_CONSTRAINT,
+        binding_constraint="bc",
+        term_lists=((GAZ, it_coal), (AT_FR,)),
+    )
+
     instance = template.instantiate(
-        {"${binding_constraint}": "bc"},
-        [
-            [GAZ.substitutions(), it_coal.substitutions()],
-            [AT_FR.substitutions()],
-        ],
+        constraint.substitutions(template.parameter),
+        constraint.term_substitutions(template.term_parameters),
     )
 
     assert [c.id for c in instance.components] == ["bc", "fr_gaz_copy", "it_coal_copy"]
@@ -325,7 +332,7 @@ def test_term_include_must_match_the_study(local_study_w_thermal: Study):
     template = make_template(
         [_bc({**THERMAL_LIST, "include": [entry("area", area="frr")]})]
     )
-    with pytest.raises(ValueError, match=r"\['area_frr'\] match no thermal"):
+    with pytest.raises(ValueError, match=r"'frr'}\] match no thermal"):
         check_include_matches_study(template, study, study.get_areas())
 
 

@@ -6,19 +6,20 @@ template:
   name: bc_sum_hourly_less
   model: test_binding_constraints.bc_sum_hourly_less
   template-parameters:
-    - name: binding_constraint
+    - type: binding_constraint
+      placeholders:
+        binding_constraint: ${binding_constraint}
       include:
-        - id: hourly_less
-          object-properties:
-            type: binding_constraint
-            filter: {time_step: hourly, operator: less}
+        - type: binding_constraint
+          filter: {time_step: hourly, operator: less}
       terms:
         # The thermal terms in fr; the others (the twin) are skipped
-        - name: area
-          cluster-type: thermal
+        - type: thermal
+          placeholders:
+            area: ${area}
+            cluster: ${thermal}
           include:
-            - id: fr
-              object-properties: {type: area, area: fr}
+            - {type: area, area: fr}
 
   components:
     - id: ${binding_constraint}
@@ -40,7 +41,7 @@ template:
               field: y_twins.twin
             operation: {multiply-by: -1}
 
-  # Repeated for each fr term
+  # Repeated for each fr term, whose ${area} and ${thermal} it uses
   connections:
     - component1: ${area}_thermal_${thermal}
       port1: balance_port
@@ -50,9 +51,6 @@ template:
 
   # Deleted before the clusters; the twin area once, the template keeping one constraint
   legacy-objects-to-delete:
-    - id: legacy_binding_constraint
-      object-properties:
-        type: binding_constraint
-        binding-constraint-id: ${binding_constraint}
-    - id: y_twins
-      object-properties: {type: area, area: y_twins}
+    - type: binding_constraint
+      binding-constraint-id: ${binding_constraint}
+    - {type: area, area: y_twins}

@@ -16,13 +16,13 @@ template:
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.miscellaneous_generation
   template-parameters:
-    - name: area
+    - type: area
+      placeholders:
+        area: ${area}
       exclude:
-        - id: no_biogas
-          object-properties:
-            type: misc_gen
-            column: 2
-            filter: {value: null} # column 2 empty or all zeros
+        - type: misc_gen
+          column: 2
+          filter: {value: null} # column 2 empty or all zeros
 
   components:
     - id: ${area}_biogas
@@ -60,8 +60,6 @@ template:
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_misc_gen_biogas
-      object-properties:
-        type: misc_gen
-        area: ${area}
-        column: 2
+    - type: misc_gen
+      area: ${area}
+      column: 2
