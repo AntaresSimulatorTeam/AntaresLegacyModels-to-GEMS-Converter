@@ -453,14 +453,14 @@ class ConversionTemplate(TemplateBody):
     def _check_term_parameters(self) -> None:
         """Only a binding_constraint parameter has terms, not empty, which
         list its thermal or link terms, with distinct placeholders."""
-        if self.parameter.terms is None:
+        if "terms" not in self.parameter.model_fields_set:
             return
         if self.for_each != ObjectKind.BINDING_CONSTRAINT:
             raise ValueError(
                 f"Template '{self.name}': only a binding_constraint parameter "
                 f"has terms"
             )
-        # `terms:` with its entries commented out would reject every term
+        # `terms:` with its entries commented out would convert no term
         if not self.parameter.terms:
             raise ValueError(f"Template '{self.name}': terms must not be empty")
         placeholders = {*self.parameter.placeholder_attributes()}

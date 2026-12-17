@@ -11,6 +11,7 @@
 # This file is part of the Antares project.
 """Binding constraints as template parameters, with their terms."""
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
@@ -31,9 +32,6 @@ from gems_craft.model.parsing import parse_yaml_library
 from gems_craft.model.resolve_library import resolve_library
 from gems_craft.study.resolve_components import resolve_system
 
-from antares_gems_converter.input_converter.src.checks import (
-    check_converted_models_are_in_libs,
-)
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
     ConversionMode,
@@ -68,7 +66,7 @@ AT_FR_TERM = ConstraintTerm(data=LinkData(area1="fr", area2="at"), weight=1)
 TWIN_TERM = ConstraintTerm(
     data=ClusterData(area="y_twins", cluster="twin"), weight=-0.96
 )
-HOURS = 8784
+LEAP_HOURS = 8784
 RESOURCES = Path(__file__).parent / "resources" / "binding_constraints"
 TEST_LIB = str(RESOURCES / "test_binding_constraints.yml")
 
@@ -113,12 +111,9 @@ def _bc(*terms: dict) -> dict:
             {},
             "only a binding_constraint parameter has terms",
         ),
-        (
-            [{**BC, "include": [entry("binding_constraint", filter={"freq": 1})]}],
-            {},
-            "unknown binding_constraint filter keys",
-        ),
         ([_bc()], {}, "terms must not be empty"),
+        # `terms:` with its entries commented out
+        ([{**BC, "terms": None}], {}, "terms must not be empty"),
         (
             [_bc({**THERMAL_LIST, "type": "renewable"})],
             {},
@@ -164,16 +159,11 @@ def test_invalid_binding_constraint_template(
 
 def test_binding_constraints_selected(local_study_w_thermal: Study):
     study = local_study_w_thermal
-    less = BindingConstraintOperator.LESS
-    study.create_binding_constraint(
-        name="bc",
-        terms=[GAZ_TERM],
-        properties=BindingConstraintProperties(operator=less),
-    )
+    study.create_binding_constraint(name="bc", terms=[GAZ_TERM], properties=LESS)
     study.create_binding_constraint(
         name="bc_off",
         terms=[GAZ_TERM],
-        properties=BindingConstraintProperties(operator=less, enabled=False),
+        properties=replace(LESS, enabled=False),
     )
     study.create_binding_constraint(
         name="bc_excluded", terms=[GAZ_TERM], properties=LESS
@@ -182,16 +172,12 @@ def test_binding_constraints_selected(local_study_w_thermal: Study):
     study.create_binding_constraint(
         name="bc_greater",
         terms=[GAZ_TERM],
-        properties=BindingConstraintProperties(
-            operator=BindingConstraintOperator.GREATER
-        ),
+        properties=replace(LESS, operator=BindingConstraintOperator.GREATER),
     )
     study.create_binding_constraint(
         name="bc_daily",
         terms=[GAZ_TERM],
-        properties=BindingConstraintProperties(
-            operator=less, time_step=BindingConstraintFrequency.DAILY
-        ),
+        properties=replace(LESS, time_step=BindingConstraintFrequency.DAILY),
     )
     template = with_entries(
         _bc_sum_template(),
@@ -218,19 +204,13 @@ AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from_id="at", area_to_
             [THERMAL_LIST],
             ((GAZ,),),
         ),
-        # Skipped: weight 0, not kept by include or exclude
+        # Skipped: weight 0, not kept by include
         (
             ConstraintTerm(data=ClusterData(area="fr", cluster="gaz"), weight=0),
             [THERMAL_LIST],
             ((),),
         ),
         (TWIN_TERM, [{**THERMAL_LIST, "include": [FR]}], ((),)),
-        (GAZ_TERM, [{**THERMAL_LIST, "exclude": [FR]}], ((),)),
-        (
-            ConstraintTerm(data=LinkData(area1="it", area2="at"), weight=1),
-            [{**LINK_LIST, "include": [FR]}],
-            ((),),
-        ),
     ],
 )
 def test_terms(
@@ -250,16 +230,10 @@ def test_terms(
     assert obj.term_lists == expected
 
 
-def test_terms_of_several_constraints(
-    local_study_w_thermal: Study, caplog: pytest.LogCaptureFixture
-):
+def test_terms_of_several_constraints(local_study_w_thermal: Study):
     study = local_study_w_thermal
-    off_term = ConstraintTerm(data=ClusterData(area="fr", cluster="off"), weight=1)
-    study.get_areas()["fr"].create_thermal_cluster(
-        "off", ThermalClusterProperties(enabled=False)
-    )
-    study.create_binding_constraint(name="bc1", terms=[GAZ_TERM, off_term])
-    study.create_binding_constraint(name="bc2", terms=[GAZ_TERM, AT_FR_TERM, off_term])
+    study.create_binding_constraint(name="bc1", terms=[GAZ_TERM])
+    study.create_binding_constraint(name="bc2", terms=[GAZ_TERM, AT_FR_TERM])
 
     # Two lists of the same type, with their own placeholders
     gaz_list = {
@@ -279,8 +253,38 @@ def test_terms_of_several_constraints(
         ("bc1", ((GAZ,), (), (GAZ,))),
         ("bc2", ((GAZ,), (AT_FR,), (GAZ,))),
     ]
-    # A disabled term is reported once, not once per constraint
-    assert caplog.text.count("cluster 'off' in area 'fr' is disabled") == 1
+
+
+@pytest.mark.parametrize("parameter", [BC, _bc(THERMAL_LIST)])
+def test_inactive_terms(
+    local_study_w_thermal: Study, parameter: dict, caplog: pytest.LogCaptureFixture
+):
+    # Antares ignores the terms on disabled or must-run clusters, and the
+    # constraints left without term
+    study = local_study_w_thermal
+    fr = study.get_areas()["fr"]
+    fr.create_thermal_cluster("off", ThermalClusterProperties(enabled=False))
+    fr.create_thermal_cluster("must_run", ThermalClusterProperties(must_run=True))
+    inactive = [
+        ConstraintTerm(data=ClusterData(area="fr", cluster=cluster), weight=1)
+        for cluster in ("off", "must_run")
+    ]
+    study.create_binding_constraint(name="bc", terms=[GAZ_TERM, *inactive])
+    study.create_binding_constraint(name="bc_link", terms=[AT_FR_TERM, *inactive])
+    study.create_binding_constraint(name="bc_inactive", terms=inactive)
+    study.create_binding_constraint(name="bc_empty")
+
+    objects = study_objects(
+        make_template([parameter]), study, study.get_areas(), logging.getLogger()
+    )
+
+    has_terms = "terms" in parameter
+    assert [(o.binding_constraint, o.term_lists) for o in objects] == [
+        ("bc", ((GAZ,),) if has_terms else ()),
+        ("bc_link", ((),) if has_terms else ()),
+    ]
+    for skipped in ("bc_inactive", "bc_empty"):
+        assert f"'{skipped}' has no active term" in caplog.text
 
 
 def test_instantiate_repeats_term_items():
@@ -344,7 +348,9 @@ def test_term_include_must_match_the_study(local_study_w_thermal: Study):
         [_bc({**THERMAL_LIST, "include": [entry("area", area="frr")]})]
     )
     with pytest.raises(ValueError, match=r"'frr'}\] match no thermal"):
-        check_include_matches_study(template, study, study.get_areas())
+        check_include_matches_study(
+            template, study, study.get_areas(), logging.getLogger()
+        )
 
 
 @pytest.mark.parametrize(
@@ -384,16 +390,25 @@ def test_rhs_by_operator(
         name="bc",
         terms=[GAZ_TERM],
         properties=BindingConstraintProperties(operator=operator),
-        **{f"{matrix}_term_matrix": pd.DataFrame(5.0 * np.ones((HOURS, 1)))},
+        **{f"{matrix}_term_matrix": pd.DataFrame(5.0 * np.ones((LEAP_HOURS, 1)))},
     )
     for field, value in expected.items():
         if value is None:
             with pytest.raises(ValueError, match=f"no {field} for operator"):
                 binding_constraint_rhs(constraint, field)
             continue
-        rhs = binding_constraint_rhs(constraint, field)
-        values = rhs.to_numpy() if isinstance(rhs, pd.DataFrame) else np.array([rhs])
-        assert (values == value).all(), field
+        assert (binding_constraint_rhs(constraint, field) == value).all().all(), field
+
+
+def test_hourly_rhs(local_study_w_thermal: Study):
+    # A constant right-hand side whose last day, read in leap years only, is 0
+    matrix = pd.DataFrame(5.0 * np.ones((LEAP_HOURS, 1)))
+    matrix.iloc[8760:] = 0
+    constraint = local_study_w_thermal.create_binding_constraint(
+        name="bc", terms=[GAZ_TERM], properties=LESS, less_term_matrix=matrix
+    )
+    rhs = binding_constraint_rhs(constraint, "rhs")
+    assert rhs.shape == (8760, 1) and (rhs == 5).all().all()
 
 
 @pytest.mark.parametrize(
@@ -405,15 +420,13 @@ def test_rhs_by_time_step(
     constraint = local_study_w_thermal.create_binding_constraint(
         name="bc",
         terms=[GAZ_TERM],
-        properties=BindingConstraintProperties(
-            time_step=time_step, operator=BindingConstraintOperator.LESS
-        ),
+        properties=replace(LESS, time_step=time_step),
         less_term_matrix=pd.DataFrame(np.arange(366.0).reshape(-1, 1)),
     )
     rhs = binding_constraint_rhs(constraint, "rhs")
 
     # One row per day: its value / 24 at each of its hours
-    assert isinstance(rhs, pd.DataFrame) and rhs.shape == (HOURS, 1)
+    assert rhs.shape == (8760, 1)
     assert rhs.iloc[24:48, 0].tolist() == [1 / 24] * 24
     assert rhs.iloc[:168, 0].sum() == pytest.approx(sum(range(7)))
 
@@ -462,22 +475,14 @@ def test_term_weight_operands(local_study_w_thermal: Study, tmp_path: Path):
     ) == pytest.approx(3 / 2 / 3)
 
 
-def test_template_matches_library():
-    check_converted_models_are_in_libs(
-        {"bc_sum_hourly_less": _bc_sum_template()}, [TEST_LIB]
-    )
-
-
 def test_hybrid_conversion(local_study_w_thermal: Study):
     study = local_study_w_thermal
     _add_twin(study)
     study.create_binding_constraint(
         name="bc",
         terms=[GAZ_TERM, TWIN_TERM],
-        properties=BindingConstraintProperties(
-            operator=BindingConstraintOperator.LESS, group="g"
-        ),
-        less_term_matrix=pd.DataFrame(np.ones((HOURS, 2))),
+        properties=replace(LESS, group="g"),
+        less_term_matrix=pd.DataFrame(np.arange(2.0 * LEAP_HOURS).reshape(-1, 2)),
     )
     sb = study.get_scenario_builder()
     sb.binding_constraint.get_group("g").set_new_scenario([2])
@@ -505,6 +510,10 @@ def test_hybrid_conversion(local_study_w_thermal: Study):
     assert constraint.model == "test_binding_constraints.bc_sum_hourly_less"
     parameters = {p.id: p for p in constraint.parameters}
     assert parameters["coefficient"].value == pytest.approx(0.96)
+    rhs = parameters["rhs"]
+    assert rhs.value == "rhs_bc" and rhs.time_dependent and rhs.scenario_dependent
+    series = converter.output_folder / "input" / "data-series" / "rhs_bc.tsv"
+    assert pd.read_csv(series, sep="\t", header=None).shape == (8760, 2)
     assert groups["binding_constraint_bc_group"] == {0: 2}
     assert {
         (c.component1, c.port1, c.port2)

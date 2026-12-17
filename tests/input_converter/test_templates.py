@@ -703,7 +703,10 @@ def test_include_must_match_the_study(
     template = _with_include(model, *include)
     with pytest.raises(ValueError, match=error):
         check_include_matches_study(
-            template, study_w_clusters, study_w_clusters.get_areas()
+            template,
+            study_w_clusters,
+            study_w_clusters.get_areas(),
+            logging.getLogger(),
         )
 
 
@@ -714,14 +717,21 @@ def test_include_checked_before_exclude(study_w_clusters: Study):
         entry("thermal", area="it", cluster="coal"),
         exclude=[entry("area", area="it")],
     )
-    check_include_matches_study(thermal, study_w_clusters, study_w_clusters.get_areas())
+    check_include_matches_study(
+        thermal, study_w_clusters, study_w_clusters.get_areas(), logging.getLogger()
+    )
     assert _selected(thermal, study_w_clusters) == []
 
 
-def test_include_filter_only_may_match_nothing(study_w_clusters: Study):
+def test_include_filter_only_may_match_nothing(
+    study_w_clusters: Study, caplog: pytest.LogCaptureFixture
+):
     # No id to misspell: e.g. a study without a cluster of this group
     thermal = _with_include("thermal", entry("thermal", filter={"group": "no_such"}))
-    check_include_matches_study(thermal, study_w_clusters, study_w_clusters.get_areas())
+    check_include_matches_study(
+        thermal, study_w_clusters, study_w_clusters.get_areas(), logging.getLogger()
+    )
+    assert "[{'group': 'no_such'}] match no thermal" in caplog.text
     assert _selected(thermal, study_w_clusters) == []
 
 
@@ -730,7 +740,7 @@ def test_included_disabled_cluster(study_w_clusters: Study):
     areas["fr"].create_thermal_cluster("off", ThermalClusterProperties(enabled=False))
     thermal = _with_include("thermal", entry("thermal", area="fr", cluster="off"))
     # It exists, so including it is not an error (it is skipped when converted)
-    check_include_matches_study(thermal, study_w_clusters, areas)
+    check_include_matches_study(thermal, study_w_clusters, areas, logging.getLogger())
 
 
 def test_include_checked_at_load(study_w_clusters: Study):

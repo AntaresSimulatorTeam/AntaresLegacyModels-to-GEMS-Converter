@@ -139,8 +139,9 @@ def delete_legacy_objects(
     if undeletable_objects:
         raise ValueError(
             "Hybrid conversion failed: some converted legacy objects cannot be"
-            " deleted. Remove these binding constraints from the study, or do"
-            " not convert these objects.\n" + "\n".join(undeletable_objects)
+            " deleted. Remove these binding constraints from the study, convert"
+            " them too, or do not convert these objects.\n"
+            + "\n".join(undeletable_objects)
         )
 
     # Clear the shared "hydro" SB bucket only when both siblings were deleted this run

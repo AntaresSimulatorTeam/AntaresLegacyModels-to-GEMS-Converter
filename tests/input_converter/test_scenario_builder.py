@@ -36,12 +36,16 @@ AT_FR = StudyObject(ObjectKind.LINK, link="at / fr", area_from_id="at", area_to_
 
 
 def test_read_legacy_sb_entries(fr_wind: Study):
+    fr_wind.create_binding_constraint(
+        name="bc", properties=BindingConstraintProperties(group="g")
+    )
     sb = fr_wind.get_scenario_builder()
     sb.wind.get_area("fr").set_new_scenario([2])
     sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
     sb.renewable.get_cluster("fr", "generation").set_new_scenario([4])
     sb.link.get_link("at / fr").set_new_scenario([5])
     sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([6])
+    sb.binding_constraint.get_group("g").set_new_scenario([7])
 
     wind = ObjectProperties(type="wind", area="fr")
     assert read_legacy_sb_entries(sb, wind, fr_wind) == [2]
@@ -60,27 +64,18 @@ def test_read_legacy_sb_entries(fr_wind: Study):
         read_legacy_sb_entries(
             sb, ObjectProperties(type="thermal", area="fr", cluster="coal"), fr_wind
         )
+    # A binding constraint has the entries of its group
+    bc = ObjectProperties(type="binding_constraint", binding_constraint_id="bc")
+    assert read_legacy_sb_entries(sb, bc, fr_wind) == [7]
+    with pytest.raises(ValueError, match="no binding_constraint cb.*missing from"):
+        read_legacy_sb_entries(
+            sb,
+            ObjectProperties(type="binding_constraint", binding_constraint_id="cb"),
+            fr_wind,
+        )
     # Before v9.3, no legacy SB for short-term storage inflows: no entry
     sb.storage_inflows = None
     assert read_legacy_sb_entries(sb, storage, fr_wind) is None
-
-
-def test_read_binding_constraint_entries(fr_wind: Study):
-    # A binding constraint has the entries of its group
-    fr_wind.create_binding_constraint(
-        name="bc", properties=BindingConstraintProperties(group="g")
-    )
-    sb = fr_wind.get_scenario_builder()
-    sb.binding_constraint.get_group("g").set_new_scenario([2])
-
-    def source(id_: str) -> ObjectProperties:
-        return ObjectProperties(
-            type="binding_constraint", binding_constraint_id=id_, field="rhs"
-        )
-
-    assert read_legacy_sb_entries(sb, source("bc"), fr_wind) == [2]
-    with pytest.raises(ValueError, match="no binding_constraint cb.*missing from"):
-        read_legacy_sb_entries(sb, source("cb"), fr_wind)
 
 
 @pytest.mark.parametrize(

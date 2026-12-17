@@ -56,13 +56,11 @@ RHS_FIELDS: dict[str, dict[BindingConstraintOperator, str]] = {
 }
 
 
-def binding_constraint_rhs(
-    binding: BindingConstraint, field: str
-) -> Union[float, pd.DataFrame]:
+def binding_constraint_rhs(binding: BindingConstraint, field: str) -> pd.DataFrame:
     """The right-hand side `field` of `binding` (rhs: that of its operator,
-    rhs_less: upper bound, rhs_greater: lower bound), hourly; 0 when the
-    matrix is empty (the Antares default). A ValueError is raised when the
-    operator has no such right-hand side.
+    rhs_less: upper bound, rhs_greater: lower bound), for the 8760 hours
+    of the year (the matrices cover a leap year); zeros when the study gives no
+    matrix. A ValueError is raised when the operator has no such right-hand side.
 
     The matrix of a daily or weekly constraint has one row per day: each day
     gives its value / 24 to each of its hours, which the GEMS model sums over
@@ -76,11 +74,9 @@ def binding_constraint_rhs(
             f"{operator.value}{hint}"
         )
     matrix: pd.DataFrame = getattr(binding, getter)()
-    if matrix.empty:
-        return 0.0
-    if binding.properties.time_step == BindingConstraintFrequency.HOURLY:
-        return matrix
-    return pd.DataFrame(np.repeat(matrix.to_numpy() / 24, 24, axis=0))
+    if binding.properties.time_step != BindingConstraintFrequency.HOURLY:
+        matrix = pd.DataFrame(np.repeat(matrix.to_numpy() / 24, 24, axis=0))
+    return matrix.iloc[:HOURS_PER_YEAR]
 
 
 class ModelConversionPreprocessor:

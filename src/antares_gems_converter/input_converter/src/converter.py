@@ -612,7 +612,9 @@ class AntaresStudyConverter:
         anything is converted."""
         check_converted_models_are_in_libs(self.selected_templates, self.lib_paths)
         for conversion_template in self.selected_templates.values():
-            check_include_matches_study(conversion_template, self.study, self.areas)
+            check_include_matches_study(
+                conversion_template, self.study, self.areas, self.logger
+            )
         return self.selected_templates
 
     def system_and_scenario_groups(
