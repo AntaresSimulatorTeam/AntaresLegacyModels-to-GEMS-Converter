@@ -97,6 +97,17 @@ template:
           scenario-dependent: false
           value:
             constant: 0
+      properties:
+        - id: technology
+          value:
+            object-properties:
+              type: renewable
+              area: ${area}
+              cluster: ${renewable}
+              field: group
+        - id: name
+          value:
+            constant: ${renewable}
 
   # For full modeler mode
   connections:

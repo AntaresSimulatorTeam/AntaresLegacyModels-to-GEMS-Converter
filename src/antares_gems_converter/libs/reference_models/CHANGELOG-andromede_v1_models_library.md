@@ -30,7 +30,9 @@ First versioned release (1.0.0 below had no `version` field).
   costs `generation_cost[_<i>]` (positive) per MWh, so the marginal price is `-generation_cost`
   when curtailing. Outputs
   `curtailed_power[_<i>]`, extra outputs `non_curtailable_power`, `non_curtailed_power`, and
-  `curtailed_power`, `generation_power` for the bands.
+  `curtailed_power`, `minus_curtailed_power` for the bands. The bands are in taxonomy category
+  `renewable_curtailment`, with properties `technology` and `name` (those of the curtailed
+  cluster).
 - **New models `generation_constraint_<hourly|daily|weekly>_<less|greater>`** (hourly less
   and greater, daily less, weekly less and greater): the generation of the clusters connected
   to `generation_constraint_port` (to their `generation_constraint_port`) compared to

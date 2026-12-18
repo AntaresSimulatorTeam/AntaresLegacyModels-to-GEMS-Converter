@@ -122,6 +122,16 @@ taxonomy:
         - id: technology
         - id: miscellaneous_type
 
+    - id: renewable_curtailment
+      ports:
+        - id: balance_port
+      extra-outputs:
+        - id: curtailed_power
+        - id: minus_curtailed_power
+      properties:
+        - id: technology
+        - id: name
+
     - id: must_run_generation
       ports:
         - id: balance_port

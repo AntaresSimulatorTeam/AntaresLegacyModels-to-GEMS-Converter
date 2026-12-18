@@ -42,6 +42,8 @@ view:
     - id: antares_legacy_area_catalog.DTG_BY_TECHNOLOGY
     - id: antares_legacy_area_catalog.BALANCE
     - id: antares_legacy_area_catalog.RES_GENERATION
+    - id: antares_legacy_area_catalog.RES_CURTAILMENT
+    - id: antares_legacy_area_catalog.RES_NET_GENERATION
     - id: antares_legacy_area_catalog.STS_INJECTION
     - id: antares_legacy_area_catalog.STS_WITHDRAWAL
     - id: antares_legacy_area_catalog.STS_LEVEL

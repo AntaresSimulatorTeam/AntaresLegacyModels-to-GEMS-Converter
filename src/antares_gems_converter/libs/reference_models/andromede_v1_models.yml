@@ -347,6 +347,7 @@ library:
     # independent: this model is equivalent to 5 renewable_curtailment components
     # (non_curtailable_share = 1 - curtailable_share_<i>).
     - id: renewable_curtailment_bands
+      taxonomy-category: renewable_curtailment
       parameters:
         - id: available_power # Renewable generation that may be curtailed, in MW, as for antares_legacy_models.renewable
           time-dependent: true
@@ -418,11 +419,15 @@ library:
       objective-contributions:
         - id: objective
           expression: sum(generation_cost_1 * curtailed_power_1 + generation_cost_2 * curtailed_power_2 + generation_cost_3 * curtailed_power_3 + generation_cost_4 * curtailed_power_4 + generation_cost_5 * curtailed_power_5)
+      # Required by the renewable_curtailment category of antares_legacy_taxonomy
       extra-outputs:
         - id: curtailed_power
           expression: curtailed_power_1 + curtailed_power_2 + curtailed_power_3 + curtailed_power_4 + curtailed_power_5
-        - id: generation_power
-          expression: available_power - (curtailed_power_1 + curtailed_power_2 + curtailed_power_3 + curtailed_power_4 + curtailed_power_5)
+        - id: minus_curtailed_power # Added to the generation of the curtailed cluster, it gives its actual generation
+          expression: -(curtailed_power_1 + curtailed_power_2 + curtailed_power_3 + curtailed_power_4 + curtailed_power_5)
+      properties: # Required by the taxonomy category; those of the curtailed cluster, to share its breakdown rows
+        - id: technology
+        - id: name
 
     # Generation constraints: the generation of the clusters connected to
     # generation_constraint_port (their generation_constraint_port), compared to

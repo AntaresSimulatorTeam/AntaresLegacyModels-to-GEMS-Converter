@@ -95,6 +95,17 @@ taxonomy:
         - id: technology
         - id: miscellaneous_type
 
+    # Curtailment of a renewable cluster, withdrawn from the area: the cluster still
+    # injects its available generation
+    - id: renewable_curtailment
+      parent-category: generation
+      extra-outputs:
+        - id: curtailed_power
+        - id: minus_curtailed_power
+      properties:
+        - id: technology
+        - id: name
+
     - id: consumption
       extra-outputs:
         - id: actual_load

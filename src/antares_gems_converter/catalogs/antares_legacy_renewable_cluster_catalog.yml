@@ -8,11 +8,38 @@ catalog:
 
   metrics-definition:
     # The run-of-river component shares the renewable model: it gives a
-    # 'run_of_river' row next to the renewable clusters
+    # 'run_of_river' row next to the renewable clusters, in AVAILABLE_GENERATION and GENERATION
+
+    # Available generation: the curtailment (CURTAILMENT) is not deducted
+    - id: AVAILABLE_GENERATION
+      terms:
+        - taxonomy-category: renewable_fatal_generation
+          output-id: generation_power
+          location-port: balance_port
+      breakdown:
+        - key: name
+      terms-operator: sum
+      time-operator: sum
+
+    # Curtailed generation
+    - id: CURTAILMENT
+      terms:
+        - taxonomy-category: renewable_curtailment
+          output-id: curtailed_power
+          location-port: balance_port
+      breakdown:
+        - key: name
+      terms-operator: sum
+      time-operator: sum
+
+    # Actual generation: available minus curtailed
     - id: GENERATION
       terms:
         - taxonomy-category: renewable_fatal_generation
           output-id: generation_power
+          location-port: balance_port
+        - taxonomy-category: renewable_curtailment
+          output-id: minus_curtailed_power
           location-port: balance_port
       breakdown:
         - key: name
