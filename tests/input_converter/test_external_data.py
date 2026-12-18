@@ -386,18 +386,13 @@ def test_too_few_external_columns(local_study_w_areas: Study, folder: Path):
         )
 
 
-@pytest.mark.parametrize("columns, column", [(1, None), (2, 1)])
-def test_single_external_series_in_a_group(
-    local_study_w_areas: Study, folder: Path, columns, column
-):
-    # The load is drawn among 3 series, the external parameter reads only one:
-    # it does not depend on the scenario, and needs no 3 columns
+def test_single_external_series_in_a_group(local_study_w_areas: Study, folder: Path):
+    # The load is drawn among 3 series, the external file has only one: it
+    # does not depend on the scenario, and needs no 3 columns
     _three_mc_years_with_load_sb(local_study_w_areas, [3, 1, 2])
-    data = np.random.default_rng(0).random((8760, columns))
+    data = np.random.default_rng(0).random((8760, 1))
     _write_csv_series(folder / "series.csv", data)
-    template = _template_with_load_and_other(
-        {**_external("series.csv"), "column": column}
-    )
+    template = _template_with_load_and_other(_external("series.csv"))
     converter = _converter(local_study_w_areas, folder)
 
     fragment = converter.apply_conversion_template(template)
@@ -409,28 +404,21 @@ def test_single_external_series_in_a_group(
     assert load.scenario_dependent
     assert external.time_dependent and not external.scenario_dependent
     written = _written(converter, "other_fr_external")
-    assert written.to_numpy() == pytest.approx(data[:, [column or 0]])
-
-
-MISC_GEN = {"object-properties": {"type": "misc_gen", "area": "${area}"}}
+    assert written.to_numpy() == pytest.approx(data)
 
 
 @pytest.mark.parametrize(
-    "load_series, value",
-    [(1, _external("series.csv")), (3, _external("series.csv")), (3, MISC_GEN)],
-    ids=["single load series", "several load series", "misc gen"],
+    "load_series", [1, 3], ids=["single load series", "several load series"]
 )
 def test_series_without_legacy_sb_need_a_user_group(
-    local_study_w_areas: Study, folder: Path, load_series, value
+    local_study_w_areas: Study, folder: Path, load_series
 ):
-    # The legacy SB entries of the load never draw the series of `value`, which
+    # The legacy SB entries of the load never draw the external series, which
     # have none
     _three_mc_years_with_load_sb(local_study_w_areas, [1, 1, 1], load_series)
     data = np.random.default_rng(0).random((8760, 8))
     _write_csv_series(folder / "series.csv", data)
-    for area in AREAS:
-        local_study_w_areas.get_areas()[area].set_misc_gen(pd.DataFrame(data))
-    template = _template_with_load_and_other(value)
+    template = _template_with_load_and_other(_external("series.csv"))
 
     with pytest.raises(ValueError, match=r"\['other'\]: define it in the user file"):
         _converter(local_study_w_areas, folder).apply_conversion_template(template)
@@ -456,7 +444,7 @@ def test_gemspy_reads_the_external_columns_of_the_group(
     template = _template(
         [
             _parameter(series, True, True, id="several"),
-            _parameter({**series, "column": 1}, True, True, id="single"),
+            _parameter({**series, "column": 1}, True, id="single"),
         ],
         scenario_group="g",
     )
@@ -490,23 +478,18 @@ def test_overwrite_keeps_external_data(local_study_w_areas: Study):
 
 
 def test_max_of_external_series(local_study_w_areas: Study, folder: Path):
-    # A maximum is a scalar, whatever the shape of the file: no group
+    # A maximum is a scalar, whatever the shape of the file
     data = np.random.default_rng(0).random((8760, 3))
     _write_csv_series(folder / "series.csv", data)
     value = {**_external("series.csv"), "operation": {"type": "max"}}
-    template = _template(
-        [_parameter(value), _parameter(value, True, True, id="q")], scenario_group="g"
-    )
+    template = _template([_parameter(value)])
 
     fragment = _converter(local_study_w_areas, folder).apply_conversion_template(
         template
     )
 
     for component in fragment.components:
-        assert component.scenario_group is None
-        assert [p.value for p in component.parameters] == pytest.approx(
-            [data.max()] * 2
-        )
+        assert component.parameters[0].value == pytest.approx(data.max())
 
 
 def test_single_value_series_is_a_scalar(local_study_w_areas: Study, folder: Path):
@@ -597,28 +580,6 @@ def test_divide_by_cell(local_study_w_areas: Study, folder: Path):
     for area, cost in zip(AREAS, [10, 20]):
         written = _written(converter, f"p_{area}_external")
         assert written[0].to_numpy() == pytest.approx(np.arange(8760.0) / cost)
-
-
-def test_operand_not_kept_between_components(local_study_w_areas: Study, folder: Path):
-    # cost is a scalar in the first component and a series in the second, which
-    # must not use the first one's
-    (folder / "table.csv").write_text(TABLE)
-    _write_csv_series(folder / "series.csv", np.arange(8760.0))
-    series = _external("series.csv")
-    [first] = _template(
-        [_parameter(_external("table.csv", "${area}", "cost"), id="cost")]
-    ).components
-    template = _template(
-        [
-            _parameter(series, True, id="cost"),
-            _parameter({**series, "operation": {"divide-by": "cost"}}, True),
-        ]
-    )
-    first.id = "${area}_first"
-    template.components.insert(0, first)
-
-    with pytest.raises(ValueError, match="Missing value for key 'cost'"):
-        _converter(local_study_w_areas, folder).apply_conversion_template(template)
 
 
 def test_external_file_read_once(

@@ -14,7 +14,16 @@ import json
 import re
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, Mapping, Optional, Sequence, TextIO, Union
+from typing import (
+    Annotated,
+    Any,
+    Mapping,
+    NoReturn,
+    Optional,
+    Sequence,
+    TextIO,
+    Union,
+)
 
 import pandas as pd
 from gems_craft.model.parsing import LibrarySchema, parse_yaml_library
@@ -23,8 +32,12 @@ from yaml import safe_load
 
 from antares_gems_converter.input_converter.src.config import (
     AREA_DATA_TYPES,
+    COLUMN_REQUIRED_FIELDS,
     ENTRY_FILTER_KEYS,
     MATRIX_TYPES_TO_GET_METHOD,
+    OTHER_SERIES_FIELDS,
+    SCENARIO_SERIES_FIELDS,
+    TIMESERIES_NAME_TO_METHOD,
     is_series_key,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
@@ -109,6 +122,32 @@ class ObjectProperties(ModifiedBaseModel):
     # <constraint id>_<index from 0>
     storage_constraint: Optional[str] = None
     field: Optional[str] = None
+
+    @property
+    def label(self) -> str:
+        """The data read, for messages."""
+        return self.type if self.field is None else f"{self.type} field '{self.field}'"
+
+    @property
+    def is_series(self) -> bool:
+        """Whether the data read is a series (or a matrix), not a scalar."""
+        return (
+            self.type in MATRIX_TYPES_TO_GET_METHOD
+            or self.field in TIMESERIES_NAME_TO_METHOD
+            or self.field in OTHER_SERIES_FIELDS
+        )
+
+    @property
+    def has_scenario_series(self) -> bool:
+        """Whether the data read has one series per scenario."""
+        return (
+            self.type in MATRIX_TYPES_TO_GET_METHOD and self.type != "misc_gen"
+        ) or self.field in SCENARIO_SERIES_FIELDS
+
+    @property
+    def needs_column(self) -> bool:
+        """Whether the data read is a matrix of distinct quantities."""
+        return self.type == "misc_gen" or self.field in COLUMN_REQUIRED_FIELDS
 
 
 class ObjectOrColumn(ObjectProperties):
@@ -278,11 +317,31 @@ class ConversionValue(ModifiedBaseModel):
             raise ValueError(
                 "column and type: max do not apply to an external-data cell"
             )
+        source = self.object_properties
+        if source is not None and source.needs_column and self.column is None:
+            raise ValueError(
+                f"{source.label}: its columns are distinct quantities, set column"
+            )
         return self
 
     @property
     def is_table_cell(self) -> bool:
         return self.external_data is not None and self.external_data.cell is not None
+
+    @property
+    def single_value(self) -> Optional[str]:
+        """What makes the value a single value, for messages, or None for a
+        series: a constant, a maximum, an external-data cell, a scalar field."""
+        if self.constant is not None:
+            return "a constant"
+        if self.operation is not None and self.operation.type == "max":
+            return "the maximum of a series"
+        if self.is_table_cell:
+            return "an external-data cell"
+        source = self.object_properties
+        if source is not None and not source.is_series:
+            return source.label
+        return None
 
 
 class PropertyConversionValue(ConversionValue):
@@ -304,14 +363,41 @@ class ParameterConversionConfig(ModifiedBaseModel):
 
     @model_validator(mode="after")
     def _check_dependencies(self) -> "ParameterConversionConfig":
-        if self.value.is_table_cell and (
-            self.time_dependent or self.scenario_dependent
+        """The declared dependencies match the shape of the value read. An
+        external series is checked when read: its shape is unknown here."""
+        value = self.value
+        single_value = value.single_value
+        if single_value is not None:
+            if self.time_dependent or self.scenario_dependent:
+                self._reject(
+                    f"{single_value} is a single value",
+                    "neither time- nor scenario-dependent",
+                )
+            return self
+        if value.column is not None and self.scenario_dependent:
+            self._reject(
+                f"column {value.column} is a single series", "scenario-independent"
+            )
+        source = value.object_properties
+        if source is None:
+            return self
+        if not self.time_dependent:
+            self._reject(f"{source.label} is a series", "time-dependent")
+        if (
+            value.column is None
+            and source.has_scenario_series
+            and not self.scenario_dependent
         ):
-            raise ValueError(
-                f"Parameter '{self.id}': an external-data cell is a single value, "
-                f"the parameter must be neither time- nor scenario-dependent"
+            self._reject(
+                f"{source.label} has one series per scenario",
+                "scenario-dependent, or read one column",
             )
         return self
+
+    def _reject(self, reason: str, expected: str) -> NoReturn:
+        raise ValueError(
+            f"Parameter '{self.id}': {reason}, the parameter must be {expected}"
+        )
 
 
 class PropertyConversionConfig(ModifiedBaseModel):
@@ -450,16 +536,8 @@ class ConversionTemplate(TemplateBody):
         self._check_placeholders(self._body_json(), self.all_parameters)
         self._check_term_placeholders()
         self._check_external_data_files()
-        # GemsPy maps MC year k to column k of the series of a component
-        # without scenario group, unlike the legacy scenario builder
         for component in self.components:
-            dependent = [p.id for p in component.parameters if p.scenario_dependent]
-            if dependent and component.scenario_group is None:
-                raise ValueError(
-                    f"Template '{self.name}', component '{component.id}': "
-                    f"scenario-dependent parameters {dependent} need a "
-                    f"scenario-group"
-                )
+            self._check_component(component)
         for item in self.legacy_objects_to_delete:
             if item.column is not None and item.type not in MATRIX_TYPES_TO_GET_METHOD:
                 raise ValueError(
@@ -467,6 +545,35 @@ class ConversionTemplate(TemplateBody):
                     f"set column only on {', '.join(MATRIX_TYPES_TO_GET_METHOD)}"
                 )
         return self
+
+    def _check_component(self, component: ComponentConversionConfig) -> None:
+        """A scenario-group exactly when a parameter is scenario-dependent, and
+        parameter operands that are scalars declared before."""
+        name = f"Template '{self.name}', component '{component.id}'"
+        # GemsPy maps MC year k to column k of the series of a component
+        # without scenario group, unlike the legacy scenario builder
+        dependent = [p.id for p in component.parameters if p.scenario_dependent]
+        if dependent and component.scenario_group is None:
+            raise ValueError(
+                f"{name}: scenario-dependent parameters {dependent} need a "
+                f"scenario-group"
+            )
+        if not dependent and component.scenario_group is not None:
+            raise ValueError(
+                f"{name}: scenario-group without scenario-dependent parameter"
+            )
+        scalars: set[str] = set()
+        for parameter in component.parameters:
+            operation = parameter.value.operation
+            for operand in operation.operands if operation is not None else []:
+                if isinstance(operand, str) and operand not in scalars:
+                    raise ValueError(
+                        f"{name}, parameter '{parameter.id}': operand '{operand}' "
+                        f"must be a parameter declared before it, neither time- "
+                        f"nor scenario-dependent"
+                    )
+            if not (parameter.time_dependent or parameter.scenario_dependent):
+                scalars.add(parameter.id)
 
     def _check_term_parameters(self) -> None:
         """Only a binding_constraint parameter has terms, not empty, which

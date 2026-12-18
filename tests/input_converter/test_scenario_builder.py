@@ -151,14 +151,16 @@ def test_legacy_sb_sources(model: str, obj: StudyObject, source: Optional[dict])
 
 
 def test_legacy_sb_sources_several_objects():
-    value = {"object-properties": {"type": "thermal", "area": "fr", "cluster": "gaz"}}
-    other = {"object-properties": {"type": "thermal", "area": "fr", "cluster": "coal"}}
+    series = {"type": "thermal", "area": "fr", "field": "thermal_series"}
+    value = {"object-properties": {**series, "cluster": "gaz"}}
+    other = {"object-properties": {**series, "cluster": "coal"}}
+    dependent = {"time-dependent": True, "scenario-dependent": True}
     component = ComponentConversionConfig.model_validate(
         {
             "id": "c",
             "parameters": [
-                {"id": "p", "scenario-dependent": True, "value": value},
-                {"id": "q", "scenario-dependent": True, "value": other},
+                {"id": "p", **dependent, "value": value},
+                {"id": "q", **dependent, "value": other},
             ],
         }
     )
