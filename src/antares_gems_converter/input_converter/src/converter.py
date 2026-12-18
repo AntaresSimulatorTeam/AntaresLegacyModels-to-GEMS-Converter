@@ -57,6 +57,7 @@ from antares_gems_converter.input_converter.src.templates import (
     DEFAULT_TEMPLATE_FOLDER,
     available_templates,
     check_include_matches_study,
+    check_storage_constraints_converted,
     discover_templates,
     select_templates,
     study_objects,
@@ -608,13 +609,16 @@ class AntaresStudyConverter:
 
     def check_templates(self) -> dict[str, ConversionTemplate]:
         """Check the selected templates against the libraries and the study, and
-        return them: an entry of `include` that matches nothing fails before
-        anything is converted."""
+        return them: an entry of `include` that matches nothing, or a storage
+        converted without its constraints, fails before anything is converted."""
         check_converted_models_are_in_libs(self.selected_templates, self.lib_paths)
         for conversion_template in self.selected_templates.values():
             check_include_matches_study(
                 conversion_template, self.study, self.areas, self.logger
             )
+        check_storage_constraints_converted(
+            self.selected_templates.values(), self.study, self.areas
+        )
         return self.selected_templates
 
     def system_and_scenario_groups(

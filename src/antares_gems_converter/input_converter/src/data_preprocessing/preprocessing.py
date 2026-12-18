@@ -10,6 +10,7 @@ from antares.craft.model.binding_constraint import (
     ConstraintTerm,
 )
 from antares.craft.model.link import Link
+from antares.craft.model.st_storage import AdditionalConstraintVariable
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.config import (
@@ -34,6 +35,13 @@ from antares_gems_converter.input_converter.src.utils import (
 
 SERIES_FOLDER = "data-series"
 HOURS_PER_YEAR = 8760
+HOURS_PER_WEEK = 168
+STORAGE_CONSTRAINT_FIELDS = (
+    "hourly_bound",
+    "is_hour_constrained",
+    "injection_weight",
+    "withdrawal_weight",
+)
 EXTERNAL_DATA_SEPARATORS = {".csv": ",", ".tsv": "\t"}
 # The right-hand sides of a binding constraint: {field: {operator: the matrix
 # getter}}; rhs is ambiguous for both, rhs_less and rhs_greater give its bounds
@@ -299,6 +307,61 @@ class ModelConversionPreprocessor:
         term: ConstraintTerm = terms[obj.object_properties.field]
         return term.weight
 
+    def calculate_storage_constraint_data_values(
+        self, obj: ConversionValue
+    ) -> Union[float, pd.DataFrame]:
+        """A field of an additional constraint of a short-term storage, the
+        weighted sum of its injection and withdrawal over the hours of an
+        occurrence against the sum of the hourly bounds:
+        - hourly_bound: the right-hand side series;
+        - injection_weight, withdrawal_weight: given by the constraint variable;
+        - is_hour_constrained: 1 for the hours of an occurrence, else 0. Only
+          this field reads an occurrence, <constraint id>_<index from 0>.
+        """
+        source = obj.object_properties
+        if not source or not (
+            source.area and source.cluster and source.storage_constraint
+        ):
+            raise ValueError(
+                f"Object properties, its area, cluster and storage_constraint from "
+                f"{obj} must not be None"
+            )
+        if source.field not in STORAGE_CONSTRAINT_FIELDS:
+            raise ValueError(
+                f"Unknown field '{source.field}' of a st_storage_constraint, "
+                f"expected one of {STORAGE_CONSTRAINT_FIELDS}"
+            )
+        storage = self.study.get_areas()[source.area].get_st_storages()[source.cluster]
+        constraints = storage.get_constraints()
+        if source.field == "is_hour_constrained":
+            constraint_id, _, index = source.storage_constraint.rpartition("_")
+            occurrence = constraints[constraint_id].occurrences[int(index)]
+            return self._weekly_mask(occurrence.hours)
+        constraint = constraints[source.storage_constraint]
+        if source.field == "hourly_bound":
+            # The matrix may cover a leap year
+            matrix = storage.get_constraint_term(constraint.id)
+            return matrix.iloc[:HOURS_PER_YEAR]
+        injection = source.field == "injection_weight"
+        if constraint.variable == AdditionalConstraintVariable.INJECTION:
+            return 1.0 if injection else 0.0
+        if constraint.variable == AdditionalConstraintVariable.WITHDRAWAL:
+            return 0.0 if injection else 1.0
+        # netting: the variation of the level without inflows
+        if injection:
+            return storage.properties.efficiency
+        efficiency_withdrawal = storage.properties.efficiency_withdrawal
+        return -(1.0 if efficiency_withdrawal is None else efficiency_withdrawal)
+
+    def _weekly_mask(self, hours: list[int]) -> pd.DataFrame:
+        """1 for the `hours` (1 to 168) of each week of the year, else 0. The
+        rows are the hours of the year, and the weeks start on the first
+        simulated day of the study."""
+        parameters = self.study.get_settings().general_parameters
+        first_hour = (parameters.simulation_start - 1) * 24
+        hour_of_week = (np.arange(HOURS_PER_YEAR) - first_hour) % HOURS_PER_WEEK + 1
+        return pd.DataFrame(np.isin(hour_of_week, hours).astype(int))
+
     def calculate_area_data_values(self, obj: ConversionValue) -> float:
         if (
             not obj.object_properties
@@ -374,6 +437,8 @@ class ModelConversionPreprocessor:
             return self.calculate_matrix_data_values(obj, type_resource)
         elif type_resource == "binding_constraint":
             return self.calculate_binding_constraint_data_values(obj)
+        elif type_resource == "st_storage_constraint":
+            return self.calculate_storage_constraint_data_values(obj)
         elif type_resource == "link":
             return self.calculate_link_data_values(obj)
         elif type_resource in ["st_storage", "thermal", "renewable"]:

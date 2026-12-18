@@ -15,6 +15,7 @@ from typing import Optional
 
 import pytest
 from antares.craft.model.binding_constraint import BindingConstraintProperties
+from antares.craft.model.st_storage import Occurrence, STStorageAdditionalConstraint
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.parsing import (
@@ -39,6 +40,9 @@ def test_read_legacy_sb_entries(fr_wind: Study):
     fr_wind.create_binding_constraint(
         name="bc", properties=BindingConstraintProperties(group="g")
     )
+    fr_wind.get_areas()["fr"].get_st_storages()["storage_1"].create_constraints(
+        [STStorageAdditionalConstraint(name="c", occurrences=[Occurrence([1])])]
+    )
     sb = fr_wind.get_scenario_builder()
     sb.wind.get_area("fr").set_new_scenario([2])
     sb.thermal.get_cluster("fr", "gaz").set_new_scenario([3])
@@ -46,6 +50,7 @@ def test_read_legacy_sb_entries(fr_wind: Study):
     sb.link.get_link("at / fr").set_new_scenario([5])
     sb.storage_inflows.get_storage("fr", "storage_1").set_new_scenario([6])
     sb.binding_constraint.get_group("g").set_new_scenario([7])
+    sb.storage_constraints.get_constraint("fr", "storage_1", "c").set_new_scenario([8])
 
     wind = ObjectProperties(type="wind", area="fr")
     assert read_legacy_sb_entries(sb, wind, fr_wind) == [2]
@@ -57,6 +62,14 @@ def test_read_legacy_sb_entries(fr_wind: Study):
         type="st_storage", area="fr", cluster="storage_1", field="storage_inflows"
     )
     assert read_legacy_sb_entries(sb, storage, fr_wind) == [6]
+    constraint = ObjectProperties(
+        type="st_storage_constraint",
+        area="fr",
+        cluster="storage_1",
+        storage_constraint="c",
+        field="hourly_bound",
+    )
+    assert read_legacy_sb_entries(sb, constraint, fr_wind) == [8]
     assert read_legacy_sb_entries(
         sb, ObjectProperties(type="link", link="at / fr"), fr_wind
     ) == [5]
@@ -106,6 +119,22 @@ def test_year_ts():
             "st_storage",
             StudyObject(ObjectKind.ST_STORAGE, "fr", "s"),
             {"type": "st_storage", "area": "fr", "cluster": "s"},
+        ),
+        (
+            "st_storage_constraint_less",
+            StudyObject(
+                ObjectKind.ST_STORAGE_CONSTRAINT,
+                "fr",
+                "s",
+                storage_constraint="c_0",
+                storage_constraint_id="c",
+            ),
+            {
+                "type": "st_storage_constraint",
+                "area": "fr",
+                "cluster": "s",
+                "storage_constraint": "c",
+            },
         ),
         # No object with a legacy SB entry
         ("misc_gen_biomass", FR, None),

@@ -20,7 +20,11 @@ from antares.craft.model.renewable import (
     RenewableCluster,
     RenewableClusterProperties,
 )
-from antares.craft.model.st_storage import STStorage, STStorageProperties
+from antares.craft.model.st_storage import (
+    STStorage,
+    STStorageAdditionalConstraint,
+    STStorageProperties,
+)
 from antares.craft.model.thermal import ThermalCluster, ThermalClusterProperties
 
 TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD = {
@@ -75,11 +79,12 @@ MATRIX_TYPES_TO_GET_METHOD = {
 
 # The object-properties types with a legacy SB entry, mapped to their legacy SB
 # attribute: by cluster (thermal, renewable, st_storage), by link, by group of
-# binding constraints, else by area
+# binding constraints, by constraint of a short-term storage, else by area
 LEGACY_SB_ATTRS: dict[str, str] = {
     "thermal": "thermal",
     "renewable": "renewable",
     "st_storage": "storage_inflows",
+    "st_storage_constraint": "storage_constraints",
     "load": "load",
     "solar": "solar",
     "wind": "wind",
@@ -88,8 +93,11 @@ LEGACY_SB_ATTRS: dict[str, str] = {
     "binding_constraint": "binding_constraint",
 }
 # The types whose legacy SB entry only covers one field: short-term storage has
-# one for its inflows only (Antares 9.3+)
-LEGACY_SB_FIELDS: dict[str, str] = {"st_storage": "storage_inflows"}
+# one for its inflows only, its constraints for their bound only (Antares 9.3+)
+LEGACY_SB_FIELDS: dict[str, str] = {
+    "st_storage": "storage_inflows",
+    "st_storage_constraint": "hourly_bound",
+}
 TIMESERIES_NAME_TO_METHOD = {
     "capacity_direct": "get_capacity_direct",
     "capacity_indirect": "get_capacity_indirect",
@@ -167,6 +175,7 @@ ENTRY_FILTER_KEYS: dict[str, set[str]] = {
     "st_storage": _filter_keys(STStorageProperties, STStorage),
     "hydro": _filter_keys(HydroProperties, Hydro),
     "binding_constraint": _filter_keys(BindingConstraintProperties),
+    "st_storage_constraint": _filter_keys(STStorageAdditionalConstraint),
     **{matrix_type: {"value"} for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
 
