@@ -62,10 +62,13 @@ First version, from an external library also named `antares_legacy_models`.
       `taux_ecretement_<i>` removed), exact for shares between 0 and 1.
 - The parameters `startup_cost`, `fixed_cost`, `d_min_up` and `d_min_down` of `thermal_fast`
   are kept for the interface, though unused.
-- `d_min_up`, `d_min_down` (`thermal_milp`, `thermal_fast`) and the `alpha_<cluster>` of the
-  `bc_nuc_*` models are declared `time-dependent: false` and `scenario-dependent: false`
-  (the external library left the defaults, time and scenario dependent). GemsPy rejects a
-  time-dependent bound of a time sum (`d_min_up`, `d_min_down`), and with a time-dependent
-  `alpha` it built each `bc_daily_<d>` once per time step (`alpha` is outside the time index
-  of `(sum_connections(...))[h]`). Systems give these parameters as constants, so they are
-  not affected.
+- Every parameter declares `time-dependent` and `scenario-dependent`. The following are
+  declared `false` for both (the external library left the defaults, time and scenario
+  dependent); systems give them as constants, so they are not affected:
+    - `d_min_up`, `d_min_down` (`thermal_milp`, `thermal_fast`) and the `alpha_<cluster>` of
+      the `bc_nuc_*` models. GemsPy rejects a time-dependent bound of a time sum (`d_min_up`,
+      `d_min_down`), and with a time-dependent `alpha` it built each `bc_daily_<d>` once per
+      time step (`alpha` is outside the time index of `(sum_connections(...))[h]`).
+    - `p_min_unit`, `p_max_unit`, `startup_cost`, `fixed_cost`, `unit_count` and `spinning`
+      (`thermal_milp`, `thermal_fast`), like their counterparts in
+      `antares_legacy_models.thermal`.

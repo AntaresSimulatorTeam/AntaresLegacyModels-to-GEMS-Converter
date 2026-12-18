@@ -42,10 +42,20 @@ library:
           scenario-dependent: true
           time-dependent: true
         - id: p_min_unit
+          scenario-dependent: false
+          time-dependent: false
         - id: p_max_unit
+          scenario-dependent: false
+          time-dependent: false
         - id: generation_cost
+          scenario-dependent: true
+          time-dependent: true
         - id: startup_cost
+          scenario-dependent: false
+          time-dependent: false
         - id: fixed_cost
+          scenario-dependent: false
+          time-dependent: false
         - id: d_min_up # Bound of a time sum, so must not depend on time
           time-dependent: false
           scenario-dependent: false
@@ -53,7 +63,11 @@ library:
           time-dependent: false
           scenario-dependent: false
         - id: unit_count
+          scenario-dependent: false
+          time-dependent: false
         - id: spinning # in percentage
+          scenario-dependent: false
+          time-dependent: false
       variables:
         - id: generation_power
           lower-bound: min(max(p_max_cluster * (1 - spinning / 100), p_min_unit * ceil(p_max_cluster / p_max_unit)), minimum_generation_modulation * unit_count * p_max_unit)
@@ -161,10 +175,20 @@ library:
           scenario-dependent: true
           time-dependent: true
         - id: p_min_unit
+          scenario-dependent: false
+          time-dependent: false
         - id: p_max_unit
+          scenario-dependent: false
+          time-dependent: false
         - id: generation_cost
+          scenario-dependent: true
+          time-dependent: true
         - id: startup_cost
+          scenario-dependent: false
+          time-dependent: false
         - id: fixed_cost
+          scenario-dependent: false
+          time-dependent: false
         - id: d_min_up # Bound of a time sum, so must not depend on time
           time-dependent: false
           scenario-dependent: false
@@ -172,7 +196,11 @@ library:
           time-dependent: false
           scenario-dependent: false
         - id: unit_count
+          scenario-dependent: false
+          time-dependent: false
         - id: spinning # in percentage
+          scenario-dependent: false
+          time-dependent: false
       variables:
         - id: generation_power
           lower-bound: min(max(p_max_cluster * (1 - spinning / 100), p_min_unit * ceil(p_max_cluster / p_max_unit)), minimum_generation_modulation * unit_count * p_max_unit)
