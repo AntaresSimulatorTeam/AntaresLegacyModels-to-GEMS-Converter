@@ -4,6 +4,7 @@ This table maps converter versions to the tool versions they are compatible with
 
 | Converter | Antares-Simulator | antares-craft | GemsPy | Notes |
 |-----------|-------------------|---------------|--------|-------|
+| 0.5.2     | 10.2.0            | 0.17.1        | 0.3.0  | GemsPy 0.3.0; Antares Legacy Models Library 2.4.0: dedicated `spillage_bound` / `unsupplied_energy_bound` fields on the `flow` port for the hybrid area-connection (hybrid results change, see library changelog), `name` on `renewable`, `group` renamed to `technology` on `short_term_storage`; disabled thermal and short-term storage clusters skipped; catalog fixes (STS_LEVEL summed over clusters, MARG_COST averaged over time); view configs for GEMS-ViewsBuilder 0.1.x with a new renewable cluster view; template `exclude` made local |
 | 0.5.1     | 10.2.0            | 0.17.1        | 0.2.0  | Bug fixes: !!python tags removed from system.yml; template parameter/property id validation against library models; STS CASHFLOW catalog aggregation; CLI hybrid mode and shared preprocessor state fixes; converter refactored into focused modules |
 | 0.5.0     | 10.2.0            | 0.17.1        | 0.2.0  | Antares-Simulator 10.2.0: `optim-config.yml` generated next to `system.yml`; in HYBRID mode, the GEMS components replacing load, wind, solar, misc gen, hydro and ror end with `_gems` (Antares rejects ids of legacy objects still in the study, e.g. `fr_load`); HYBRID conversion fails when a converted legacy object is referenced by a binding constraint; `antares_runner` requires Antares >= 10.2 and its hybrid runner writes only the simulation tables (no mc-ind / mc-all results) |
 | 0.4.0     | 10.1.1            | 0.17.1        | 0.2.0  | GemsPy 0.2.0; antares-craft 0.17.1 (feature: new `create_multiple_binding_constraints` method; 0.16.0 added `get_mc_ind_binding_constraints`/`get_mc_all_binding_constraints` result readers) — additive only, no breaking changes |
@@ -28,6 +29,8 @@ This table maps converter versions to the tool versions they are compatible with
   - **Minor** — Bug fix or improvement to an existing model
   - **Patch** — Non-functional change (rename variable/parameter, internal refactor)
 
+- **Antares Legacy Investment Candidates Library** — version tracked in `src/antares_gems_converter/libs/antares_legacy_investment_candidates/antares_legacy_investment_candidates.yml` (`library.version`). Independent versioning, same rules as above (Major for a new model); see its `CHANGELOG-antares_legacy_investment_candidates_library.md`.
+
 - **Antares-Simulator** — tracked version in `dependencies.json` (`antares_simulator_version`). The version downloaded by CI and used for all tests.
 
 - **antares-craft** — pinned version in `pyproject.toml`. The library used to read Antares studies.
@@ -42,8 +45,8 @@ Runtime and development Python packages are pinned to exact versions in `pyproje
 
 | Package | Pinned version |
 |---------|----------------|
-| antares-craft | 0.17.1 |
-| antares-study-version | 1.0.20 |
+| antares-craft | 0.21.0 |
+| antares-study-version | 1.0.21 |
 | antares-timeseries-generation | 0.1.9 |
 | gemspy | 0.3.0 |
 | gems-views-builder | 0.1.1 |
@@ -67,9 +70,10 @@ Runtime and development Python packages are pinned to exact versions in `pyproje
 
 | Component | Current Version | Version File |
 |-----------|----------------|--------------|
-| Converter | 0.5.1 | `pyproject.toml` |
-| Antares Legacy Models Library | 2.4.0 | `src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml` |
+| Converter | 0.5.2 | `pyproject.toml` |
+| Antares Legacy Investment Candidates Library | 1.0.0 | `src/antares_gems_converter/libs/antares_legacy_investment_candidates/antares_legacy_investment_candidates.yml` |
+| Antares Legacy Models Library | 3.0.0 | `src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml` |
 | Extended Models Library | 1.0.0 | `src/antares_gems_converter/libs/extended_models/extended_models.yml` |
-| Antares-Simulator | 10.2.0 | `dependencies.json` |
-| antares-craft | 0.17.1 | `pyproject.toml` |
+| Antares-Simulator | 10.2.1 | `dependencies.json` |
+| antares-craft | 0.21.0 | `pyproject.toml` |
 | GemsPy | 0.3.0 | `pyproject.toml` |

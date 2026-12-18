@@ -12,7 +12,7 @@
 library:
   id: antares_legacy_models
   description: Antares historic model library
-  version: "2.4.0"
+  version: "3.0.0"
   taxonomy: antares_legacy_taxonomy
 
   port-types:
@@ -27,6 +27,12 @@ library:
         injection-to-balance: flow
         spillage-bound: spillage_bound
         unsupplied-energy-bound: unsupplied_energy_bound
+        price: price
+    - id: storage
+      description: A port that gives the power of a storage to its constraints.
+      fields:
+        - id: injection_power
+        - id: withdrawal_power
 
   models:
     - id: area
@@ -367,6 +373,99 @@ library:
         - id: profit
           expression: (sum_connections(balance_port.price) - generation_cost)* max(generation_power - cluster_min_gen_modulation * num_units * max_power_per_unit, 0)
 
+    - id: thermal_must_run
+      taxonomy-category: must_run_generation
+      parameters:
+        - id: cluster_min_gen_modulation
+          scenario-dependent: true
+          time-dependent: true
+        - id: available_power # Timeseries that takes outages into account, before spinning. Generation is max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)), as legacy Antares does with spinning then min stable power.
+          scenario-dependent: true
+          time-dependent: true
+        - id: min_power_per_unit # Assumed <= max_power_per_unit*(1-spinning/100): otherwise legacy Antares uses max_power_per_unit*(1-spinning/100) in its place.
+        - id: max_power_per_unit
+        - id: generation_cost
+        - id: market_bid_cost
+        - id: startup_cost
+        - id: fixed_cost
+        - id: min_up_duration
+          time-dependent: false
+          scenario-dependent: false
+        - id: min_down_duration
+          time-dependent: false
+          scenario-dependent: false
+        - id: num_units
+        - id: spinning # in percentage
+        - id: co2_emissions_rate
+        - id: nh3_emissions_rate
+        - id: so2_emissions_rate
+        - id: nox_emissions_rate
+        - id: pm2_5_emissions_rate
+        - id: pm5_emissions_rate
+        - id: pm10_emissions_rate
+        - id: nmvoc_emissions_rate
+        - id: op1_emissions_rate
+        - id: op2_emissions_rate
+        - id: op3_emissions_rate
+        - id: op4_emissions_rate
+        - id: op5_emissions_rate
+      ports:
+        - id: balance_port
+          type: flow
+      port-field-definitions:
+        - port: balance_port
+          field: flow
+          definition: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - port: balance_port
+          field: spillage_bound
+          definition: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - port: balance_port
+          field: unsupplied_energy_bound
+          definition: 0
+      properties:
+        - id: carrier
+        - id: technology
+        - id: name
+      extra-outputs:
+        - id: generation_power
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: minus_generation
+          expression: -max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: prop_cost
+          expression: generation_cost * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: actual_num_units_on
+          expression: ceil(available_power / max_power_per_unit)
+        - id: non_prop_cost # At t=0, [t-1] is the last hour of the same week, while legacy Antares uses the previous hour of the year: only the reported startup cost differs.
+          expression: startup_cost * max(0, ceil(available_power / max_power_per_unit) - (ceil(available_power / max_power_per_unit))[t-1]) + fixed_cost * ceil(available_power / max_power_per_unit)
+        - id: profit
+          expression: (sum_connections(balance_port.price) - generation_cost) * max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit))
+        - id: co2_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * co2_emissions_rate
+        - id: nh3_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * nh3_emissions_rate
+        - id: so2_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * so2_emissions_rate
+        - id: nox_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * nox_emissions_rate
+        - id: pm2_5_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * pm2_5_emissions_rate
+        - id: pm5_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * pm5_emissions_rate
+        - id: pm10_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * pm10_emissions_rate
+        - id: nmvoc_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * nmvoc_emissions_rate
+        - id: op1_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op1_emissions_rate
+        - id: op2_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op2_emissions_rate
+        - id: op3_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op3_emissions_rate
+        - id: op4_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op4_emissions_rate
+        - id: op5_emissions
+          expression: max(available_power*(1-spinning/100), min_power_per_unit * ceil(available_power / max_power_per_unit)) * op5_emissions_rate
+
     - id: short_term_storage
       taxonomy-category: short_term_storage
       parameters:
@@ -430,6 +529,9 @@ library:
         - id: overflow_cost
           time-dependent: false
           scenario-dependent: false
+        - id: is_initial_level_optimized
+          time-dependent: false
+          scenario-dependent: false
       variables:
         - id: injection_power
           lower-bound: 0
@@ -456,6 +558,8 @@ library:
       ports:
         - id: balance_port
           type: flow
+        - id: storage_port # To the additional constraints of the storage
+          type: storage
       port-field-definitions:
         - port: balance_port
           field: flow
@@ -466,9 +570,15 @@ library:
         - port: balance_port
           field: unsupplied_energy_bound
           definition: 0
+        - port: storage_port
+          field: injection_power
+          definition: injection_power
+        - port: storage_port
+          field: withdrawal_power
+          definition: withdrawal_power
       constraints:
         - id: initial_level_constraint
-          expression: level[167] = initial_level * reservoir_capacity # 167 = last timestep of the week (168h - 1); enforces end-of-week level target
+          expression: level[167] * (1 - is_initial_level_optimized) = initial_level * reservoir_capacity * (1 - is_initial_level_optimized) # 167 = last timestep of the week (168h - 1); enforces end-of-week level target; becomes 0 = 0 when is_initial_level_optimized = 1
         - id: level_equation
           expression: level = level[t-1] + injection_efficiency * injection_power - withdrawal_efficiency * withdrawal_power + inflows - overflow
         - id: up_injection_variation
@@ -489,7 +599,73 @@ library:
         - id: carrier
         - id: technology
         - id: name
-    
+
+    - id: short_term_storage_constraint_less # One occurrence of an additional constraint of a short-term storage (Antares 9.2+)
+      parameters:
+        - id: is_hour_constrained # 1 for the hours of the occurrence, else 0
+          time-dependent: true
+          scenario-dependent: false
+        - id: hourly_bound # The bound is its sum over the hours of the occurrence
+          time-dependent: true
+          scenario-dependent: true
+        - id: injection_weight
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_weight
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: storage_port
+          type: storage
+      binding-constraints:
+        - id: cumulated_power
+          # A single sum, with the variables: Antares Simulator 10.2.1 counts one hour, not 168, in the sum of an expression that does not depend on time
+          expression: sum(is_hour_constrained * (injection_weight * sum_connections(storage_port.injection_power) + withdrawal_weight * sum_connections(storage_port.withdrawal_power) - hourly_bound)) <= 0
+
+    - id: short_term_storage_constraint_greater # One occurrence of an additional constraint of a short-term storage (Antares 9.2+)
+      parameters:
+        - id: is_hour_constrained # 1 for the hours of the occurrence, else 0
+          time-dependent: true
+          scenario-dependent: false
+        - id: hourly_bound # The bound is its sum over the hours of the occurrence
+          time-dependent: true
+          scenario-dependent: true
+        - id: injection_weight
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_weight
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: storage_port
+          type: storage
+      binding-constraints:
+        - id: cumulated_power
+          # A single sum, with the variables: Antares Simulator 10.2.1 counts one hour, not 168, in the sum of an expression that does not depend on time
+          expression: sum(is_hour_constrained * (injection_weight * sum_connections(storage_port.injection_power) + withdrawal_weight * sum_connections(storage_port.withdrawal_power) - hourly_bound)) >= 0
+
+    - id: short_term_storage_constraint_equal # One occurrence of an additional constraint of a short-term storage (Antares 9.2+)
+      parameters:
+        - id: is_hour_constrained # 1 for the hours of the occurrence, else 0
+          time-dependent: true
+          scenario-dependent: false
+        - id: hourly_bound # The bound is its sum over the hours of the occurrence
+          time-dependent: true
+          scenario-dependent: true
+        - id: injection_weight
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_weight
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: storage_port
+          type: storage
+      binding-constraints:
+        - id: cumulated_power
+          # A single sum, with the variables: Antares Simulator 10.2.1 counts one hour, not 168, in the sum of an expression that does not depend on time
+          expression: sum(is_hour_constrained * (injection_weight * sum_connections(storage_port.injection_power) + withdrawal_weight * sum_connections(storage_port.withdrawal_power) - hourly_bound)) = 0
+
     - id: long_term_storage
       taxonomy-category: long_term_storage
       parameters:

@@ -10,6 +10,23 @@
 #
 # This file is part of the Antares project.
 
+from dataclasses import fields
+
+from antares.craft.model.area import AreaProperties
+from antares.craft.model.binding_constraint import BindingConstraintProperties
+from antares.craft.model.hydro import Hydro, HydroProperties
+from antares.craft.model.link import Link, LinkProperties
+from antares.craft.model.renewable import (
+    RenewableCluster,
+    RenewableClusterProperties,
+)
+from antares.craft.model.st_storage import (
+    STStorage,
+    STStorageAdditionalConstraint,
+    STStorageProperties,
+)
+from antares.craft.model.thermal import ThermalCluster, ThermalClusterProperties
+
 TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD = {
     "thermal": "get_thermals",
     "renewable": "get_renewables",
@@ -36,6 +53,10 @@ MATRIX_TYPES_TO_SET_METHOD = {
     "wind": "set_wind",
     "misc_gen": "set_misc_gen",
 }
+# The blanked matrix types whose legacy SB entries hybrid mode clears, each
+# named as its legacy SB attribute. Misc gen has no entry, and antares-craft
+# clears the entries of the clusters and links it deletes.
+BLANKED_SB_TYPES: set[str] = {"load", "solar", "wind"}
 
 HYDRO_TYPE_TO_SET_METHOD = {
     "ror": "set_ror_series",
@@ -56,24 +77,26 @@ MATRIX_TYPES_TO_GET_METHOD = {
     "misc_gen": "get_misc_gen_matrix",
 }
 
-# Keyed by YAML template name (conversion_template.name) — used when reading the legacy SB
-# to assign scenario_group on converted components.
-MATRIX_TYPES_TO_SCENARIO_BUILDER_ATTR: dict[str, str] = {
+# The object-properties types with a legacy SB entry, mapped to their legacy SB
+# attribute: by cluster (thermal, renewable, st_storage), by link, by group of
+# binding constraints, by constraint of a short-term storage, else by area
+LEGACY_SB_ATTRS: dict[str, str] = {
+    "thermal": "thermal",
+    "renewable": "renewable",
+    "st_storage": "storage_inflows",
+    "st_storage_constraint": "storage_constraints",
     "load": "load",
     "solar": "solar",
     "wind": "wind",
-    "lt_storage": "hydro",
-    "ror": "hydro",
-}
-
-
-CLUSTER_TYPE_TO_SB_ATTR: dict[str, str] = {
-    "thermal": "thermal",
-    "renewable": "renewable",
-}
-
-LINK_TYPE_TO_SCENARIO_BUILDER_ATTR: dict[str, str] = {
+    "hydro": "hydro",
     "link": "link",
+    "binding_constraint": "binding_constraint",
+}
+# The types whose legacy SB entry only covers one field: short-term storage has
+# one for its inflows only, its constraints for their bound only (Antares 9.3+)
+LEGACY_SB_FIELDS: dict[str, str] = {
+    "st_storage": "storage_inflows",
+    "st_storage_constraint": "hourly_bound",
 }
 TIMESERIES_NAME_TO_METHOD = {
     "capacity_direct": "get_capacity_direct",
@@ -127,19 +150,40 @@ TEMPLATE_TO_TIMESERIES_FILE_TYPE = {
     "renewable_series": "RENEWABLE_SERIES",
 }
 
-MODEL_NAME_TO_FILE_NAME = {
-    "area": "area.yaml",
-    "battery": "battery.yaml",
-    "link": "link.yaml",
-    "load": "load.yaml",
-    "solar": "solar.yaml",
-    "short-term-storage": "st-storage.yaml",
-    "thermal": "thermal.yaml",
-    "renewable": "renewable.yaml",
-    "wind": "wind.yaml",
-    "misc_gen": "misc_gen.yaml",
-    "hydro": "hydro.yaml",
-    "ror": "ror.yaml",
+
+def _filter_keys(properties: type, data: type | None = None) -> set[str]:
+    """The antares-craft property names, and the series names of
+    TIMESERIES_NAME_TO_METHOD that the `data` class can read."""
+    keys = {field.name for field in fields(properties)}
+    if data is not None:
+        keys |= {
+            name
+            for name, method in TIMESERIES_NAME_TO_METHOD.items()
+            if hasattr(data, method)
+        }
+    return keys
+
+
+# The keys the `filter` of an include or exclude entry can set, by entry type:
+# the properties and series of an object, or "value" for an area matrix (the
+# series itself, or its `column`)
+ENTRY_FILTER_KEYS: dict[str, set[str]] = {
+    "area": _filter_keys(AreaProperties),
+    "link": _filter_keys(LinkProperties, Link),
+    "thermal": _filter_keys(ThermalClusterProperties, ThermalCluster),
+    "renewable": _filter_keys(RenewableClusterProperties, RenewableCluster),
+    "st_storage": _filter_keys(STStorageProperties, STStorage),
+    "hydro": _filter_keys(HydroProperties, Hydro),
+    "binding_constraint": _filter_keys(BindingConstraintProperties),
+    "st_storage_constraint": _filter_keys(STStorageAdditionalConstraint),
+    **{matrix_type: {"value"} for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
 }
 
-MATRIX_TYPES = ["load", "solar", "wind", "misc_gen", "ror"]
+
+# The data of an area an include or exclude entry can filter it on
+AREA_DATA_TYPES = ("hydro", *MATRIX_TYPES_TO_GET_METHOD)
+
+
+def is_series_key(key: str) -> bool:
+    """Whether the `filter` key `key` names a series, not a property."""
+    return key == "value" or key in TIMESERIES_NAME_TO_METHOD

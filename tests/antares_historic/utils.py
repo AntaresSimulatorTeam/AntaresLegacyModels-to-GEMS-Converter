@@ -2,7 +2,7 @@ import logging
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -36,9 +36,10 @@ def convert_study(
         "study_input": study_path,
         "logger": logger,
         "mode": ConversionMode.HYBRID.value,
-        "output_folder": converter_output_folder,
+        "output_path": converter_output_folder / study_name,
         "lib_paths": ANTARES_LEGACY_MODELS_PATH,
         "models_to_convert": model_list,
+        "overwrite": True,
     }
     converter = AntaresStudyConverter(**params)  # type: ignore
     converter.process_all()
@@ -213,7 +214,12 @@ def createSTSTestAntaresStudy(
     sts_properties: STStorageProperties,
     sts_timeseries: Optional[dict[str, pd.DataFrame]] = None,
     extra_sts_properties: Optional[dict[str, STStorageProperties]] = None,
+    sts_constraints: Sequence[tuple[STStorageAdditionalConstraint, pd.DataFrame]] = (),
+    overflow_spilled_cost_difference: float = -1,
+    simulation_start: int = 1,
 ) -> None:
+    """`sts_constraints`: the additional constraints of the storage, each with
+    its hourly right-hand side. `simulation_start`: first simulated day, from 1."""
     study = create_study_local(
         study_name=study_name,
         version=ANTARES_VERSION_CREATED_STUDIES,
@@ -229,16 +235,28 @@ def createSTSTestAntaresStudy(
     )
     area.hydro.update_properties(
         HydroPropertiesUpdate(
-            overflow_spilled_cost_difference=-1,
+            overflow_spilled_cost_difference=overflow_spilled_cost_difference,
         )
     )
     cluster3 = area.create_st_storage("sts", sts_properties)
     if sts_timeseries:
         for key, df in sts_timeseries.items():
             getattr(cluster3, STS_TIMESERIES_SETTER_MAP[key])(df)
+    for constraint, rhs in sts_constraints:
+        cluster3.create_constraints([constraint])
+        cluster3.set_constraint_term(constraint.id, rhs)
     for sts_name, properties in (extra_sts_properties or {}).items():
         area.create_st_storage(sts_name, properties)
     addHybridBehavior(parent_dir_path / study_name)
+    # Written last: addHybridBehavior replaces generaldata.ini
+    general_data = parent_dir_path / study_name / "settings" / "generaldata.ini"
+    text = general_data.read_text()
+    assert "simulation.start = 1\n" in text
+    general_data.write_text(
+        text.replace(
+            "simulation.start = 1\n", f"simulation.start = {simulation_start}\n"
+        )
+    )
 
 
 def createMiscGenTestAntaresStudy(
@@ -255,6 +273,25 @@ def createMiscGenTestAntaresStudy(
     load_timeserie = pd.read_csv(load_time_serie_file, header=None)
     area = _create_area_with_base_clusters(study, load_timeserie)
     area.set_misc_gen(misc_gen)
+    addHybridBehavior(parent_dir_path / study_name)
+
+
+def createRenewableTestAntaresStudy(
+    study_name: str,
+    parent_dir_path: Path,
+    load_time_serie_file: Path,
+    renewable_properties: RenewableClusterProperties,
+    renewable_series: pd.DataFrame,
+) -> None:
+    study = create_study_local(
+        study_name=study_name,
+        version=ANTARES_VERSION_CREATED_STUDIES,
+        parent_directory=parent_dir_path,
+    )
+    load_timeserie = pd.read_csv(load_time_serie_file, header=None)
+    area = _create_area_with_base_clusters(study, load_timeserie)
+    cluster = area.create_renewable_cluster("pv", renewable_properties)
+    cluster.set_series(renewable_series)
     addHybridBehavior(parent_dir_path / study_name)
 
 

@@ -106,7 +106,7 @@ def test_imports_of_area_with_converted_load(
     )
 
 
-@pytest.mark.parametrize("models", [["link"], ["link", "load", "misc_gen"]])
+@pytest.mark.parametrize("models", [["link"], ["link", "load", "misc_gen_*"]])
 def test_spillage_of_imports_with_converted_link(
     models: list[str], auto_generated_studies_path: Path, antares_exec_folder: Path
 ) -> None:
@@ -124,8 +124,8 @@ def test_spillage_of_imports_with_converted_link(
 @pytest.mark.parametrize(
     "models",
     [
-        ["short-term-storage"],
-        ["short-term-storage", "link", "load", "misc_gen", "thermal"],
+        ["st_storage"],
+        ["st_storage", "link", "load", "misc_gen_*", "thermal"],
     ],
 )
 def test_spillage_of_imports_charging_converted_storage(
@@ -164,7 +164,7 @@ def test_spillage_of_imports_pumped_by_converted_hydro(
             ),
             AreaTestSetup(name="area2", load=200, hydro_max_power=100),
         ],
-        ["hydro"],
+        ["lt_storage"],
         antares_exec_folder,
         LINK_CAPACITY,
         HYDRO_TEST_REL_ACCURACY,
@@ -178,6 +178,6 @@ def test_spillage_of_converted_generation(
     area_connection_test_procedure(
         auto_generated_studies_path,
         [AREA_WITH_SURPLUS],
-        ["misc_gen"],
+        ["misc_gen_*"],
         antares_exec_folder,
     )

@@ -1,0 +1,58 @@
+#
+# See AUTHORS.txt
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# This file is part of the Antares project.
+
+# Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
+
+template:
+  name: load
+  generator-version-compatibility: X.Y #TODO: find this information
+  model: antares_legacy_models.load
+  template-parameters:
+    - type: area
+      placeholders:
+        area: ${area}
+      description: "Area identifier for the load component"
+      exclude:
+        - type: load
+          filter: {value: null} # empty or all zeros
+
+  components:
+    - id: ${area}_load
+      scenario-group: load_${area}_group
+      parameters:
+        - id: load
+          time-dependent: true
+          scenario-dependent: true
+          value:
+            object-properties:
+              type: load
+              area: ${area}
+      properties:
+        - id: carrier
+          value:
+            constant: electricity
+
+  # For full modeler mode
+  connections:
+    - component1: ${area}_load
+      port1: balance_port
+      component2: ${area}_node
+      port2: balance_port
+
+  # For hybrid mode
+  area-connections:
+    - component: ${area}_load
+      port: balance_port
+      area: ${area}
+
+  legacy-objects-to-delete:
+    - type: load
+      area: ${area}

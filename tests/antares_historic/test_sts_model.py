@@ -7,6 +7,12 @@ import numpy as np
 import pandas as pd
 import pytest
 from antares.craft import STStorageProperties
+from antares.craft.model.st_storage import (
+    AdditionalConstraintOperator,
+    AdditionalConstraintVariable,
+    Occurrence,
+    STStorageAdditionalConstraint,
+)
 
 from tests.antares_historic.utils import (
     convert_study,
@@ -14,7 +20,7 @@ from tests.antares_historic.utils import (
     first_optim_relgap,
 )
 
-## TESTING PROCEDURE FOR GEMS MODEL REPRENSENTING ANTARES v9.3 "SHORT TERM STORAGE"  : CONSTANT DATA  ##
+## TESTING PROCEDURE FOR GEMS MODEL REPRENSENTING ANTARES v9.3 "SHORT TERM STORAGE"  ##
 
 LOAD_FILES_DIR = Path("tests/antares_historic/data")
 STS_TEST_REL_ACCURACY = 1e-6
@@ -40,11 +46,12 @@ BASE_STS_PROPERTIES = STStorageProperties(
 # General tests [OK:sts_list_general_test]
 
 # Testing Boolean/discrete parameters
-## initial_level_optim [TODO]
+## initial_level_optim [OK : test_initial_level_optim]
 ## enabled [OK : test_disabled_sts]
 ## penalize_variation_injection [OK : test_penalize_variation_injection]
 ## penalize_variation_withdrawal [OK : test_penalize_variation_withdrawal]
 ## allow_overflow [OK : test_allow_overflow]
+## overflow cost, from the hydro properties of the area [OK : test_overflow_cost]
 
 # Testing Float parameters
 ## injection_nominal_capacity [OK : test_injection_nominal_capacity]
@@ -66,6 +73,13 @@ BASE_STS_PROPERTIES = STStorageProperties(
 ## cost_variation_injection [OK : test_cost_variation_injection]
 ## cost_variation_withdrawal [OK : test_cost_variation_withdrawal]
 
+# Testing additional constraints [OK : test_additional_constraints, test_additional_constraint_shifted_weeks]
+
+
+def random_series(low: float, high: float) -> pd.DataFrame:
+    """A reproducible hourly series, uniform between `low` and `high`."""
+    return pd.DataFrame(np.random.default_rng(1000).uniform(low, high, (8760, 1)))
+
 
 def sts_test_procedure(
     study_name: str,
@@ -81,7 +95,7 @@ def sts_test_procedure(
         sts_properties,
     )
     original_study_path, converted_study_path = convert_study(
-        study_path, study_name, ["short-term-storage"]
+        study_path, study_name, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -106,7 +120,7 @@ def sts_test_procedure_float_param(
         sts_properties,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -332,7 +346,7 @@ def sts_test_procedure_timeseries_param(
         sts_timeseries=base_sts_timeseries,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -368,7 +382,7 @@ def test_p_max_injection(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(0.5 * np.ones((8760, 1)))
+    base_timeseries = random_series(0.2, 0.8)
     sts_test_procedure_timeseries_param(
         "pmax_injection",
         base_timeseries,
@@ -384,7 +398,7 @@ def test_p_max_withdrawal(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(0.5 * np.ones((8760, 1)))
+    base_timeseries = random_series(0.2, 0.8)
     sts_test_procedure_timeseries_param(
         "pmax_withdrawal",
         base_timeseries,
@@ -400,7 +414,7 @@ def test_lower_rule_curve(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(0.1 * np.ones((8760, 1)))
+    base_timeseries = random_series(0, 0.2)
     sts_test_procedure_timeseries_param(
         "lower_rule_curve",
         base_timeseries,
@@ -416,7 +430,7 @@ def test_upper_rule_curve(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(0.8 * np.ones((8760, 1)))
+    base_timeseries = random_series(0.6, 0.8)
     sts_test_procedure_timeseries_param(
         "upper_rule_curve",
         base_timeseries,
@@ -432,7 +446,7 @@ def test_storage_inflows(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(5.0 * np.ones((8760, 1)))
+    base_timeseries = random_series(1, 9)
     sts_test_procedure_timeseries_param(
         "storage_inflows",
         base_timeseries,
@@ -451,7 +465,7 @@ def test_cost_injection(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(5.0 * np.ones((8760, 1)))
+    base_timeseries = random_series(1, 9)
     sts_test_procedure_timeseries_param(
         "cost_injection",
         base_timeseries,
@@ -467,7 +481,7 @@ def test_cost_withdrawal(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(5.0 * np.ones((8760, 1)))
+    base_timeseries = random_series(1, 9)
     sts_test_procedure_timeseries_param(
         "cost_withdrawal",
         base_timeseries,
@@ -483,7 +497,7 @@ def test_cost_level(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(1.0 * np.ones((8760, 1)))
+    base_timeseries = random_series(0.5, 1.5)
     sts_test_procedure_timeseries_param(
         "cost_level",
         base_timeseries,
@@ -499,7 +513,7 @@ def test_cost_variation_injection(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(1.0 * np.ones((8760, 1)))
+    base_timeseries = random_series(0.5, 1.5)
     sts_test_procedure_timeseries_param(
         "cost_variation_injection",
         base_timeseries,
@@ -516,7 +530,7 @@ def test_cost_variation_withdrawal(
     auto_generated_studies_path: Path,
     antares_exec_folder: Path,
 ) -> None:
-    base_timeseries = pd.DataFrame(1.0 * np.ones((8760, 1)))
+    base_timeseries = random_series(0.5, 1.5)
     sts_test_procedure_timeseries_param(
         "cost_variation_withdrawal",
         base_timeseries,
@@ -546,7 +560,7 @@ def sts_test_procedure_bool_param(
         sts_timeseries=sts_timeseries,
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -591,6 +605,26 @@ def test_allow_overflow(
         auto_generated_studies_path,
         antares_exec_folder,
         sts_timeseries=sts_timeseries,
+    )
+
+
+@pytest.mark.parametrize("load_time_serie_file", LOAD_TIME_SERIE_FILES_STS)
+def test_initial_level_optim(
+    load_time_serie_file: str,
+    auto_generated_studies_path: Path,
+    antares_exec_folder: Path,
+) -> None:
+    # The optimized initial level is converted; fixing it to an empty level
+    # changes the optimum
+    sts_properties = replace(
+        BASE_STS_PROPERTIES, initial_level=0.0, initial_level_optim=True
+    )
+    sts_test_procedure_bool_param(
+        sts_properties,
+        "initial_level_optim",
+        load_time_serie_file,
+        auto_generated_studies_path,
+        antares_exec_folder,
     )
 
 
@@ -653,7 +687,7 @@ def test_disabled_sts(
         extra_sts_properties={"sts_disabled": disabled_sts_properties},
     )
     original_study_path, converted_study_path = convert_study(
-        auto_generated_studies_path, study_name_base, ["short-term-storage"]
+        auto_generated_studies_path, study_name_base, ["st_storage"]
     )
     rel_gap = first_optim_relgap(
         antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
@@ -678,3 +712,154 @@ def test_disabled_sts(
         STS_TEST_SOLVER,
     )
     assert rel_gap_enabled > 100 * STS_TEST_REL_ACCURACY
+
+
+def test_overflow_cost(
+    auto_generated_studies_path: Path, antares_exec_folder: Path
+) -> None:
+    # The inflows exceed the withdrawal capacity: the storage must overflow
+    sts_properties = replace(BASE_STS_PROPERTIES, allow_overflow=True)
+    sts_timeseries = {"storage_inflows": random_series(110, 150)}
+    base_cost = 1000.0
+
+    def create_study(study_name: str, cost: float) -> None:
+        createSTSTestAntaresStudy(
+            study_name,
+            auto_generated_studies_path,
+            LOAD_FILES_DIR / LOAD_TIME_SERIE_FILES_STS[0],
+            sts_properties,
+            sts_timeseries=sts_timeseries,
+            overflow_spilled_cost_difference=cost,
+        )
+
+    create_study("e2e_sts_overflow_cost", base_cost)
+    original_study_path, converted_study_path = convert_study(
+        auto_generated_studies_path, "e2e_sts_overflow_cost", ["st_storage"]
+    )
+    rel_gap = first_optim_relgap(
+        antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
+    )
+    assert rel_gap < STS_TEST_REL_ACCURACY
+
+    create_study("e2e_sts_overflow_cost_perturbed", base_cost * MODIFICATION_RATIO)
+    rel_gap = first_optim_relgap(
+        antares_exec_folder,
+        auto_generated_studies_path / "e2e_sts_overflow_cost_perturbed",
+        converted_study_path,
+        STS_TEST_SOLVER,
+    )
+    assert rel_gap > 100 * STS_TEST_REL_ACCURACY
+
+
+## ---- Tests for additional constraints ---- ##
+
+
+def additional_constraint_test_procedure(
+    study_name: str,
+    constraint: STStorageAdditionalConstraint,
+    rhs: pd.DataFrame,
+    auto_generated_studies_path: Path,
+    antares_exec_folder: Path,
+    simulation_start: int = 1,
+) -> None:
+    """The converted constraint gives the legacy objective, which a perturbed
+    right-hand side changes."""
+    sts_properties = replace(
+        BASE_STS_PROPERTIES, efficiency=0.8, efficiency_withdrawal=0.9
+    )
+
+    def create_study(name: str, right_hand_side: pd.DataFrame) -> None:
+        createSTSTestAntaresStudy(
+            name,
+            auto_generated_studies_path,
+            LOAD_FILES_DIR / LOAD_TIME_SERIE_FILES_STS[0],
+            sts_properties,
+            sts_constraints=[(constraint, right_hand_side)],
+            simulation_start=simulation_start,
+        )
+
+    create_study(study_name, rhs)
+    original_study_path, converted_study_path = convert_study(
+        auto_generated_studies_path,
+        study_name,
+        ["st_storage", "st_storage_constraint_*"],
+    )
+    rel_gap = first_optim_relgap(
+        antares_exec_folder, original_study_path, converted_study_path, STS_TEST_SOLVER
+    )
+    assert rel_gap < STS_TEST_REL_ACCURACY
+
+    create_study(f"{study_name}_perturbed", rhs * MODIFICATION_RATIO)
+    rel_gap = first_optim_relgap(
+        antares_exec_folder,
+        auto_generated_studies_path / f"{study_name}_perturbed",
+        converted_study_path,
+        STS_TEST_SOLVER,
+    )
+    assert rel_gap > 100 * STS_TEST_REL_ACCURACY
+
+
+@pytest.mark.parametrize(
+    "variable, operator",
+    # netting, with both weights, for each operator (model); each other
+    # variable once
+    [
+        *(
+            (AdditionalConstraintVariable.NETTING, operator)
+            for operator in AdditionalConstraintOperator
+        ),
+        (AdditionalConstraintVariable.INJECTION, AdditionalConstraintOperator.GREATER),
+        (AdditionalConstraintVariable.WITHDRAWAL, AdditionalConstraintOperator.LESS),
+    ],
+)
+def test_additional_constraints(
+    variable: AdditionalConstraintVariable,
+    operator: AdditionalConstraintOperator,
+    auto_generated_studies_path: Path,
+    antares_exec_folder: Path,
+) -> None:
+    # The first two occurrences overlap
+    hours = [range(3, 40, 3), range(30, 90, 4), [100, 101, 102, 110, 150, 168]]
+    # Short names: Windows limits the paths of the series to 260 characters
+    constraint = STStorageAdditionalConstraint(
+        name="c",
+        variable=variable,
+        operator=operator,
+        occurrences=[Occurrence(list(h)) for h in hours],
+    )
+    rhs = random_series(10, 20)
+    if (variable, operator) == (
+        AdditionalConstraintVariable.NETTING,
+        AdditionalConstraintOperator.LESS,
+    ):
+        rhs = -rhs  # The storage must empty
+    additional_constraint_test_procedure(
+        f"sts_{variable.value}_{operator.value}",
+        constraint,
+        rhs,
+        auto_generated_studies_path,
+        antares_exec_folder,
+    )
+
+
+def test_additional_constraint_shifted_weeks(
+    auto_generated_studies_path: Path, antares_exec_folder: Path
+) -> None:
+    # The weeks start on the third day of the year. The first occurrence covers
+    # the whole week: its mask and its bound are constant
+    additional_constraint_test_procedure(
+        "sts_shifted",
+        STStorageAdditionalConstraint(
+            name="c",
+            variable=AdditionalConstraintVariable.WITHDRAWAL,
+            operator=AdditionalConstraintOperator.LESS,
+            occurrences=[
+                Occurrence(list(range(1, 169))),
+                Occurrence(list(range(1, 25))),
+            ],
+        ),
+        pd.DataFrame(5 * np.ones((8760, 1))),
+        auto_generated_studies_path,
+        antares_exec_folder,
+        simulation_start=3,
+    )

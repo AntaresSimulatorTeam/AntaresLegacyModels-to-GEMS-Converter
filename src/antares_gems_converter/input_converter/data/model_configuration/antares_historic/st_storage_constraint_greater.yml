@@ -1,0 +1,82 @@
+#
+# See AUTHORS.txt
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# This file is part of the Antares project.
+
+# Additional constraints of the short-term storages whose operator is "greater", one component per occurrence.
+# Hybrid mode deletes them with their storage.
+
+template:
+  name: st_storage_constraint_greater
+  model: antares_legacy_models.short_term_storage_constraint_greater
+  template-parameters:
+    - type: st_storage_constraint
+      placeholders:
+        area: ${area}
+        cluster: ${st_storage}
+        storage_constraint: ${constraint} # <constraint id>_<index of the occurrence>
+      description: "Occurrence of an additional constraint of a short-term storage"
+      # Converted by the templates of the other operators
+      exclude:
+        - type: st_storage_constraint
+          filter: {operator: less}
+        - type: st_storage_constraint
+          filter: {operator: equal}
+
+  components:
+    - id: ${area}_short_term_storage_${st_storage}_constraint_${constraint}
+      scenario-group: st_storage_constraint_${area}_${st_storage}_${constraint.id}_group
+      parameters:
+        - id: is_hour_constrained
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage_constraint
+              area: ${area}
+              cluster: ${st_storage}
+              storage-constraint: ${constraint}
+              field: is_hour_constrained
+        - id: hourly_bound
+          time-dependent: true
+          scenario-dependent: true
+          value:
+            object-properties:
+              type: st_storage_constraint
+              area: ${area}
+              cluster: ${st_storage}
+              storage-constraint: ${constraint.id}
+              field: hourly_bound
+        - id: injection_weight
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage_constraint
+              area: ${area}
+              cluster: ${st_storage}
+              storage-constraint: ${constraint.id}
+              field: injection_weight
+        - id: withdrawal_weight
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage_constraint
+              area: ${area}
+              cluster: ${st_storage}
+              storage-constraint: ${constraint.id}
+              field: withdrawal_weight
+
+  connections:
+    - component1: ${area}_short_term_storage_${st_storage}
+      port1: storage_port
+      component2: ${area}_short_term_storage_${st_storage}_constraint_${constraint}
+      port2: storage_port
+      modes: [full, hybrid]

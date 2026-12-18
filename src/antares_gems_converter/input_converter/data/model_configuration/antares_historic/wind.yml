@@ -12,17 +12,21 @@
 # Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
 
 template:
-  name: ror
+  name: wind
   generator-version-compatibility: X.Y #TODO: find this information
   model: antares_legacy_models.renewable
   template-parameters:
-    - name: area
-      description: "Area identifier for the solar component"
-      # exclude:
+    - type: area
+      placeholders:
+        area: ${area}
+      description: "Area identifier for the wind component"
+      exclude:
+        - type: wind
+          filter: {value: null} # empty or all zeros
 
   components:
-    - id: ${area}_run_of_river
-      scenario-group: run_of_river_${area}_group
+    - id: ${area}_wind
+      scenario-group: wind_${area}_group
       parameters:
         - id: nominal_capacity
           time-dependent: false
@@ -39,36 +43,32 @@ template:
           scenario-dependent: true
           value:
             object-properties:
-              type: hydro
+              type: wind
               area: ${area}
-              field: ror
       properties:
         - id: carrier
           value:
             constant: electricity
         - id: technology
           value:
-            constant: run_of_river
+            constant: wind
         - id: name
           value:
-            constant: run_of_river
+            constant: wind
 
   # For full modeler mode
   connections:
-    - component1: ${area}_run_of_river
+    - component1: ${area}_wind
       port1: balance_port
       component2: ${area}_node
       port2: balance_port
 
   # For hybrid mode
   area-connections:
-    - component: ${area}_run_of_river
+    - component: ${area}_wind
       port: balance_port
       area: ${area}
 
   legacy-objects-to-delete:
-    - id: legacy_ror
-      object-properties:
-        type: hydro
-        area: ${area}
-        field: ror
+    - type: wind
+      area: ${area}
