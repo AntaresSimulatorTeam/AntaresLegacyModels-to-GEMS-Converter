@@ -16,9 +16,8 @@ library:
   version: "2.0.0"
   taxonomy: antares_legacy_taxonomy
   # The flow and generation_constraint port types are those of antares_legacy_models, so that the
-  # components of both libraries can be connected, and connected to legacy areas in HYBRID mode.
-  dependencies:
-    - antares_legacy_models
+  # components of both libraries can be connected, and connected to legacy areas in HYBRID mode:
+  # always load both.
 
   models:
     - id: dsr

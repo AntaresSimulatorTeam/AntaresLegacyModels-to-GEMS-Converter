@@ -385,7 +385,8 @@ def _converter(
 @pytest.mark.parametrize("mode", ["full", "hybrid"])
 @pytest.mark.parametrize("excluding", [False, True])
 def test_exclusions_are_local(tmp_path: Path, mode: str, excluding: bool):
-    converter = _converter(tmp_path, mode, ["battery", "thermal_accurate", "link"])
+    # The battery study is in fast unit-commitment mode
+    converter = _converter(tmp_path, mode, ["battery", "thermal_fast", "link"])
     templates = converter.check_templates()
     if excluding:
         templates = exclude_battery_artefacts(templates)
@@ -398,7 +399,7 @@ def test_exclusions_are_local(tmp_path: Path, mode: str, excluding: bool):
 
 
 def test_excluded_objects_stay_legacy_in_hybrid_mode(tmp_path: Path):
-    converter = _converter(tmp_path, "hybrid", ["thermal_accurate", "link"])
+    converter = _converter(tmp_path, "hybrid", ["thermal_fast", "link"])
     system, _ = converter.system_and_scenario_groups(
         exclude_battery_artefacts(converter.check_templates())
     )
