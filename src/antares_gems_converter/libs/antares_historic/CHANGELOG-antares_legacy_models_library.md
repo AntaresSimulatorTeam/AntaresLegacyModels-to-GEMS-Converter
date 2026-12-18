@@ -10,6 +10,14 @@ Versioning follows the rules defined in `COMPATIBILITY.md`:
 
 ---
 
+## [4.0.0]
+
+- `thermal` model renamed `thermal_accurate`, the accurate unit-commitment mode of Antares. Systems referring to `antares_legacy_models.thermal` must be updated (the conversion template keeps the name `thermal`).
+- New models `thermal_milp` and `thermal_fast` (taxonomy category `dispatchable_generation`), the MILP and fast unit-commitment modes of Antares, with the parameters, the objective on `market_bid_cost` and the extra-outputs of `thermal_accurate`. `thermal_milp` has integer unit-commitment variables; `thermal_fast` only keeps the generation bounds (`min_up_duration` and `min_down_duration` are unused; `startup_cost` and `fixed_cost` only enter the `non_prop_cost` extra-output, with the units on of `actual_num_units_on`, provisionally).
+- New port-type `generation_constraint` (fields `generation` and `availability`), and `generation_constraint_port` on `thermal_accurate`, `thermal_milp` and `thermal_fast` (`generation_power` and `cluster_max_generation`), to connect a cluster to the generation constraints of `andromede-v1-models`. Converted studies are not affected: the port is connected to nothing.
+
+---
+
 ## [3.1.0]
 
 - Every parameter declares `time-dependent` and `scenario-dependent`.

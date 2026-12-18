@@ -80,9 +80,7 @@ src/antares_gems_converter/
     antares_historic/
       antares_legacy_models.yml   # GEMS model definitions for Antares legacy components
     reference_models/
-      andromede_v1_models.yml     # Andromede reference models (battery, DSR, etc.)
-    extended_models/
-      extended_models.yml         # Models absent from antares_legacy_models.yml, used next to it (not used by the templates)
+      andromede_v1_models.yml     # Andromede reference models (battery, DSR, curtailment, generation constraints, etc.); depends on antares_legacy_models
   catalogs/                       # GEMS-ViewsBuilder metric catalogs
   taxonomies/                     # Taxonomy + flattened copy (temporary, no parent categories)
   views_config/                   # GEMS-ViewsBuilder view templates (extra-locations, aggregations-patterns filled per study; metrics lists every metric of the template's catalog, as <catalog_id>.<metric_id>, to trim per study)
@@ -92,7 +90,7 @@ src/antares_gems_converter/
 tests/
   input_converter/               # Unit/integration tests (in-memory studies via antares-craft)
   antares_historic/              # E2E tests (require Antares Simulator binary)
-  extended_models/               # E2E tests of libs/extended_models/; gems_study.py writes GEMS studies
+  library_models/                # E2E tests of library models without template; gems_study.py writes GEMS studies
   antares_runner/                # Unit tests of antares_runner (simulation table reading)
   consistency/                   # Libraries, catalogs, taxonomies and view configs: consistency and GEMS-ViewsBuilder compatibility (no binary needed)
 docs/
@@ -421,12 +419,11 @@ The rules are in "Template loop" above; these examples go from simple to complex
 
 ## GEMS Model Libraries
 
-- **`antares_legacy_models.yml`** — Defines models for: `area`, `load`, `link`, `renewable`, `thermal`, `thermal_must_run`, `short_term_storage`, `short_term_storage_constraint_less` / `_greater` / `_equal`, `miscellaneous_generation`, `long_term_storage`. These mirror the implicit models in the Antares solver.
-- **`andromede_v1_models.yml`** — Defines models for: `battery`, `dsr`, `electrolyser`. These represent new modelling constructs not in the legacy solver.
+- **`antares_legacy_models.yml`** — Defines models for: `area`, `load`, `link`, `renewable`, `thermal_accurate`, `thermal_must_run`, `thermal_milp`, `thermal_fast`, `short_term_storage`, `short_term_storage_constraint_less` / `_greater` / `_equal`, `miscellaneous_generation`, `long_term_storage`. These mirror the implicit models in the Antares solver (`thermal_accurate`, `thermal_milp` and `thermal_fast`: the accurate, MILP and fast unit-commitment modes, with the same parameters; no template uses the last two). Its port types: `flow`, `storage`, and `generation_constraint` (`generation_constraint_port` of the thermal clusters: `generation`, their `generation_power`, and `availability`, their `cluster_max_generation`).
+- **`andromede_v1_models.yml`** — Defines models for: `battery`, `dsr`, `electrolyser`, `short_term_storage_mccormick` (the legacy `short_term_storage`, plus a hurdle cost and McCormick cuts against simultaneous injection and withdrawal; daily cycle limits are additional constraints of the storage), `renewable_curtailment` and `renewable_curtailment_bands` (curtailment of an `available_power`), `generation_constraint_hourly_less` / `_hourly_greater` / `_daily_less` / `_weekly_less` / `_weekly_greater` (generation of the clusters connected to `generation_constraint_port`, their `generation_constraint_port`, against `right_hand_side + availability_coefficient *` their availability). These represent new modelling constructs not in the legacy solver; only `battery` has a template. It depends on `antares_legacy_models` (`dependencies`), whose `flow` and `generation_constraint` port types it uses: always load both. `tests/library_models/test_library_models.py` solves small studies with some of these models.
 - **`antares_legacy_investment_candidates.yml`** — Defines `continuous_investment_candidate` and `discrete_investment_candidate`: investment on Antares legacy thermal clusters, HYBRID mode only, solved with Antares Xpansion. No conversion template uses it yet.
-- **`extended_models.yml`** (`libs/extended_models/`) — Models that are not in `antares_legacy_models.yml`, to be loaded next to it: `thermal_milp` (integer unit commitment), `thermal_fast` (no unit commitment), `short-term-storage` (hurdle cost, McCormick cuts, daily cycle limits), `enr` and `enr_multi_bandes` (curtailment), `bc_nuc_<hourly|daily|weekly>_<less|greater>` (binding constraints). No template uses them. They keep the ids of models, parameters, variables and ports of the external library they come from, so that its systems can use them: do not rename them, except to implement a taxonomy category. `thermal_milp`, `thermal_fast` (`dispatchable_generation`) and `short-term-storage` (`short_term_storage`) implement one, with the renames listed in the library header; their components set the properties `technology` and `name`. It depends on `antares_legacy_models` (`dependencies`), whose `flow` port type it uses: always load both. Antares Modeler requires each field of a connection to be defined on exactly one side, so a model connected to the `balance_port` of a cluster defines `price` (the binding constraint models define it as `0`). `tests/extended_models/test_extended_models.py` solves small studies with some of these models.
 
-Both use a `flow` port-type for power balance connections. In `antares_legacy_models.yml`, its `area-connection` (HYBRID mode) maps the `flow`, `spillage_bound` and `unsupplied_energy_bound` fields to the balance, the bound on spilled energy and the bound on unsupplied energy of the legacy area, after the legacy constraints. Antares fails when a model connected to an area does not define all three (define `0` when a model does not contribute).
+The `flow` port-type of `antares_legacy_models.yml` is used for power balance connections. Its `area-connection` (HYBRID mode) maps the `flow`, `spillage_bound` and `unsupplied_energy_bound` fields to the balance, the bound on spilled energy and the bound on unsupplied energy of the legacy area, after the legacy constraints. Antares fails when a model connected to an area does not define all three (define `0` when a model does not contribute).
 
 The investment candidates instead use a `capacity_port`, connected to a legacy thermal cluster through `thermal-capacity-connections`. Its capacity **replaces** the cluster's availability, so `existing_capacity` must carry the cluster's installed capacity, and the cluster's nominal capacity must cover the existing capacity plus the largest investment (it still bounds generation in accurate unit commitment). Their investment variables are scenario-independent: a study using them needs `resolution-mode: benders-decomposition` in `optim-config.yml`, even when only `antares-solver` runs it, and a MIP-capable solver (e.g. `highs`, not `sirius`) for the discrete model. The Xpansion E2E test is opt-in (set `ANTARES_XPANSION_DIR`), so it does not run in CI.
 
@@ -482,7 +479,7 @@ uv run pytest --cov=antares_gems_converter --cov=antares_runner --cov-report=htm
 |-----------|---------------|--------------|
 | `tests/input_converter/` | Converter logic: template loop, YAML output, component generation | `antares-craft` in-memory studies (no binary needed) |
 | `tests/antares_historic/` | Converted models produce correct optimization results | Antares Simulator binary |
-| `tests/extended_models/` | Studies with models of `extended_models.yml` (GEMS studies written by `gems_study.py`, solved with `antares-modeler`) | Antares Simulator binary |
+| `tests/library_models/` | Studies with library models that no template uses (GEMS studies written by `gems_study.py`, solved with `antares-modeler`) | Antares Simulator binary |
 | `tests/antares_runner/` | `antares_runner` helpers (reading simulation tables) | none |
 | `tests/consistency/` | Libraries, catalogs, taxonomies and view configs are consistent and work with GEMS-ViewsBuilder, on every such YAML file (see rule 12) | `gemspy`, `gems-views-builder` (no binary needed) |
 
@@ -544,7 +541,7 @@ The steps live in the reusable `run-tests.yml`, also used by the weekly dependen
 
 2. **`config.py` is the single source of truth for mappings.** A new built-in template is a `.yml` file in one of the two folders of `model_configuration/`, found by its `name`; reading a new kind of legacy object may require entries in `TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD`, `TIMESERIES_NAME_TO_METHOD`, and other mapping dictionaries. Missing entries cause `KeyError` at runtime. Except for the default models (no `area` in hybrid mode), the converter does not branch on a template `name`: what it does depends on the data the template reads (legacy SB source) or deletes (`BLANKED_LEGACY_OBJECT_TYPES`).
 
-3. **Library YAML files are shared across studies.** `libs/antares_historic/antares_legacy_models.yml` and `libs/reference_models/andromede_v1_models.yml` are referenced by all conversion templates. Edits to model parameters, port definitions, or constraints affect every conversion.
+3. **Library YAML files are shared across studies.** `libs/antares_historic/antares_legacy_models.yml` and `libs/reference_models/andromede_v1_models.yml` (which depends on the former) are referenced by all conversion templates. Edits to model parameters, port definitions, or constraints affect every conversion.
 
 4. **FULL vs HYBRID mode produce different outputs.** FULL mode uses `connections` (port-to-port). HYBRID mode uses `area-connections`, `legacy-objects-to-delete` and the `connections` whose `modes` include `hybrid` (default `[full]`: connections to `${area}_node` must stay full-only). Both sections must be kept consistent in templates.
 

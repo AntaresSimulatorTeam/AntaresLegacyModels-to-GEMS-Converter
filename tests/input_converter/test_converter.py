@@ -526,7 +526,7 @@ class TestConverter:
         expected_thermals_components = [
             ComponentSchema(
                 id="fr_thermal_gaz",
-                model="antares_legacy_models.thermal",
+                model="antares_legacy_models.thermal_accurate",
                 scenario_group=None,
                 parameters=[
                     ComponentParameterSchema(
@@ -1719,7 +1719,7 @@ class TestConverter:
             check_converted_models_are_in_libs(templates, converter.lib_paths)
         assert str(error.value).endswith(
             "- template 'thermal', component '${area}_thermal_${thermal}',"
-            " model 'antares_legacy_models.thermal': missing property(s) ['carrier']"
+            " model 'antares_legacy_models.thermal_accurate': missing property(s) ['carrier']"
         )
 
     @pytest.mark.parametrize("mode", ["full", "hybrid"])
