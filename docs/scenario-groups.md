@@ -8,7 +8,7 @@ The converter never reproduces a random draw of Antares: a component either gets
 
 Before any conversion:
 
-- **Templates:** a component with `scenario-dependent: true` parameters and no `scenario-group` is rejected when the template is loaded. Without a group, GemsPy would map MC year *k* to column *k*, unlike the legacy scenario builder.
+- **Templates:** a component with `scenario-dependent: true` parameters and no `scenario-group` is rejected when the template is loaded. Without a group, GemsPy would map MC year *k* to column *k*, unlike the legacy scenario builder. A `scenario-group` without `scenario-dependent: true` parameter is rejected too, and so is `scenario-dependent: true` on a parameter that reads a single value or series (a constant, a scalar field, a `column` or a `type: max`).
 - **User file:** each group of the user `modeler-scenariobuilder.dat` must have exactly one entry for every MC year of the study, with integer MC years and series. A malformed line, a series below 1, an MC year out of the study, an MC year set twice, or a group missing some MC years raises a `ValueError`.
 
 Then, for each component of each template instance:
@@ -46,7 +46,7 @@ flowchart TD
   ```
 
   The user file is a copy: if the legacy scenario builder of the study changes, update it.
-- **A single series** (a constant, a `column`, a matrix of one column or a `type: max`) leaves nothing to draw: the parameter is written scenario-independent, even in a component with a group. If no parameter reads several series, the component gets no group, even if the legacy entries are random or partially filled, unless the user file defines it: the group is then kept.
+- **A single series** (a matrix of one column, e.g. a study with one load series) leaves nothing to draw: the parameter is written scenario-independent, even in a component with a group. If no parameter reads several series, the component gets no group, even if the legacy entries are random or partially filled, unless the user file defines it: the group is then kept.
 - **Entries:** an MC year has an entry when the legacy scenario builder gives it a series number; a random year has none. The entries of a legacy object read with a single series are ignored. Components share a group only if they get the same entries, within a template or across templates.
 - **Logs:** one info line per template lists the components whose group comes from the user file.
 

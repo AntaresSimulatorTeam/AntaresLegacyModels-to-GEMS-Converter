@@ -957,47 +957,19 @@ class TestScenarioGroupRules:
         )
         assert groups == {}
 
-    @staticmethod
-    def _misc_gen_load(study: Study) -> ConversionTemplate:
-        """The load template, its component in its group but reading the 8
-        series of fr's misc gen, which have no legacy SB entry."""
-        study.get_areas()["fr"].set_misc_gen(pd.DataFrame(np.ones((8760, 8))))
-        data = load_conversion_template("load").model_dump(exclude_unset=True)
-        data["components"][0]["parameters"][0]["value"]["object_properties"][
-            "type"
-        ] = "misc_gen"
-        # Exclude the areas without misc gen, not those without load, as fr
-        data["template_parameters"][0]["exclude"][0]["type"] = "misc_gen"
-        return ConversionTemplate.model_validate(data)
-
-    def test_group_without_source(self, fr_wind: Study, tmp_path: Path):
+    def test_single_series_gets_no_group(self, fr_wind: Study):
+        # A single series, whatever the legacy SB: scenario-independent. Several
+        # series without legacy SB entry: see test_external_data
         fr_wind.get_areas()["fr"].create_thermal_cluster(
             "coal", ThermalClusterProperties()
         )
-        templates = {
-            # A single series, whatever the legacy SB: scenario-independent
-            "area": self._template("area", "node_${area}_group"),
-            "thermal": self._template("thermal"),
-        }
+        templates = {"thermal": self._template("thermal")}
         system, groups = self._converter(fr_wind).system_and_scenario_groups(templates)
         assert groups == {}
         assert all(c.scenario_group is None for c in system.components)
         assert not any(
             p.scenario_dependent for c in system.components for p in c.parameters
         )
-        # Several series, but no legacy object with a legacy SB entry: only the
-        # user file can give the group
-        templates["load"] = self._misc_gen_load(fr_wind)
-        with pytest.raises(ValueError, match="'fr_load'.*'load_fr_group'.*user file"):
-            self._converter(fr_wind).system_and_scenario_groups(templates)
-        sb_file = tmp_path / "user.dat"
-        sb_file.write_text("load_fr_group, 0 = 3")
-        system, _ = self._converter(fr_wind, sb_file).system_and_scenario_groups(
-            templates
-        )
-        assert [c.scenario_group for c in system.components if c.id == "fr_load"] == [
-            "load_fr_group"
-        ]
 
     def test_skipped_component_gets_no_group(self, fr_wind: Study):
         # Several all-zero wind series, drawn at random: the template

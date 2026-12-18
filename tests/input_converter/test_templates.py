@@ -217,9 +217,121 @@ def test_scenario_dependent_parameters_need_a_group():
         ValueError, match="'.*_wind'.*\\['available_power'\\].*scenario-group"
     ):
         ConversionTemplate.model_validate(data)
-    # No scenario-dependent parameter: no group needed
-    data["components"][0]["parameters"][2]["scenario_dependent"] = False
-    ConversionTemplate.model_validate(data)
+
+
+def _parameter(value: dict, time: bool = False, scenario: bool = False, id="p"):
+    return {
+        "id": id,
+        "time-dependent": time,
+        "scenario-dependent": scenario,
+        "value": value,
+    }
+
+
+LOAD = {"object-properties": {"type": "load", "area": "fr"}}
+MODULATION = {
+    "object-properties": {
+        "type": "thermal",
+        "area": "fr",
+        "cluster": "c",
+        "field": "prepro_modulation_matrix",
+    },
+    "column": 0,
+}
+
+
+@pytest.mark.parametrize(
+    "parameters, group, error",
+    [
+        pytest.param(
+            [_parameter({"constant": 1}, time=True)],
+            None,
+            "a constant is a single value, .* neither time- nor scenario-dependent",
+            id="constant",
+        ),
+        pytest.param(
+            [_parameter({**LOAD, "operation": {"type": "max"}}, True, True)],
+            "g",
+            "the maximum of a series is a single value",
+            id="max",
+        ),
+        pytest.param(
+            [_parameter({**LOAD, "column": 0}, True, True)],
+            "g",
+            "column 0 is a single series, .* scenario-independent",
+            id="column",
+        ),
+        pytest.param(
+            [_parameter({"object-properties": MODULATION["object-properties"]}, True)],
+            None,
+            "columns are distinct quantities, set column",
+            id="matrix without column",
+        ),
+        pytest.param(
+            [
+                _parameter(
+                    {
+                        "object-properties": {
+                            "type": "thermal",
+                            "area": "fr",
+                            "cluster": "c",
+                            "field": "nominal_capacity",
+                        }
+                    },
+                    time=True,
+                )
+            ],
+            None,
+            "thermal field 'nominal_capacity' is a single value",
+            id="scalar field",
+        ),
+        pytest.param(
+            [_parameter(LOAD, scenario=True)],
+            "g",
+            "load is a series, .* time-dependent",
+            id="series",
+        ),
+        pytest.param(
+            [_parameter(LOAD, time=True)],
+            None,
+            "load has one series per scenario, .* scenario-dependent",
+            id="series per scenario",
+        ),
+        pytest.param(
+            [
+                _parameter(MODULATION, time=True, id="q"),
+                _parameter({"constant": 1, "operation": {"divide-by": "q"}}),
+            ],
+            None,
+            "operand 'q' must be a parameter declared before it, neither time-",
+            id="series operand",
+        ),
+        pytest.param(
+            [
+                _parameter({"constant": 1, "operation": {"divide-by": "q"}}),
+                _parameter({"constant": 2}, id="q"),
+            ],
+            None,
+            "operand 'q' must be a parameter declared before it",
+            id="operand declared after",
+        ),
+        pytest.param(
+            [_parameter({"constant": 1})],
+            "g",
+            "scenario-group without scenario-dependent parameter",
+            id="useless group",
+        ),
+    ],
+)
+def test_inconsistent_dependencies(
+    parameters: list[dict], group: Optional[str], error: str
+):
+    # The declared dependencies must match the shape of the value read
+    component = {"id": "c", "parameters": parameters}
+    if group is not None:
+        component["scenario-group"] = group
+    with pytest.raises(ValueError, match=error):
+        make_template([AREA], components=[component])
 
 
 def test_battery_exclusions():

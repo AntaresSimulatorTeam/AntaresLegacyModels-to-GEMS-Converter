@@ -123,6 +123,42 @@ TIMESERIES_NAME_TO_METHOD = {
     "mod_inflows": "get_mod_series",
     "ror": "get_ror_series",
 }
+# The object-properties fields read as series besides TIMESERIES_NAME_TO_METHOD:
+# the right-hand sides of a binding constraint (RHS_FIELDS of preprocessing) and
+# two fields of a short-term storage constraint
+OTHER_SERIES_FIELDS: set[str] = {
+    "rhs",
+    "rhs_less",
+    "rhs_greater",
+    "hourly_bound",
+    "is_hour_constrained",
+}
+# The series with one column per scenario (the other series are single), besides
+# the load, solar and wind matrices
+SCENARIO_SERIES_FIELDS: set[str] = {
+    "thermal_series",
+    "thermal_co2",
+    "thermal_fuel",
+    "renewable_series",
+    "capacity_direct",
+    "capacity_indirect",
+    "storage_inflows",
+    "mod_inflows",
+    "ror",
+    "mingen",
+    "rhs",
+    "rhs_less",
+    "rhs_greater",
+    "hourly_bound",
+}
+# The matrices whose columns are distinct quantities, not series: a value reads
+# one `column`. Also the misc_gen matrix (one column per technology).
+COLUMN_REQUIRED_FIELDS: set[str] = {
+    "links_parameters",
+    "prepro_modulation_matrix",
+    "reservoir_levels",
+    "maxpower",
+}
 TEMPLATE_CLUSTER_TYPE_TO_CLUSTER_PATH = {
     "thermal": "thermal",
     "renewable": "renewables",
