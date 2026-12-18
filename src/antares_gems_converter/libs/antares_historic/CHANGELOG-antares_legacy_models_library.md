@@ -10,6 +10,16 @@ Versioning follows the rules defined in `COMPATIBILITY.md`:
 
 ---
 
+## [3.1.0]
+
+- Every parameter declares `time-dependent` and `scenario-dependent`.
+- Declared `time-dependent: false` and `scenario-dependent: false`, previously the defaults (time and scenario dependent): a system can no longer give them a time series or scenario-dependent values. The conversion templates give them as constants, so converted studies are not affected.
+    - `thermal`, `thermal_must_run`: `min_power_per_unit`, `max_power_per_unit`, `startup_cost`, `fixed_cost`, `num_units`, `spinning` and the 13 `<pollutant>_emissions_rate`.
+    - `renewable`: `nominal_capacity`, `num_units`.
+    - `long_term_storage`: `overflow_cost`, like that of `short_term_storage`.
+
+---
+
 ## [3.0.0]
 
 - New models `short_term_storage_constraint_less`, `short_term_storage_constraint_greater` and `short_term_storage_constraint_equal`: one occurrence of an additional constraint of a short-term storage (Antares 9.2+). Over the hours of the week where `is_hour_constrained` is 1, the sum of `injection_weight * injection_power + withdrawal_weight * withdrawal_power` is compared to the sum of `hourly_bound`.
