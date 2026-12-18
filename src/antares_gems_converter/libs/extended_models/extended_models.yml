@@ -10,7 +10,7 @@
 #
 # This file is part of the Antares project.
 #
-# Models that are NOT in antares_legacy_models.yml, to be used next to it.
+# Models that are NOT in antares_legacy_models.yml, which it depends on (port types).
 # The area, load, link, renewable and thermal ("accurate") models are taken from
 # antares_legacy_models.yml: this library only holds variants and new constructs.
 # The ids of the models, parameters, variables, ports and constraints are those of
@@ -25,21 +25,10 @@ library:
   description: Models to use next to the Antares legacy model library (MILP and fast thermal clusters, storage with cycle limits, curtailable renewables, nuclear binding constraints)
   version: "1.0.0"
   taxonomy: antares_legacy_taxonomy
-
-  # Same port type as antares_legacy_models.flow, so that the components of both
+  # The flow port type is the one of antares_legacy_models, so that the components of both
   # libraries can be connected, and connected to legacy areas in HYBRID mode.
-  port-types:
-    - id: flow
-      description: A port that transfers power flow.
-      fields:
-        - id: flow
-        - id: price
-        - id: spillage_bound # Generation that may be spilled in the area (positive), as in the legacy "fictitious load" constraint
-        - id: unsupplied_energy_bound # Load that may be left unsupplied in the area (positive), as in the legacy bound on unsupplied energy
-      area-connection:
-        injection-to-balance: flow
-        spillage-bound: spillage_bound
-        unsupplied-energy-bound: unsupplied_energy_bound
+  dependencies:
+    - antares_legacy_models
 
   models:
     # Thermal cluster with integer unit-commitment variables.

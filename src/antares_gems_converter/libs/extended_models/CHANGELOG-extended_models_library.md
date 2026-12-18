@@ -39,10 +39,11 @@ First version, from an external library also named `antares_legacy_models`.
       (GemsPy requires them, antares-modeler does not check them).
     - The other models have no matching category and have none: a curtailment category for
       `enr` and `enr_multi_bandes` is to be discussed.
-- **Library id**: `extended_models`, to be loaded next to `antares_legacy_models` (its
-  components connect to the `area` of that library).
-- **Port type** `flow`: the one of `antares_legacy_models.yml` (fields `price`,
-  `spillage_bound`, `unsupplied_energy_bound` and their `area-connection`). Every model
+- **Library id**: `extended_models`, which depends on `antares_legacy_models`
+  (`dependencies`): both are loaded together, and its components connect to the `area` of
+  that library.
+- **Port type** `flow`: taken from `antares_legacy_models.yml` (fields `price`,
+  `spillage_bound`, `unsupplied_energy_bound` and their `area-connection`), not redefined. Every model
   defines the bounds like its counterpart in `antares_legacy_models.yml`, and the binding
   constraint models define `price` (`0`): Antares Modeler requires each field of a connection
   to be defined on exactly one side.
