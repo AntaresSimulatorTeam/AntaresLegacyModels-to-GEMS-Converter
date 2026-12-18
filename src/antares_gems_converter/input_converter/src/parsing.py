@@ -41,6 +41,8 @@ class ObjectKind(StrEnum):
     RENEWABLE = "renewable"
     ST_STORAGE = "st_storage"
     BINDING_CONSTRAINT = "binding_constraint"
+    # One occurrence of an additional constraint of a short-term storage
+    ST_STORAGE_CONSTRAINT = "st_storage_constraint"
 
 
 CLUSTER_KINDS = (ObjectKind.THERMAL, ObjectKind.RENEWABLE, ObjectKind.ST_STORAGE)
@@ -53,10 +55,16 @@ PLACEHOLDER_ATTRIBUTES: dict[str, tuple[str, ...]] = {
     ObjectKind.AREA: ("area",),
     ObjectKind.LINK: ("link",),
     ObjectKind.BINDING_CONSTRAINT: ("binding_constraint",),
+    ObjectKind.ST_STORAGE_CONSTRAINT: ("area", "cluster", "storage_constraint"),
     **{kind: ("area", "cluster") for kind in CLUSTER_KINDS},
 }
-# The areas of a link: declaring ${link} also gives ${link.area_from_id}...
-LINK_AREA_ATTRIBUTES = ("area_from_id", "area_to_id")
+# The placeholders a declared one also gives, {suffix: StudyObject field}:
+# link: ${link} gives ${link.area_from_id}..., storage_constraint: ${constraint}
+# gives ${constraint.id}
+DERIVED_PLACEHOLDERS: dict[str, dict[str, str]] = {
+    "link": {"area_from_id": "area_from_id", "area_to_id": "area_to_id"},
+    "storage_constraint": {"id": "storage_constraint_id"},
+}
 # Fields an entry of include or exclude can set besides filter, by type
 ENTRY_FIELDS: dict[str, tuple[str, ...]] = {
     **PLACEHOLDER_ATTRIBUTES,
@@ -96,6 +104,10 @@ class ObjectProperties(ModifiedBaseModel):
     link: Optional[str] = None
     cluster: Optional[str] = None
     binding_constraint_id: Optional[str] = None
+    # The id of an additional constraint of a short-term storage (`area`,
+    # `cluster`). For the field is_hour_constrained, one of its occurrences:
+    # <constraint id>_<index from 0>
+    storage_constraint: Optional[str] = None
     field: Optional[str] = None
 
 
@@ -123,12 +135,16 @@ class ObjectSelector(ObjectOrColumn):
 
     @property
     def ids(self) -> list[str]:
-        """The ids the entry names: area, link, cluster, binding constraint."""
-        return [
-            v
-            for v in (self.area, self.link, self.cluster, self.binding_constraint_id)
-            if v is not None
-        ]
+        """The ids the entry names: area, link, cluster, binding constraint,
+        storage constraint."""
+        ids = (
+            self.area,
+            self.link,
+            self.cluster,
+            self.binding_constraint_id,
+            self.storage_constraint,
+        )
+        return [v for v in ids if v is not None]
 
 
 Operand = Union[float, str, ObjectProperties]
@@ -199,6 +215,7 @@ ALLOWED_TYPES: list = [
     "renewable",
     "link",
     "st_storage",
+    "st_storage_constraint",
     "load",
     "solar",
     "wind",
@@ -361,11 +378,12 @@ class TemplateParameter(ModifiedBaseModel):
 
     def placeholder_attributes(self) -> dict[str, str]:
         """{placeholder: attribute of the object}: the placeholders declared
-        and, for a link, those of its areas."""
-        attributes = {p: attribute for attribute, p in self.placeholders.items()}
-        if link := self.placeholders.get("link"):
-            for attribute in LINK_AREA_ATTRIBUTES:
-                attributes[f"{link[:-1]}.{attribute}}}"] = attribute
+        and those they give (DERIVED_PLACEHOLDERS)."""
+        attributes = {}
+        for attribute, placeholder in self.placeholders.items():
+            attributes[placeholder] = attribute
+            for suffix, derived in DERIVED_PLACEHOLDERS.get(attribute, {}).items():
+                attributes[f"{placeholder[:-1]}.{suffix}}}"] = derived
         return attributes
 
 

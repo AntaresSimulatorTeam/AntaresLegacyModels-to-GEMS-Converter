@@ -49,8 +49,9 @@ RENAMED_TEMPLATES = {"hydro": "lt_storage", "short-term-storage": "st_storage"}
 
 @dataclass(frozen=True)
 class StudyObject:
-    """A link, area, cluster or binding constraint of the study that a template
-    is instantiated for, or a term of a binding constraint."""
+    """A link, area, cluster, binding constraint or occurrence of a storage
+    constraint of the study that a template is instantiated for, or a term of a
+    binding constraint."""
 
     kind: ObjectKind
     area: Optional[str] = None
@@ -59,13 +60,17 @@ class StudyObject:
     area_from_id: Optional[str] = None
     area_to_id: Optional[str] = None
     binding_constraint: Optional[str] = None
+    # One occurrence of an additional constraint of a short-term storage:
+    # <constraint id>_<index from 0, as in the solver>, and the constraint id
+    storage_constraint: Optional[str] = None
+    storage_constraint_id: Optional[str] = None
     # The terms of a binding constraint, one tuple per term parameter of the
     # template (see `study_objects`)
     term_lists: tuple[tuple["StudyObject", ...], ...] = ()
-    # Only a cluster or a binding constraint can be disabled
+    # Only a cluster, a binding or a storage constraint can be disabled
     enabled: bool = True
-    # The antares-craft Area, Link, cluster or BindingConstraint, which include
-    # and exclude filters read
+    # The antares-craft Area, Link, cluster, BindingConstraint or
+    # STStorageAdditionalConstraint, which include and exclude filters read
     source: Any = field(default=None, compare=False)
 
     def substitutions(self, parameter: TemplateParameter) -> dict[str, str]:
@@ -178,7 +183,8 @@ def _read(source: Any, entry: ObjectSelector, key: str) -> Any:
         source = source.hydro
     if key in TIMESERIES_NAME_TO_METHOD:
         return getattr(source, TIMESERIES_NAME_TO_METHOD[key])()
-    return getattr(source.properties, key)
+    # A storage constraint holds its properties itself
+    return getattr(getattr(source, "properties", source), key)
 
 
 def _equals(actual: Any, value: Union[bool, float, str, None]) -> bool:
@@ -243,6 +249,9 @@ def matches(
                 and _id_matches(
                     obj.binding_constraint, entry.binding_constraint_id, substitutions
                 )
+                and _id_matches(
+                    obj.storage_constraint_id, entry.storage_constraint, substitutions
+                )
             )
         if ids_match and _passes_filter(obj.source, entry):
             return True
@@ -254,8 +263,9 @@ def _all_study_objects(
     study: Study,
     areas: Mapping[str, Area],
 ) -> Iterator[StudyObject]:
-    """Yield, in study order, every link, area, cluster or binding constraint
-    of `kind` of the study, disabled ones included. Binding constraints come
+    """Yield, in study order, every link, area, cluster, binding constraint or
+    occurrence of a storage constraint of `kind` of the study, disabled ones
+    included. Binding constraints come
     without their terms (see `study_objects`)."""
     if kind == ObjectKind.BINDING_CONSTRAINT:
         for constraint in study.get_binding_constraints().values():
@@ -279,6 +289,20 @@ def _all_study_objects(
     for area in areas.values():
         if kind == ObjectKind.AREA:
             yield StudyObject(kind, area=area.id, source=area)
+            continue
+        if kind == ObjectKind.ST_STORAGE_CONSTRAINT:
+            for storage in area.get_st_storages().values():
+                for additional in storage.get_constraints().values():
+                    for index in range(len(additional.occurrences)):
+                        yield StudyObject(
+                            kind,
+                            area=area.id,
+                            cluster=storage.id,
+                            storage_constraint=f"{additional.id}_{index}",
+                            storage_constraint_id=additional.id,
+                            enabled=storage.properties.enabled and additional.enabled,
+                            source=additional,
+                        )
             continue
         clusters = getattr(area, TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD[kind])()
         for cluster_id, cluster in clusters.items():
@@ -357,14 +381,30 @@ def _select(
         # A disabled object contributes nothing in Antares: no component, and
         # in hybrid mode it is not deleted, so it stays, disabled, in the study
         if not obj.enabled:
-            where = (
-                f"binding constraint '{obj.binding_constraint}'"
-                if obj.kind == ObjectKind.BINDING_CONSTRAINT
-                else f"{obj.kind} cluster '{obj.cluster}' in area '{obj.area}'"
-            )
+            if obj.kind == ObjectKind.ST_STORAGE_CONSTRAINT:
+                # One warning per constraint, at its first occurrence
+                if obj.storage_constraint == f"{obj.storage_constraint_id}_0":
+                    _warn_disabled_storage_constraint(obj, logger)
+                continue
+            where = f"{obj.kind} cluster '{obj.cluster}' in area '{obj.area}'"
+            if obj.kind == ObjectKind.BINDING_CONSTRAINT:
+                where = f"binding constraint '{obj.binding_constraint}'"
             logger.warning(f"{where} is disabled; skipping conversion.")
             continue
         yield obj
+
+
+def _warn_disabled_storage_constraint(obj: StudyObject, logger: logging.Logger) -> None:
+    """Log that the constraint `obj` is skipped, as it or its storage is
+    disabled."""
+    where = (
+        f"constraint '{obj.storage_constraint_id}' of st_storage '{obj.cluster}' "
+        f"in area '{obj.area}'"
+    )
+    if obj.source.enabled:
+        logger.warning(f"{where}: the storage is disabled; skipping conversion.")
+    else:
+        logger.warning(f"{where} is disabled; skipping conversion.")
 
 
 def _active_terms(
@@ -386,6 +426,38 @@ def _term_id(obj: StudyObject) -> str:
         return "%".join(sorted((obj.area_from_id.lower(), obj.area_to_id.lower())))
     assert obj.area and obj.cluster
     return f"{obj.area}.{obj.cluster}".lower()
+
+
+def check_storage_constraints_converted(
+    templates: Iterable[ConversionTemplate], study: Study, areas: Mapping[str, Area]
+) -> None:
+    """Raise a ValueError if a short-term storage that the `templates` convert
+    has an enabled additional constraint they do not convert: it would be lost,
+    and hybrid mode deletes it with the storage."""
+    # The conversion logs the skipped objects: not logged twice
+    silent = logging.Logger("silent")
+    silent.disabled = True
+    converted = {
+        obj
+        for template in templates
+        for obj in study_objects(template, study, areas, silent)
+    }
+    storages = {
+        (obj.area, obj.cluster)
+        for obj in converted
+        if obj.kind == ObjectKind.ST_STORAGE
+    }
+    lost = dict.fromkeys(
+        f"{obj.area} / {obj.cluster} / {obj.storage_constraint_id}"
+        for obj in _all_study_objects(ObjectKind.ST_STORAGE_CONSTRAINT, study, areas)
+        if obj.enabled and (obj.area, obj.cluster) in storages and obj not in converted
+    )
+    if lost:
+        raise ValueError(
+            f"Short-term storages are converted without their additional "
+            f"constraints (area / storage / constraint): {list(lost)}. Convert them "
+            f"too (models st_storage_constraint_*), or disable them in the study"
+        )
 
 
 def check_include_matches_study(

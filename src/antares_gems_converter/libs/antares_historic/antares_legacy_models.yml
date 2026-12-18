@@ -12,7 +12,7 @@
 library:
   id: antares_legacy_models
   description: Antares historic model library
-  version: "2.6.0"
+  version: "3.0.0"
   taxonomy: antares_legacy_taxonomy
 
   port-types:
@@ -28,6 +28,11 @@ library:
         spillage-bound: spillage_bound
         unsupplied-energy-bound: unsupplied_energy_bound
         price: price
+    - id: storage
+      description: A port that gives the power of a storage to its constraints.
+      fields:
+        - id: injection_power
+        - id: withdrawal_power
 
   models:
     - id: area
@@ -553,6 +558,8 @@ library:
       ports:
         - id: balance_port
           type: flow
+        - id: storage_port # To the additional constraints of the storage
+          type: storage
       port-field-definitions:
         - port: balance_port
           field: flow
@@ -563,6 +570,12 @@ library:
         - port: balance_port
           field: unsupplied_energy_bound
           definition: 0
+        - port: storage_port
+          field: injection_power
+          definition: injection_power
+        - port: storage_port
+          field: withdrawal_power
+          definition: withdrawal_power
       constraints:
         - id: initial_level_constraint
           expression: level[167] * (1 - is_initial_level_optimized) = initial_level * reservoir_capacity * (1 - is_initial_level_optimized) # 167 = last timestep of the week (168h - 1); enforces end-of-week level target; becomes 0 = 0 when is_initial_level_optimized = 1
@@ -586,7 +599,73 @@ library:
         - id: carrier
         - id: technology
         - id: name
-    
+
+    - id: short_term_storage_constraint_less # One occurrence of an additional constraint of a short-term storage (Antares 9.2+)
+      parameters:
+        - id: is_hour_constrained # 1 for the hours of the occurrence, else 0
+          time-dependent: true
+          scenario-dependent: false
+        - id: hourly_bound # The bound is its sum over the hours of the occurrence
+          time-dependent: true
+          scenario-dependent: true
+        - id: injection_weight
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_weight
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: storage_port
+          type: storage
+      binding-constraints:
+        - id: cumulated_power
+          # A single sum, with the variables: Antares Simulator 10.2.1 counts one hour, not 168, in the sum of an expression that does not depend on time
+          expression: sum(is_hour_constrained * (injection_weight * sum_connections(storage_port.injection_power) + withdrawal_weight * sum_connections(storage_port.withdrawal_power) - hourly_bound)) <= 0
+
+    - id: short_term_storage_constraint_greater # One occurrence of an additional constraint of a short-term storage (Antares 9.2+)
+      parameters:
+        - id: is_hour_constrained # 1 for the hours of the occurrence, else 0
+          time-dependent: true
+          scenario-dependent: false
+        - id: hourly_bound # The bound is its sum over the hours of the occurrence
+          time-dependent: true
+          scenario-dependent: true
+        - id: injection_weight
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_weight
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: storage_port
+          type: storage
+      binding-constraints:
+        - id: cumulated_power
+          # A single sum, with the variables: Antares Simulator 10.2.1 counts one hour, not 168, in the sum of an expression that does not depend on time
+          expression: sum(is_hour_constrained * (injection_weight * sum_connections(storage_port.injection_power) + withdrawal_weight * sum_connections(storage_port.withdrawal_power) - hourly_bound)) >= 0
+
+    - id: short_term_storage_constraint_equal # One occurrence of an additional constraint of a short-term storage (Antares 9.2+)
+      parameters:
+        - id: is_hour_constrained # 1 for the hours of the occurrence, else 0
+          time-dependent: true
+          scenario-dependent: false
+        - id: hourly_bound # The bound is its sum over the hours of the occurrence
+          time-dependent: true
+          scenario-dependent: true
+        - id: injection_weight
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_weight
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: storage_port
+          type: storage
+      binding-constraints:
+        - id: cumulated_power
+          # A single sum, with the variables: Antares Simulator 10.2.1 counts one hour, not 168, in the sum of an expression that does not depend on time
+          expression: sum(is_hour_constrained * (injection_weight * sum_connections(storage_port.injection_power) + withdrawal_weight * sum_connections(storage_port.withdrawal_power) - hourly_bound)) = 0
+
     - id: long_term_storage
       taxonomy-category: long_term_storage
       parameters:

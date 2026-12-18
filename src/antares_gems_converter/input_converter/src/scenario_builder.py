@@ -59,6 +59,11 @@ def legacy_sb_label(source: ObjectProperties) -> str:
         return f"link {source.link}"
     if source.type == "binding_constraint":
         return f"binding_constraint {source.binding_constraint_id}"
+    if source.type == "st_storage_constraint":
+        return (
+            f"st_storage_constraint {source.area} / {source.cluster} / "
+            f"{source.storage_constraint}"
+        )
     if source.cluster is not None:
         return f"{source.type} {source.area} / {source.cluster}"
     return f"{source.type} {source.area}"
@@ -70,14 +75,15 @@ def read_legacy_sb_entries(
     """Return the legacy SB entries of the legacy object `source`, one per MC
     year: the index of its series, or None when Antares draws it at random.
     Return None when the study has no legacy SB for its type (short-term
-    storage inflows before v9.3): it gives no entry. A binding constraint has
-    the entries of its group, read in `study`.
+    storage inflows and constraints before v9.3): it gives no entry. A binding
+    constraint has the entries of its group, read in `study`.
 
     Raise a ValueError when the object is not in the study: only a
     misconfigured template can read it.
     """
     sb_matrices = getattr(legacy_sb, LEGACY_SB_ATTRS[source.type])
-    if sb_matrices is None:  # storage_inflows only exists for v9.3+ studies
+    # storage_inflows and storage_constraints only exist for v9.3+ studies
+    if sb_matrices is None:
         return None
     try:
         if source.type == "link":
@@ -90,6 +96,10 @@ def read_legacy_sb_entries(
             sb_matrix = sb_matrices.get_group(constraint.properties.group)
         elif source.type == "st_storage":
             sb_matrix = sb_matrices.get_storage(source.area, source.cluster)
+        elif source.type == "st_storage_constraint":
+            sb_matrix = sb_matrices.get_constraint(
+                source.area, source.cluster, source.storage_constraint
+            )
         elif source.cluster is not None:
             sb_matrix = sb_matrices.get_cluster(source.area, source.cluster)
         else:

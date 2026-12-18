@@ -10,6 +10,13 @@ Versioning follows the rules defined in `COMPATIBILITY.md`:
 
 ---
 
+## [3.0.0]
+
+- New models `short_term_storage_constraint_less`, `short_term_storage_constraint_greater` and `short_term_storage_constraint_equal`: one occurrence of an additional constraint of a short-term storage (Antares 9.2+). Over the hours of the week where `is_hour_constrained` is 1, the sum of `injection_weight * injection_power + withdrawal_weight * withdrawal_power` is compared to the sum of `hourly_bound`.
+- New port-type `storage` (`injection_power`, `withdrawal_power`), and `storage_port` on `short_term_storage`, to connect a storage to its constraints.
+
+---
+
 ## [2.6.0]
 
 - Thermal model extended to must-run clusters, with the `thermal_must_run` model (taxonomy category `must_run_generation`): same parameters as `thermal`, with `available_power` in place of `cluster_max_generation`. No variable: it generates its whole availability. No objective contribution, as in legacy Antares; its extra-outputs match the legacy outputs, except `cluster_availability`, which equals `generation_power`, and `min_gen_power`, which is always 0 in legacy Antares for must-run clusters.
