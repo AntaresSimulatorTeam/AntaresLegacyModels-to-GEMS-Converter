@@ -9,6 +9,7 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -18,6 +19,10 @@ import pandas as pd
 import pytest
 import yaml
 
+from antares_gems_converter.input_converter.src.conversion_config import (
+    ConversionConfig,
+    read_conversion_config,
+)
 from antares_gems_converter.input_converter.src.main import main
 from antares_gems_converter.input_converter.src.templates import DEFAULT_TEMPLATE_FOLDER
 
@@ -27,65 +32,64 @@ LIB_PATHS = [
     Path("src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml"),
     Path("src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml"),
 ]
+EXAMPLE_CONFIG = Path("src/antares_gems_converter/input_converter/data/config.yml")
 
 
-def _run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str) -> Path:
-    """Write `config` (with `{study}`, `{output}` and `{libs}` placeholders) to an
-    INI file, run the CLI on it and return the converted study folder."""
+def _config(tmp_path: Path, **options) -> dict:
+    """The required keys, with the study of the resources, and `options`
+    (snake_case)."""
+    config = {
+        "study-path": str(RESOURCES / STUDY_NAME),
+        "output-path": str(tmp_path / "output"),
+        "lib-paths": [str(lib.absolute()) for lib in LIB_PATHS],
+    }
+    config.update({key.replace("_", "-"): value for key, value in options.items()})
+    return {"conversion": config}
+
+
+def _run_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **options) -> Path:
+    """Run the CLI on a copy of the study and return the converted study folder."""
     study_path = tmp_path / "input" / STUDY_NAME
     shutil.copytree(RESOURCES / STUDY_NAME, study_path)
-    output_path = tmp_path / "output"
-    # Spaces after the commas: users write lists this way.
-    libs = ", ".join(str(lib.absolute()) for lib in LIB_PATHS)
-
-    conf_path = tmp_path / "config.ini"
-    conf_path.write_text(config.format(study=study_path, output=output_path, libs=libs))
+    conf_path = tmp_path / "config.yml"
+    config = _config(tmp_path, study_path=str(study_path), **options)
+    conf_path.write_text(yaml.safe_dump(config))
+    log_path = tmp_path / "log"
     monkeypatch.setattr(
         sys,
         "argv",
-        [
-            "antares-to-gems",
-            "--conf",
-            str(conf_path),
-            "--logging",
-            str(tmp_path / "log"),
-        ],
+        ["antares-to-gems", "--conf", str(conf_path), "--logging", str(log_path)],
     )
     main()
-    return output_path
+    return tmp_path / "output"
 
 
-STUDY_SECTION = (
-    "[study]\nstudy_path = {study}\noutput_path = {output}\nlib_paths = {libs}\n"
-)
-
-
-def test_main_hybrid_mode_upper_case(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_main_hybrid_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output = _run_main(
-        tmp_path,
-        monkeypatch,
-        # An empty [hybrid] model_list, as in the former config.ini, is accepted
-        STUDY_SECTION + "mode = HYBRID\nmodel_list = battery\n[hybrid]\nmodel_list =\n",
+        tmp_path, monkeypatch, mode="hybrid", models_to_convert=["battery"]
     )
     system = (output / "input" / "system.yml").read_text()
     assert "fr_battery" in system
     assert "area-connections" in system
 
 
-def test_main_without_model_list(
+def test_main_default_models_and_user_scenario_builder_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # An empty model_list converts the default models, not none
+    sb_file = tmp_path / "user.dat"
+    sb_file.write_text("my_group, 0 = 1")
     output = _run_main(
         tmp_path,
         monkeypatch,
-        STUDY_SECTION + "model_list =\nexternal_data_folder =\n",
+        # A key without value is the same as no key
+        models_to_convert=None,
+        modeler_scenario_builder_file=str(sb_file),
     )
     system = (output / "input" / "system.yml").read_text()
     assert "id: fr_node" in system and "id: fr_load" in system
     assert "fr_battery" not in system
+    written = output / "input" / "data-series" / "modeler-scenariobuilder.dat"
+    assert written.read_text().splitlines()[0] == "my_group, 0 = 1"
 
 
 def test_main_user_template_reading_external_data(
@@ -106,8 +110,9 @@ def test_main_user_template_reading_external_data(
     output = _run_main(
         tmp_path,
         monkeypatch,
-        STUDY_SECTION + f"template_folder = {templates}\n"
-        f"external_data_folder = {external}\nmodel_list = area, my_load\n",
+        template_folder=str(templates),
+        external_data_folder=str(external),
+        models_to_convert=["area", "my_load"],
     )
     assert "fr_load" in (output / "input" / "system.yml").read_text()
     written = pd.read_csv(
@@ -116,72 +121,45 @@ def test_main_user_template_reading_external_data(
     assert written[0].to_numpy() == pytest.approx(load["load"].to_numpy())
 
 
-def test_main_user_scenario_builder_file(
+def test_main_exits_with_all_the_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The user file is passed to the converter, and written with the output
-    sb_file = tmp_path / "user.dat"
-    sb_file.write_text("my_group, 0 = 1")
-    output = _run_main(
-        tmp_path,
-        monkeypatch,
-        "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-        f"lib_paths = {{libs}}\nmodeler_scenario_builder_file = {sb_file}\n",
-    )
-    written = output / "input" / "data-series" / "modeler-scenariobuilder.dat"
-    assert written.read_text().splitlines()[0] == "my_group, 0 = 1"
+    with pytest.raises(SystemExit, match="(?s)Aborting.*mode: .*template-folder: "):
+        _run_main(tmp_path, monkeypatch, mode="partial", template_folder="absent")
 
 
 @pytest.mark.parametrize(
-    "config, message",
+    "options, message",
     [
-        (
-            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-            "lib_paths = {libs}\nmode = partial\n",
-            "Invalid conversion mode 'partial'",
-        ),
-        (
-            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-            "lib_paths = {libs}\ntemplate_folder = {output}/missing\n",
-            "Invalid path in configuration file.*missing",
-        ),
-        (
-            "[study]\nstudy_path = {study}\noutput_path = {output}\n",
-            "No option 'lib_paths'",
-        ),
-        (
-            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-            "lib_paths = {libs}\nmode = FULL\n"
-            "external_data_folder = {output}/absent\n",
-            "absent",
-        ),
-        (
-            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-            "lib_paths = {libs}\nmode = hybrid\n[hybrid]\nmodel_list = battery\n",
-            "'model_list' moved from the 'hybrid' section",
-        ),
-        (
-            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-            "lib_paths = {libs}\nmodeler_scenario_builder_file = absent.dat\n",
-            "Invalid path in configuration file.*absent.dat",
-        ),
-        (
-            "[study]\nstudy_path = {study}\noutput_path =\nlib_paths = {libs}\n",
-            "'output_path' is empty",
-        ),
-        (
-            "[study]\nstudy_path =\noutput_path = {output}\nlib_paths = {libs}\n",
-            "'study_path' is empty",
-        ),
-        (
-            "[study]\nstudy_path = {study}\noutput_path = {output}\n"
-            "lib_paths = {libs}\noverwrite = maybe\n",
-            "Invalid 'overwrite'",
-        ),
+        ({"model_list": ["area"]}, "model-list: Extra inputs are not permitted"),
+        ({"study_path": ""}, "study-path: .*the path is empty"),
+        ({"output_path": "absent/output"}, "output-path: .*absent does not exist"),
     ],
 )
-def test_main_invalid_config_exits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str, message: str
-) -> None:
-    with pytest.raises(SystemExit, match=message):
-        _run_main(tmp_path, monkeypatch, config)
+def test_invalid_option(tmp_path: Path, options: dict, message: str) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(_config(tmp_path, **options)))
+    with pytest.raises(ValueError, match=message):
+        read_conversion_config(path)
+
+
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        ("study-path: here", "single root key, 'conversion'"),
+        ('conversion: "C:\\Users"', "not a valid YAML file"),
+    ],
+)
+def test_invalid_file(tmp_path: Path, content: str, message: str) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(content)
+    with pytest.raises(ValueError, match=message):
+        read_conversion_config(path)
+
+
+def test_example_config_has_every_option() -> None:
+    text = EXAMPLE_CONFIG.read_text(encoding="utf-8")
+    keys = re.findall(r"^  (?:# )?([a-z-]+):", text, flags=re.MULTILINE)
+    assert sorted(keys) == sorted(
+        str(field.alias) for field in ConversionConfig.model_fields.values()
+    )
