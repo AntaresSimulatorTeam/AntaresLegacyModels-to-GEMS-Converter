@@ -110,7 +110,11 @@ def test_year_ts():
 @pytest.mark.parametrize(
     "model, obj, source",
     [
-        ("thermal", FR_GAZ, {"type": "thermal", "area": "fr", "cluster": "gaz"}),
+        (
+            "thermal_accurate",
+            FR_GAZ,
+            {"type": "thermal", "area": "fr", "cluster": "gaz"},
+        ),
         ("wind", FR, {"type": "wind", "area": "fr"}),
         # Several fields of the same object
         ("lt_storage", FR, {"type": "hydro", "area": "fr"}),

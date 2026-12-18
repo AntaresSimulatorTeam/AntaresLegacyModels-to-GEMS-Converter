@@ -37,7 +37,10 @@ from antares_gems_converter.input_converter.src.config import (
     MATRIX_TYPES_TO_GET_METHOD,
     OTHER_SERIES_FIELDS,
     SCENARIO_SERIES_FIELDS,
+    STUDY_ENTRY_TYPE,
+    STUDY_SETTING_ENUMS,
     TIMESERIES_NAME_TO_METHOD,
+    equals_value,
     is_series_key,
 )
 from antares_gems_converter.input_converter.src.data_preprocessing.data_classes import (
@@ -462,6 +465,17 @@ class TemplateParameter(ModifiedBaseModel):
             )
         return self
 
+    @property
+    def study_exclusions(self) -> list[ObjectSelector]:
+        """The `{type: study}` entries of `exclude`: if one matches the study
+        settings, the template applies to no object."""
+        return [e for e in self.exclude or [] if e.type == STUDY_ENTRY_TYPE]
+
+    @property
+    def object_exclusions(self) -> list[ObjectSelector]:
+        """The entries of `exclude` matched against each object."""
+        return [e for e in self.exclude or [] if e.type != STUDY_ENTRY_TYPE]
+
     def placeholder_attributes(self) -> dict[str, str]:
         """{placeholder: attribute of the object}: the placeholders declared
         and those they give (DERIVED_PLACEHOLDERS)."""
@@ -590,6 +604,11 @@ class ConversionTemplate(TemplateBody):
             raise ValueError(f"Template '{self.name}': terms must not be empty")
         placeholders = {*self.parameter.placeholder_attributes()}
         for parameter in self.term_parameters:
+            if parameter.study_exclusions:
+                raise ValueError(
+                    f"Template '{self.name}': only the template parameter "
+                    f"excludes {STUDY_ENTRY_TYPE} entries, not a parameter of terms"
+                )
             if parameter.type not in TERM_KINDS or parameter.terms is not None:
                 raise ValueError(
                     f"Template '{self.name}': a parameter of terms lists the "
@@ -649,6 +668,9 @@ class ConversionTemplate(TemplateBody):
                         f"Template '{self.name}': invalid {label}, only the ids "
                         f"can use placeholders, not filter"
                     )
+            if entry.type == STUDY_ENTRY_TYPE:
+                self._check_study_entry(key, label, entry)
+                continue
             # An area datum (load, hydro...) is not an object: it only filters
             # the areas
             is_datum = entry.type in AREA_DATA_TYPES
@@ -678,6 +700,25 @@ class ConversionTemplate(TemplateBody):
                     f"Template '{self.name}': {label} never matches, the "
                     f"parameter is a {parameter_kind}: only {parameter_kind} "
                     f"entries can set filter"
+                )
+
+    def _check_study_entry(self, key: str, label: str, entry: ObjectSelector) -> None:
+        """A study entry is in an exclude, with known values of the settings."""
+        # The entries of an include are alternatives: the objects of the
+        # others would be kept in any study
+        if key != "exclude":
+            raise ValueError(
+                f"Template '{self.name}': invalid {label}, a {STUDY_ENTRY_TYPE} "
+                f"entry only applies in exclude"
+            )
+        # A misspelt value would match no study
+        for setting, value in (entry.filter or {}).items():
+            enum = STUDY_SETTING_ENUMS.get(setting)
+            if enum and not any(equals_value(member, value) for member in enum):
+                raise ValueError(
+                    f"Template '{self.name}': invalid {label}, '{setting}' "
+                    f"takes one of {[member.value for member in enum]}, "
+                    f"got {value!r}"
                 )
 
     def _check_placeholders(

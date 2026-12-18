@@ -43,10 +43,8 @@ from antares_gems_converter.input_converter.src.data_preprocessing.preprocessing
 from antares_gems_converter.input_converter.src.deletion import delete_legacy_objects
 from antares_gems_converter.input_converter.src.logger import Logger
 from antares_gems_converter.input_converter.src.parsing import (
-    ConversionTemplate,
     ConversionValue,
     ObjectKind,
-    parse_conversion_template,
 )
 from antares_gems_converter.input_converter.src.templates import (
     StudyObject,
@@ -56,6 +54,7 @@ from antares_gems_converter.input_converter.src.templates import (
 from tests.input_converter.conftest import (
     LIB_PATHS,
     entry,
+    load_conversion_template,
     make_template,
     with_entries,
 )
@@ -67,15 +66,6 @@ TWIN_TERM = ConstraintTerm(
     data=ClusterData(area="y_twins", cluster="twin"), weight=-0.96
 )
 LEAP_HOURS = 8784
-RESOURCES = Path(__file__).parent / "resources" / "binding_constraints"
-TEST_LIB = str(RESOURCES / "test_binding_constraints.yml")
-
-
-def _bc_sum_template() -> ConversionTemplate:
-    """The test template after the spec: coefficient * sum of the fr thermal
-    generation <= rhs."""
-    with (RESOURCES / "bc_sum_hourly_less.yml").open() as file:
-        return parse_conversion_template(file)
 
 
 def _add_twin(study: Study) -> None:
@@ -148,6 +138,23 @@ def _bc(*terms: dict) -> dict:
             {},
             "only binding_constraint entries apply",
         ),
+        (
+            [
+                _bc(
+                    {
+                        **THERMAL_LIST,
+                        "exclude": [
+                            {
+                                "type": "study",
+                                "filter": {"unit_commitment_mode": "fast"},
+                            }
+                        ],
+                    }
+                )
+            ],
+            {},
+            "only the template parameter excludes study entries",
+        ),
     ],
 )
 def test_invalid_binding_constraint_template(
@@ -168,25 +175,46 @@ def test_binding_constraints_selected(local_study_w_thermal: Study):
     study.create_binding_constraint(
         name="bc_excluded", terms=[GAZ_TERM], properties=LESS
     )
-    # Not kept by the include filter: another operator, another time step
-    study.create_binding_constraint(
-        name="bc_greater",
-        terms=[GAZ_TERM],
-        properties=replace(LESS, operator=BindingConstraintOperator.GREATER),
-    )
-    study.create_binding_constraint(
-        name="bc_daily",
-        terms=[GAZ_TERM],
-        properties=replace(LESS, time_step=BindingConstraintFrequency.DAILY),
-    )
     template = with_entries(
-        _bc_sum_template(),
+        load_conversion_template("generation_constraint_hourly_less"),
         exclude=[entry("binding_constraint", binding_constraint_id="bc_excluded")],
     )
 
     objects = study_objects(template, study, study.get_areas(), logging.getLogger())
 
     assert [o.binding_constraint for o in objects] == ["bc"]
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "generation_constraint_hourly_less",
+        "generation_constraint_hourly_greater",
+        "generation_constraint_daily_less",
+        "generation_constraint_weekly_less",
+        "generation_constraint_weekly_greater",
+    ],
+)
+def test_generation_constraint_templates(local_study_w_thermal: Study, model: str):
+    # Each keeps the constraints of its time step and operator
+    study = local_study_w_thermal
+    for time_step in BindingConstraintFrequency:
+        for operator in BindingConstraintOperator:
+            study.create_binding_constraint(
+                name=f"{time_step.value}_{operator.value}",
+                terms=[GAZ_TERM],
+                properties=BindingConstraintProperties(
+                    time_step=time_step, operator=operator
+                ),
+            )
+
+    objects = study_objects(
+        load_conversion_template(model), study, study.get_areas(), logging.getLogger()
+    )
+
+    assert [o.binding_constraint for o in objects] == [
+        model.removeprefix("generation_constraint_")
+    ]
 
 
 GAZ = StudyObject(ObjectKind.THERMAL, area="fr", cluster="gaz")
@@ -477,10 +505,9 @@ def test_term_weight_operands(local_study_w_thermal: Study, tmp_path: Path):
 
 def test_hybrid_conversion(local_study_w_thermal: Study):
     study = local_study_w_thermal
-    _add_twin(study)
     study.create_binding_constraint(
         name="bc",
-        terms=[GAZ_TERM, TWIN_TERM],
+        terms=[GAZ_TERM],
         properties=replace(LESS, group="g"),
         less_term_matrix=pd.DataFrame(np.arange(2.0 * LEAP_HOURS).reshape(-1, 2)),
     )
@@ -492,49 +519,46 @@ def test_hybrid_conversion(local_study_w_thermal: Study):
         study_input=study.path,
         logger=Logger(__name__, study.path),
         mode="hybrid",
-        lib_paths=[*LIB_PATHS, TEST_LIB],
-        models_to_convert=["thermal"],
+        lib_paths=LIB_PATHS,
+        models_to_convert=["thermal_accurate", "generation_constraint_hourly_less"],
         output_path=study.path.parent / "converter_output",
     )
-    templates = converter.check_templates()
-    # Only the fr cluster: the twin area is deleted whole
-    templates["thermal"] = with_entries(
-        templates["thermal"],
-        include=[entry("area", area="fr")],
-    )
-    templates["bc_sum_hourly_less"] = _bc_sum_template()
 
-    system, groups = converter.system_and_scenario_groups(templates)
+    system, groups = converter.system_and_scenario_groups(converter.check_templates())
 
     constraint = next(c for c in system.components if c.id == "bc")
-    assert constraint.model == "test_binding_constraints.bc_sum_hourly_less"
+    assert constraint.model == "andromede-v1-models.generation_constraint_hourly_less"
     parameters = {p.id: p for p in constraint.parameters}
-    assert parameters["coefficient"].value == pytest.approx(0.96)
-    rhs = parameters["rhs"]
-    assert rhs.value == "rhs_bc" and rhs.time_dependent and rhs.scenario_dependent
-    series = converter.output_folder / "input" / "data-series" / "rhs_bc.tsv"
+    assert parameters["availability_coefficient"].value == pytest.approx(0)
+    rhs = parameters["right_hand_side"]
+    assert rhs.value == "right_hand_side_bc"
+    assert rhs.time_dependent and rhs.scenario_dependent
+    series = (
+        converter.output_folder / "input" / "data-series" / "right_hand_side_bc.tsv"
+    )
     assert pd.read_csv(series, sep="\t", header=None).shape == (8760, 2)
     assert groups["binding_constraint_bc_group"] == {0: 2}
     assert {
         (c.component1, c.port1, c.port2)
         for c in system.connections
         if c.component2 == "bc"
-    } == {("fr_thermal_gaz", "balance_port", "production")}
+    } == {
+        ("fr_thermal_gaz", "generation_constraint_port", "generation_constraint_port")
+    }
     # GemsPy resolves the components against their models and the connections
     # against their ports
     schemas = []
-    for lib in [*LIB_PATHS, TEST_LIB]:
+    for lib in LIB_PATHS:
         with open(lib) as file:
             schemas.append(parse_yaml_library(file))
     resolve_system(system, resolve_library(schemas))
     sb_file = converter.study.path / "settings" / "scenariobuilder.dat"
     assert "bc,g," in sb_file.read_text()
-    # The constraint is deleted before the cluster it references and the twin area
+    # The constraint is deleted before the cluster it references
     delete_legacy_objects(
         converter.study, converter.areas, converter.legacy_objects, converter.logger
     )
     assert not converter.study.get_binding_constraints()
     assert "gaz" not in converter.study.get_areas()["fr"].get_thermals()
-    assert "y_twins" not in converter.study.get_areas()
     # antares-craft clears the scenario builder entries of the group deleted
     assert "bc,g," not in sb_file.read_text()

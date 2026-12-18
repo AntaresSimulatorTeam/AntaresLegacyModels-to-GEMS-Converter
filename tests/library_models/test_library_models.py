@@ -9,9 +9,10 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # This file is part of the Antares project.
-"""E2E tests of library models that no conversion template uses (thermal_fast of
-antares_legacy_models.yml, models of andromede_v1_models.yml): small studies, with
-the area and load of antares_legacy_models.yml, solved with antares-modeler."""
+"""E2E tests of library models on their own, without conversion template
+(thermal_fast of antares_legacy_models.yml, models of andromede_v1_models.yml):
+small studies, with the area and load of antares_legacy_models.yml, solved with
+antares-modeler."""
 from pathlib import Path
 
 import numpy as np

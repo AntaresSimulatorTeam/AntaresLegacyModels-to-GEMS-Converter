@@ -9,7 +9,7 @@
 #
 # This file is part of the Antares project.
 
-# Configuration file to convert the must-run thermal clusters of an Antares study (the others: thermal.yml).
+# Configuration file to convert the must-run thermal clusters of an Antares study (the others: thermal_accurate.yml, thermal_milp.yml, thermal_fast.yml).
 
 template:
   name: thermal_must_run
@@ -22,7 +22,7 @@ template:
         cluster: ${thermal}
       exclude:
         - type: thermal
-          filter: {must_run: false} # converted by thermal.yml
+          filter: {must_run: false} # converted by thermal_accurate.yml, thermal_milp.yml or thermal_fast.yml
 
   components:
     - id: ${area}_thermal_${thermal}

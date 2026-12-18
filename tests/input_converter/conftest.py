@@ -21,11 +21,20 @@ from antares.craft.model.hydro import HydroProperties
 from antares.craft.model.link import Link
 from antares.craft.model.renewable import RenewableClusterProperties
 from antares.craft.model.st_storage import STStorageProperties
+from antares.craft.model.settings.advanced_parameters import (
+    AdvancedParametersUpdate,
+    UnitCommitmentMode,
+)
+from antares.craft.model.settings.study_settings import StudySettingsUpdate
 from antares.craft.model.study import Study, create_study_local
 from antares.craft.model.thermal import ThermalClusterProperties
 
 from antares_gems_converter.input_converter.src.parsing import ConversionTemplate
-from antares_gems_converter.input_converter.src.templates import available_templates
+from antares_gems_converter.input_converter.src.templates import (
+    DEFAULT_TEMPLATE_FOLDER,
+    available_templates,
+    discover_templates,
+)
 
 
 @pytest.fixture
@@ -41,11 +50,20 @@ def tmp_path(tmp_path) -> Path:
 @pytest.fixture
 def local_study(tmp_path) -> Study:
     """
-    Create an empty study
+    Create an empty study, in the accurate unit-commitment mode of the thermal
+    template (antares-craft defaults to fast)
     """
     study_name = "studyTest"
     study_version = "930"
-    return create_study_local(study_name, study_version, tmp_path.absolute())
+    study = create_study_local(study_name, study_version, tmp_path.absolute())
+    study.update_settings(
+        StudySettingsUpdate(
+            advanced_parameters=AdvancedParametersUpdate(
+                unit_commitment_mode=UnitCommitmentMode.ACCURATE
+            )
+        )
+    )
+    return study
 
 
 LIB_PATHS = [
@@ -57,6 +75,18 @@ LIB_PATHS = [
 ]
 
 BUILT_IN_TEMPLATES = available_templates(logging.getLogger(__name__))
+# Those converted by default (the equivalents of the Antares objects)
+DEFAULT_TEMPLATES = discover_templates(
+    DEFAULT_TEMPLATE_FOLDER, logging.getLogger(__name__)
+)
+
+# The templates of the thermal clusters: one per unit-commitment mode, and must-run
+THERMAL_MODELS = (
+    "thermal_accurate",
+    "thermal_milp",
+    "thermal_fast",
+    "thermal_must_run",
+)
 
 # One template per column of the misc_gen matrix, in their order
 MISC_GEN_MODELS = [
@@ -134,11 +164,7 @@ def exclude_battery_artefacts(
             else with_entries(
                 template,
                 exclude=BATTERY_AREAS_EXCLUDE
-                + (
-                    INJECTION_CLUSTERS_EXCLUDE
-                    if model in ("thermal", "thermal_must_run")
-                    else []
-                ),
+                + (INJECTION_CLUSTERS_EXCLUDE if model in THERMAL_MODELS else []),
             )
         )
         for model, template in templates.items()

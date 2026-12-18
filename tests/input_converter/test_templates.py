@@ -25,6 +25,11 @@ from antares.craft.model.renewable import (
     RenewableClusterProperties,
     TimeSeriesInterpretation,
 )
+from antares.craft.model.settings.advanced_parameters import (
+    AdvancedParametersUpdate,
+    UnitCommitmentMode,
+)
+from antares.craft.model.settings.study_settings import StudySettingsUpdate
 from antares.craft.model.study import Study, read_study_local
 from antares.craft.model.thermal import ThermalClusterProperties
 
@@ -36,8 +41,8 @@ from antares_gems_converter.input_converter.src.parsing import (
     ObjectKind,
 )
 from antares_gems_converter.input_converter.src.templates import (
-    ARTEFACT_TEMPLATE_FOLDER,
     DEFAULT_TEMPLATE_FOLDER,
+    REFERENCE_TEMPLATE_FOLDER,
     StudyObject,
     available_templates,
     check_include_matches_study,
@@ -75,7 +80,7 @@ THERMAL, RENEWABLE = (
 
 
 def test_template_files_are_named_after_their_template():
-    for folder in (DEFAULT_TEMPLATE_FOLDER, ARTEFACT_TEMPLATE_FOLDER):
+    for folder in (DEFAULT_TEMPLATE_FOLDER, REFERENCE_TEMPLATE_FOLDER):
         names = set(discover_templates(folder, LOGGER))
         assert names == {path.stem for path in folder.glob("*.yml")}
 
@@ -380,7 +385,7 @@ def _converter(
 @pytest.mark.parametrize("mode", ["full", "hybrid"])
 @pytest.mark.parametrize("excluding", [False, True])
 def test_exclusions_are_local(tmp_path: Path, mode: str, excluding: bool):
-    converter = _converter(tmp_path, mode, ["battery", "thermal", "link"])
+    converter = _converter(tmp_path, mode, ["battery", "thermal_accurate", "link"])
     templates = converter.check_templates()
     if excluding:
         templates = exclude_battery_artefacts(templates)
@@ -393,7 +398,7 @@ def test_exclusions_are_local(tmp_path: Path, mode: str, excluding: bool):
 
 
 def test_excluded_objects_stay_legacy_in_hybrid_mode(tmp_path: Path):
-    converter = _converter(tmp_path, "hybrid", ["thermal", "link"])
+    converter = _converter(tmp_path, "hybrid", ["thermal_accurate", "link"])
     system, _ = converter.system_and_scenario_groups(
         exclude_battery_artefacts(converter.check_templates())
     )
@@ -408,7 +413,7 @@ def test_excluded_objects_stay_legacy_in_hybrid_mode(tmp_path: Path):
 
 
 def test_instantiate_thermal():
-    template = load_conversion_template("thermal")
+    template = load_conversion_template("thermal_accurate")
     instance = template.instantiate(FR_GAZ.substitutions(template.parameter))
     component = instance.components[0]
     assert component.id == "fr_thermal_gaz"
@@ -552,9 +557,12 @@ def test_template_folder_warnings(tmp_path: Path, caplog: pytest.LogCaptureFixtu
     assert "['old.yaml']" in caplog.text and "has no conversion template" in caplog.text
 
 
-def test_renamed_model_fails_before_copy(tmp_path: Path):
-    with pytest.raises(ValueError, match="'hydro' .*renamed 'lt_storage'"):
-        _converter(tmp_path, "hybrid", ["hydro"])
+@pytest.mark.parametrize(
+    "former, name", [("hydro", "lt_storage"), ("thermal", "thermal_accurate")]
+)
+def test_renamed_model_fails_before_copy(tmp_path: Path, former: str, name: str):
+    with pytest.raises(ValueError, match=f"'{former}' .*renamed '{name}'"):
+        _converter(tmp_path, "hybrid", [former])
     assert not (tmp_path / "input" / "converter_output").exists()
 
 
@@ -571,8 +579,16 @@ def test_template_folder_needs_models(local_study: Study, tmp_path: Path):
 
 
 def test_select_templates():
-    selected = select_templates(BUILT_IN_TEMPLATES, ["wind", "thermal*", "thermal"])
-    assert list(selected) == ["wind", "thermal", "thermal_must_run"]
+    selected = select_templates(
+        BUILT_IN_TEMPLATES, ["wind", "thermal*", "thermal_accurate"]
+    )
+    assert list(selected) == [
+        "wind",
+        "thermal_accurate",
+        "thermal_fast",
+        "thermal_milp",
+        "thermal_must_run",
+    ]
     with pytest.raises(ValueError, match=r"Unknown model 'hydro_\*'"):
         select_templates(BUILT_IN_TEMPLATES, ["wind", "hydro_*"])
 
@@ -634,8 +650,104 @@ def test_must_run_clusters_go_to_thermal_must_run(local_study_w_thermal: Study):
         template = load_conversion_template(model)
         return [obj.cluster for obj in study_objects(template, study, areas, logger)]
 
-    assert clusters("thermal") == ["gaz"]
+    assert clusters("thermal_accurate") == ["gaz"]
     assert clusters("thermal_must_run") == ["nuke"]
+
+
+def _set_unit_commitment_mode(study: Study, mode: UnitCommitmentMode) -> None:
+    study.update_settings(
+        StudySettingsUpdate(
+            advanced_parameters=AdvancedParametersUpdate(unit_commitment_mode=mode)
+        )
+    )
+
+
+@pytest.mark.parametrize("mode", list(UnitCommitmentMode))
+def test_thermal_template_of_the_unit_commitment_mode(
+    local_study_w_thermal: Study, mode: UnitCommitmentMode, caplog
+):
+    study = local_study_w_thermal
+    _set_unit_commitment_mode(study, mode)
+    templates = {
+        UnitCommitmentMode.ACCURATE: "thermal_accurate",
+        UnitCommitmentMode.MILP: "thermal_milp",
+        UnitCommitmentMode.FAST: "thermal_fast",
+    }
+    caplog.set_level(logging.INFO)
+
+    for template_mode, model in templates.items():
+        expected = [("fr", "gaz")] if template_mode == mode else []
+        assert _selected(load_conversion_template(model), study) == expected, model
+    assert "the study settings match its exclude entry" in caplog.text
+    assert f"{{'unit_commitment_mode': '{mode.value}'}}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "key, study_entry, error",
+    [
+        # Ids would be ignored
+        (
+            "exclude",
+            entry("study", area="fr", filter={"unit_commitment_mode": "fast"}),
+            "only some of filter",
+        ),
+        (
+            "exclude",
+            entry("study", filter={"unit_commitment": "fast"}),
+            r"unknown study filter keys \['unit_commitment'\]",
+        ),
+        # A misspelt value would match no study, also of an optional enum
+        (
+            "exclude",
+            entry("study", filter={"unit_commitment_mode": "acurate"}),
+            "takes one of",
+        ),
+        (
+            "exclude",
+            entry("study", filter={"initial_reservoir_levels": "cold strat"}),
+            "takes one of",
+        ),
+        # Its alternatives would be kept in any study
+        (
+            "include",
+            entry("study", filter={"unit_commitment_mode": "fast"}),
+            "only applies in exclude",
+        ),
+    ],
+)
+def test_invalid_study_entry(key: str, study_entry: dict, error: str):
+    with pytest.raises(ValueError, match=error):
+        make_template([{**THERMAL, key: [study_entry]}])
+
+
+def test_study_entry_compares_enums_case_insensitively(local_study_w_thermal: Study):
+    study = local_study_w_thermal
+    template = make_template(
+        [
+            {
+                **THERMAL,
+                "exclude": [entry("study", filter={"unit_commitment_mode": "MILP"})],
+            }
+        ]
+    )
+    assert _selected(template, study) == [("fr", "gaz")]
+    _set_unit_commitment_mode(study, UnitCommitmentMode.MILP)
+    assert _selected(template, study) == []
+
+
+def test_study_entry_applies_before_the_include(local_study_w_thermal: Study):
+    study = local_study_w_thermal
+    template = with_entries(
+        load_conversion_template("thermal_accurate"),
+        include=[entry("area", area="fr"), entry("area", area="frr")],
+    )
+    with pytest.raises(ValueError, match="match no thermal"):
+        check_include_matches_study(template, study, study.get_areas(), LOGGER)
+    # thermal_accurate does not apply to a fast study: nothing is selected, and
+    # its include matching nothing is right
+    _set_unit_commitment_mode(study, UnitCommitmentMode.FAST)
+    assert _selected(template, study) == []
+    check_include_matches_study(template, study, study.get_areas(), LOGGER)
 
 
 def test_production_factor_clusters_go_to_their_template(local_study_w_areas: Study):
@@ -652,6 +764,49 @@ def test_production_factor_clusters_go_to_their_template(local_study_w_areas: St
     ]
     template = load_conversion_template("renewable_production_factor")
     assert _selected(template, study) == [("fr", "production_factor")]
+
+
+@pytest.mark.parametrize("interpretation", list(TimeSeriesInterpretation))
+def test_curtailment_shares_the_renewable_series(
+    local_study_w_areas: Study, tmp_path: Path, interpretation: TimeSeriesInterpretation
+):
+    study = local_study_w_areas
+    wind = study.get_areas()["fr"].create_renewable_cluster(
+        "wind",
+        RenewableClusterProperties(
+            ts_interpretation=interpretation, nominal_capacity=10, unit_count=2
+        ),
+    )
+    wind.set_series(pd.DataFrame(np.arange(2.0 * 8760).reshape(-1, 2) / (2 * 8760)))
+    sb = study.get_scenario_builder()
+    sb.renewable.get_cluster("fr", "wind").set_new_scenario([2])
+    study.set_scenario_builder(sb)
+    suffix = interpretation.value.replace("-", "_")
+    converter = AntaresStudyConverter(
+        study_input=study,
+        logger=LOGGER,
+        mode="hybrid",
+        lib_paths=LIB_PATHS,
+        models_to_convert=[f"renewable_{suffix}", f"renewable_curtailment_{suffix}"],
+        output_path=tmp_path / "output",
+    )
+
+    system, groups = converter.system_and_scenario_groups(converter.check_templates())
+
+    # Both components draw the same series of the same group
+    assert {c.id: c.scenario_group for c in system.components} == {
+        "fr_renewable_wind": "renewable_fr_wind_group",
+        "fr_renewable_curtailment_wind": "renewable_fr_wind_group",
+    }
+    assert groups == {"renewable_fr_wind_group": {0: 2}}
+    data_series = converter.output_folder / "input" / "data-series"
+    generation, curtailed = (
+        pd.read_csv(data_series / f"available_power_{id_}.tsv", sep="\t", header=None)
+        for id_ in ("fr_renewable_wind", "fr_renewable_curtailment_wind")
+    )
+    pd.testing.assert_frame_equal(generation, curtailed)
+    # Only the renewable template deletes the legacy cluster
+    assert len(converter.legacy_objects) == 1
 
 
 @pytest.fixture
@@ -692,19 +847,21 @@ def test_include_selects(study_w_clusters: Study):
     area = _with_include("area", entry("area", area="it"), entry("area", area="fr"))
     assert _selected(area, study_w_clusters) == ["fr", "it"]
     # A named cluster
-    thermal = _with_include("thermal", entry("thermal", area="fr", cluster="coal"))
+    thermal = _with_include(
+        "thermal_accurate", entry("thermal", area="fr", cluster="coal")
+    )
     assert _selected(thermal, study_w_clusters) == [("fr", "coal")]
     link = _with_include("link", entry("link", link="at / fr"))
     assert _selected(link, study_w_clusters) == ["at / fr"]
     # A pattern, in every area
-    thermal = _with_include("thermal", entry("thermal", cluster="it_*"))
+    thermal = _with_include("thermal_accurate", entry("thermal", cluster="it_*"))
     assert _selected(thermal, study_w_clusters) == [("fr", "it_gaz"), ("it", "it_gaz")]
     # The area of the cluster: not the cluster it_gaz of fr
-    thermal = _with_include("thermal", entry("thermal", cluster="${area}_*"))
+    thermal = _with_include("thermal_accurate", entry("thermal", cluster="${area}_*"))
     assert _selected(thermal, study_w_clusters) == [("it", "it_gaz")]
     # The union of the entries: all of fr, and only coal in it
     thermal = _with_include(
-        "thermal",
+        "thermal_accurate",
         entry("area", area="fr"),
         entry("thermal", area="it", cluster="coal"),
     )
@@ -718,7 +875,7 @@ def test_include_selects(study_w_clusters: Study):
 
 def test_exclude_applies_after_include(study_w_clusters: Study):
     thermal = _with_include(
-        "thermal",
+        "thermal_accurate",
         entry("area", area="fr"),
         entry("area", area="it"),
         exclude=[
@@ -737,11 +894,11 @@ def test_selection_by_cluster_properties(study_w_clusters: Study):
     )
     # Strings compared case-insensitively
     nuclear = entry("thermal", filter={"group": "NUCLEAR"})
-    thermal = _with_include("thermal", nuclear)
+    thermal = _with_include("thermal_accurate", nuclear)
     assert _selected(thermal, study_w_clusters) == [("fr", "epr"), ("it", "nuke")]
     # Narrowed down to an area
     fr_nuclear = entry("thermal", filter={"group": "nuclear"}, area="fr")
-    thermal = _with_include("thermal", fr_nuclear)
+    thermal = _with_include("thermal_accurate", fr_nuclear)
     assert _selected(thermal, study_w_clusters) == [("fr", "epr")]
 
 
@@ -779,7 +936,9 @@ def test_selection_by_cluster_series(study_w_clusters: Study):
     coal = study_w_clusters.get_areas()["fr"].get_thermals()["coal"]
     coal.set_series(pd.DataFrame(np.ones((8760, 1))))
     no_series = entry("thermal", filter={"thermal_series": None})
-    thermal = with_entries(load_conversion_template("thermal"), exclude=[no_series])
+    thermal = with_entries(
+        load_conversion_template("thermal_accurate"), exclude=[no_series]
+    )
     assert _selected(thermal, study_w_clusters) == [("fr", "coal")]
 
 
@@ -806,7 +965,7 @@ def test_user_include_keeps_the_must_run_split(study_w_clusters: Study):
         # fr / at is not an antares-craft link id: at / fr is
         ("link", [entry("link", link="fr / at")], "match no link"),
         # An area with no cluster of the template's type
-        ("thermal", [entry("area", area="at")], "'at'}\\] match no thermal"),
+        ("thermal_accurate", [entry("area", area="at")], "'at'}\\] match no thermal"),
     ],
 )
 def test_include_must_match_the_study(
@@ -825,7 +984,7 @@ def test_include_must_match_the_study(
 def test_include_checked_before_exclude(study_w_clusters: Study):
     # An entry whose objects are all excluded is valid
     thermal = _with_include(
-        "thermal",
+        "thermal_accurate",
         entry("thermal", area="it", cluster="coal"),
         exclude=[entry("area", area="it")],
     )
@@ -839,7 +998,9 @@ def test_include_filter_only_may_match_nothing(
     study_w_clusters: Study, caplog: pytest.LogCaptureFixture
 ):
     # No id to misspell: e.g. a study without a cluster of this group
-    thermal = _with_include("thermal", entry("thermal", filter={"group": "no_such"}))
+    thermal = _with_include(
+        "thermal_accurate", entry("thermal", filter={"group": "no_such"})
+    )
     check_include_matches_study(
         thermal, study_w_clusters, study_w_clusters.get_areas(), logging.getLogger()
     )
@@ -850,7 +1011,9 @@ def test_include_filter_only_may_match_nothing(
 def test_included_disabled_cluster(study_w_clusters: Study):
     areas = study_w_clusters.get_areas()
     areas["fr"].create_thermal_cluster("off", ThermalClusterProperties(enabled=False))
-    thermal = _with_include("thermal", entry("thermal", area="fr", cluster="off"))
+    thermal = _with_include(
+        "thermal_accurate", entry("thermal", area="fr", cluster="off")
+    )
     # It exists, so including it is not an error (it is skipped when converted)
     check_include_matches_study(thermal, study_w_clusters, areas, logging.getLogger())
 

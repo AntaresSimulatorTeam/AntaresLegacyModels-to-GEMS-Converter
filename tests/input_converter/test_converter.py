@@ -60,6 +60,7 @@ from gems_craft.study.parsing import (
 from gems_craft_hybrid.study.parsing import HybridSystemSchema
 from tests.input_converter.conftest import (
     BUILT_IN_TEMPLATES,
+    DEFAULT_TEMPLATES,
     MISC_GEN_MODELS,
     create_dataframe_from_constant,
     exclude_battery_artefacts,
@@ -507,7 +508,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        resource_content = load_conversion_template("thermal")
+        resource_content = load_conversion_template("thermal_accurate")
 
         result = converter.apply_conversion_template(resource_content)
         thermals_components = result.components
@@ -720,7 +721,7 @@ class TestConverter:
         converter = self._init_converter_from_study(
             local_study_w_thermal, model_list=[]
         )
-        resource_content = load_conversion_template("thermal")
+        resource_content = load_conversion_template("thermal_accurate")
 
         with caplog.at_level("WARNING"):
             result = converter.apply_conversion_template(resource_content)
@@ -779,7 +780,7 @@ class TestConverter:
         )
         converter = self._init_converter_from_study(
             local_study_with_st_storage,
-            model_list=["thermal", "st_storage"],
+            model_list=["thermal_accurate", "st_storage"],
             mode="hybrid",
         )
         system, _ = converter.system_and_scenario_groups(converter.check_templates())
@@ -1570,7 +1571,7 @@ class TestConverter:
         # so the GEMS load gets the suffix. The legacy thermal cluster is
         # deleted: the GEMS thermal cluster keeps the legacy id.
         converter = self._init_converter_from_study(
-            fr_load, model_list=["load", "thermal"], mode="hybrid"
+            fr_load, model_list=["load", "thermal_accurate"], mode="hybrid"
         )
         system, _ = converter.system_and_scenario_groups(converter.check_templates())
 
@@ -1656,7 +1657,7 @@ class TestConverter:
             ],
         )
         converter = self._init_converter_from_study(
-            local_study_w_thermal, model_list=["thermal"], mode="hybrid"
+            local_study_w_thermal, model_list=["thermal_accurate"], mode="hybrid"
         )
 
         with pytest.raises(ValueError, match="'gaz'.*\n.*'bc_gaz'"):
@@ -1700,14 +1701,14 @@ class TestConverter:
 
     def test_template_with_missing_property(self, local_study_w_areas: Study):
         converter = self._init_converter_from_study(
-            local_study_w_areas, model_list=["thermal"]
+            local_study_w_areas, model_list=["thermal_accurate"]
         )
         templates = dict(converter.selected_templates)
-        thermal_component = templates["thermal"].components[0]
+        thermal_component = templates["thermal_accurate"].components[0]
         properties = [
             prop for prop in thermal_component.properties if prop.id != "carrier"
         ]
-        templates["thermal"] = templates["thermal"].model_copy(
+        templates["thermal_accurate"] = templates["thermal_accurate"].model_copy(
             update={
                 "components": [
                     thermal_component.model_copy(update={"properties": properties})
@@ -1718,7 +1719,7 @@ class TestConverter:
         with pytest.raises(ValueError) as error:
             check_converted_models_are_in_libs(templates, converter.lib_paths)
         assert str(error.value).endswith(
-            "- template 'thermal', component '${area}_thermal_${thermal}',"
+            "- template 'thermal_accurate', component '${area}_thermal_${thermal}',"
             " model 'antares_legacy_models.thermal_accurate': missing property(s) ['carrier']"
         )
 
@@ -1795,7 +1796,10 @@ class TestConverter:
             output_path,
             "full",
             MODEL_LIST_WITH_BASE,
-            model_list=[model for model in BUILT_IN_TEMPLATES if model != "lt_storage"],
+            model_list=[
+                *(model for model in DEFAULT_TEMPLATES if model != "lt_storage"),
+                "battery",
+            ],
         )
         obtained_sys, _ = converter.system_and_scenario_groups(
             exclude_battery_artefacts(converter.check_templates())

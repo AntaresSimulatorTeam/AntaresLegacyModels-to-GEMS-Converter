@@ -16,12 +16,13 @@ import pytest
 from antares.craft.model.study import Study
 
 from antares_gems_converter.input_converter.src.converter import AntaresStudyConverter
-from tests.input_converter.conftest import BUILT_IN_TEMPLATES, LIB_PATHS
+from tests.input_converter.conftest import DEFAULT_TEMPLATES, LIB_PATHS
 
 
 @pytest.mark.parametrize(
     "mode, not_converted",
-    [("full", {"battery"}), ("hybrid", {"battery", "area"})],
+    # Not the templates of reference_models/ (battery...): only if listed
+    [("full", set()), ("hybrid", {"area"})],
 )
 def test_default_models(
     local_study_w_areas: Study, tmp_path: Path, mode: str, not_converted: set[str]
@@ -34,6 +35,6 @@ def test_default_models(
         # The library of the Antares legacy models is enough
         lib_paths=LIB_PATHS[:1],
     )
-    assert set(converter.selected_templates) == set(BUILT_IN_TEMPLATES) - not_converted
+    assert set(converter.selected_templates) == set(DEFAULT_TEMPLATES) - not_converted
     converter.process_all()
     assert converter.output_system_path.is_file()

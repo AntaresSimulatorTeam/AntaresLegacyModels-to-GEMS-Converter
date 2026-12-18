@@ -72,7 +72,7 @@ def area_connection_test_procedure(
     assert rel_gap < rel_accuracy
 
 
-@pytest.mark.parametrize("models", [["load"], ["load", "thermal"]])
+@pytest.mark.parametrize("models", [["load"], ["load", "thermal_accurate"]])
 def test_unsupplied_energy_with_converted_load(
     models: list[str], auto_generated_studies_path: Path, antares_exec_folder: Path
 ) -> None:
@@ -125,7 +125,7 @@ def test_spillage_of_imports_with_converted_link(
     "models",
     [
         ["st_storage"],
-        ["st_storage", "link", "load", "misc_gen_*", "thermal"],
+        ["st_storage", "link", "load", "misc_gen_*", "thermal_accurate"],
     ],
 )
 def test_spillage_of_imports_charging_converted_storage(
