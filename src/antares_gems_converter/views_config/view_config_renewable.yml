@@ -14,4 +14,6 @@ view:
     # to be filled in
 
   metrics: # metrics selected among the catalogs, as <catalog_id>.<metric_id>: keep only the ones needed
+    - id: antares_legacy_renewable_cluster_catalog.AVAILABLE_GENERATION
+    - id: antares_legacy_renewable_cluster_catalog.CURTAILMENT
     - id: antares_legacy_renewable_cluster_catalog.GENERATION

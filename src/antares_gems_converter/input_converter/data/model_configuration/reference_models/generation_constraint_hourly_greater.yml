@@ -1,0 +1,67 @@
+#
+# See AUTHORS.txt
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# This file is part of the Antares project.
+
+# The hourly binding constraints of operator greater of an Antares study on thermal
+# clusters: the sum of the generation of their clusters >= the right-hand side, at each hour.
+#   - only the thermal terms are converted, each with weight 1: the converter checks neither
+#     the weights nor the offsets, and does not convert the link terms. Restrict the
+#     constraints with include / exclude in a user template if the study has others;
+#   - the clusters of the terms must be converted too (thermal_accurate, thermal_milp or thermal_fast,
+#     whose component ids this template uses), else the conversion fails on the connections;
+#   - availability_coefficient has no legacy counterpart: 0;
+#   - the legacy constraint is deleted in hybrid mode, before the clusters it references.
+
+template:
+  name: generation_constraint_hourly_greater
+  generator-version-compatibility: X.Y #TODO: find this information
+  model: andromede-v1-models.generation_constraint_hourly_greater
+  template-parameters:
+    - type: binding_constraint
+      placeholders:
+        binding_constraint: ${binding_constraint}
+      include:
+        - type: binding_constraint
+          filter: {time_step: hourly, operator: greater}
+      terms:
+        - type: thermal
+          placeholders:
+            area: ${area}
+            cluster: ${thermal}
+
+  components:
+    - id: ${binding_constraint}
+      scenario-group: binding_constraint_${binding_constraint}_group
+      parameters:
+        - id: right_hand_side
+          time-dependent: true
+          scenario-dependent: true
+          value:
+            object-properties:
+              type: binding_constraint
+              binding-constraint-id: ${binding_constraint}
+              field: rhs
+        - id: availability_coefficient
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+
+  # Repeated for each thermal term of the constraint
+  connections:
+    - component1: ${area}_thermal_${thermal}
+      port1: generation_constraint_port
+      component2: ${binding_constraint}
+      port2: generation_constraint_port
+      modes: [full, hybrid]
+
+  legacy-objects-to-delete:
+    - type: binding_constraint
+      binding-constraint-id: ${binding_constraint}

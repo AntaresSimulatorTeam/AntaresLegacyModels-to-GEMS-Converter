@@ -91,7 +91,7 @@ def test_view_configs_are_compatible_with_views_builder(taxonomy_id, tmp_path):
     some, as for a study.
 
     Limits: a model without a taxonomy category is not checked against the taxonomy
-    (e.g. the models of `andromede_v1_models.yml`).
+    (e.g. most models of `andromede_v1_models.yml`).
     """
     view_files = files_declaring(taxonomy_id, VIEW_CONFIG_FILES)
     catalog_files = files_declaring(taxonomy_id, CATALOG_FILES)

@@ -51,7 +51,7 @@ system:
           time-dependent: true
           value: load_fr
     - id: fr_fr_nuclear_epr
-      model: antares_legacy_models.thermal
+      model: antares_legacy_models.thermal_fast
       parameters:
         - id: p_min_cluster
           scenario-dependent: true

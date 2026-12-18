@@ -77,7 +77,7 @@ def thermal_test_procedure(
     exec_folder: Path,
     cluster_data_frame: Optional[pd.DataFrame] = None,
     modulation_data_frame: Optional[pd.DataFrame] = None,
-    models: tuple[str, ...] = ("thermal",),
+    models: tuple[str, ...] = ("thermal_accurate",),
 ) -> None:
     if type(cluster_data_frame) == NoneType:
         cluster_data_frame = pd.DataFrame(
@@ -248,7 +248,7 @@ def test_nominal_capacity(
         cluster_data_frame_base,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -343,7 +343,7 @@ def test_startup_cost(
         cluster_data_frame_base,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -414,7 +414,7 @@ def test_fixed_cost(
         cluster_data_frame_base,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -483,7 +483,7 @@ def test_marginal_cost_marketbid_equals(
         cluster_data_frame_base,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -555,7 +555,7 @@ def test_min_down_time(
         cluster_data_frame_base,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -632,7 +632,7 @@ def test_min_up_time(
         cluster_data_frame_base,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -707,7 +707,7 @@ def test_min_stable_power(
         cluster_data_frame_base,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -808,7 +808,7 @@ def test_availability_with_min_stable_power(
         modulation_data_frame=pd.DataFrame(modulation),
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -898,7 +898,7 @@ def test_must_run(
         LOAD_FILES_DIR / load_time_serie_file,
         antares_exec_folder,
         cluster_data_frame=pd.DataFrame(200 * random_availability_ratio(seed=1000)),
-        models=("thermal", "thermal_must_run"),
+        models=("thermal_accurate", "thermal_must_run"),
     )
 
 
@@ -961,7 +961,7 @@ def test_spinning(
         modulation_data_frame=pd.DataFrame(modulation),
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER
@@ -1027,7 +1027,7 @@ def test_disabled_cluster(
         cluster_data_frame,
     )
     orig_path_base, conv_path_base = convert_study(
-        auto_generated_studies_path, study_name_base, ["thermal"]
+        auto_generated_studies_path, study_name_base, ["thermal_accurate"]
     )
     rel_gap_base = first_optim_relgap(
         antares_exec_folder, orig_path_base, conv_path_base, THERMAL_TEST_SOLVER

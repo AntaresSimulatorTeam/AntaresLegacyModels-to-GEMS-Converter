@@ -12,15 +12,18 @@
 # Configuration file to convert a complex modelling artefact in an Antares study into an Andromede model.
 
 template:
-  name: thermal
+  name: thermal_accurate
   generator-version-compatibility: X.Y #TODO: find this information
-  model: antares_legacy_models.thermal
+  model: antares_legacy_models.thermal_accurate
   template-parameters:
     - type: thermal
       placeholders:
         area: ${area}
         cluster: ${thermal}
       exclude:
+        # The other unit-commitment modes: converted by thermal_milp.yml and thermal_fast.yml
+        - {type: study, filter: {unit_commitment_mode: milp}}
+        - {type: study, filter: {unit_commitment_mode: fast}}
         - type: thermal
           filter: {must_run: true} # converted by thermal_must_run.yml
 

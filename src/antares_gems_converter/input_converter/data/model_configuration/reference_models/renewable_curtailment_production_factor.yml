@@ -1,0 +1,123 @@
+#
+# See AUTHORS.txt
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# This file is part of the Antares project.
+
+# Curtailment of the renewable clusters of an Antares study whose series are production factors in [0, 1]
+# (the others: renewable_curtailment_power_generation.yml), in 5 bands. The legacy cluster, or the component
+# renewable_production_factor converts it to, still injects its whole generation: the component
+# withdraws the curtailed part. It shares the scenario group of that component, so both
+# read the same series.
+# The bands have no legacy counterpart: their costs and shares are 0 (no curtailment).
+# Copy this template to a user template_folder, under another name, to set them.
+
+template:
+  name: renewable_curtailment_production_factor
+  generator-version-compatibility: X.Y #TODO: find this information
+  model: andromede-v1-models.renewable_curtailment_bands
+  template-parameters:
+    - type: renewable
+      placeholders:
+        area: ${area}
+        cluster: ${renewable}
+      exclude:
+        - type: renewable
+          filter: {ts_interpretation: power-generation} # converted by renewable_curtailment_power_generation.yml
+
+  components:
+    - id: ${area}_renewable_curtailment_${renewable}
+      scenario-group: renewable_${area}_${renewable}_group # that of the renewable component
+      parameters:
+        - id: available_power # production factor * nominal capacity * unit count
+          time-dependent: true
+          scenario-dependent: true
+          value:
+            object-properties:
+              type: renewable
+              area: ${area}
+              cluster: ${renewable}
+              field: renewable_series
+            operation:
+              multiply-by:
+                - {type: renewable, area: "${area}", cluster: "${renewable}", field: nominal_capacity}
+                - {type: renewable, area: "${area}", cluster: "${renewable}", field: unit_count}
+        - id: generation_cost_1
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: curtailable_share_1
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: generation_cost_2
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: curtailable_share_2
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: generation_cost_3
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: curtailable_share_3
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: generation_cost_4
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: curtailable_share_4
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: generation_cost_5
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: curtailable_share_5
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+      properties:
+        - id: technology
+          value:
+            object-properties:
+              type: renewable
+              area: ${area}
+              cluster: ${renewable}
+              field: group
+        - id: name
+          value:
+            constant: ${renewable}
+
+  # For full modeler mode
+  connections:
+    - component1: ${area}_renewable_curtailment_${renewable}
+      port1: balance_port
+      component2: ${area}_node
+      port2: balance_port
+
+  # For hybrid mode; no legacy object to delete: the legacy cluster stays
+  area-connections:
+    - component: ${area}_renewable_curtailment_${renewable}
+      port: balance_port
+      area: ${area}

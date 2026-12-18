@@ -25,7 +25,7 @@ system:
         - id: carrier
           value: electricity
     - id: fr_thermal_fr_nuclear_epr
-      model: antares_legacy_models.thermal
+      model: antares_legacy_models.thermal_fast
       parameters:
         - id: cluster_min_gen_modulation
           scenario-dependent: false

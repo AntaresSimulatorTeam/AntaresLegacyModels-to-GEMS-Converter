@@ -133,6 +133,27 @@ def test_hybrid_conversion(study_w_constraints: Study):
     assert not converter.study.get_areas()["fr"].get_st_storages()
 
 
+def test_mccormick_storage_keeps_its_constraints(study_w_constraints: Study):
+    # Same component id as st_storage: the constraint templates connect to it
+    converter = _converter(
+        study_w_constraints,
+        "hybrid",
+        ["st_storage_mccormick", "st_storage_constraint_*"],
+    )
+    system, _ = converter.system_and_scenario_groups(converter.check_templates())
+
+    storage = next(c for c in system.components if c.id == STORAGE_ID)
+    assert storage.model == "andromede-v1-models.short_term_storage_mccormick"
+    parameters = {p.id: p.value for p in storage.parameters}
+    # No legacy counterpart: the legacy behaviour
+    for parameter in ("hurdle_cost", "is_mccormick_cut", "withdrawal_at_max_injection"):
+        assert parameters[parameter] == 0
+    assert len(system.connections) == 4
+    assert {(c.component1, c.port1) for c in system.connections} == {
+        (STORAGE_ID, "storage_port")
+    }
+
+
 @pytest.mark.parametrize(
     "mode, simulation_start, first_hour",
     # The weeks start on the first simulated day, in both modes

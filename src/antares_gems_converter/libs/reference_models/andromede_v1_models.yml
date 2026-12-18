@@ -13,13 +13,12 @@
 library:
   id: andromede-v1-models
   description: Andromede V1 model library
+  version: "2.0.0"
   taxonomy: antares_legacy_taxonomy
+  # The flow and generation_constraint port types are those of antares_legacy_models, so that the
+  # components of both libraries can be connected, and connected to legacy areas in HYBRID mode:
+  # always load both.
 
-  port-types:
-    - id: flow
-      description: A port which transfers power flow
-      fields:
-        - id: flow
   models:
     - id: dsr
       parameters:
@@ -43,6 +42,12 @@ library:
         - port: balance_port
           field: flow
           definition: -max_load + curtailment
+        - port: balance_port
+          field: spillage_bound
+          definition: 0
+        - port: balance_port
+          field: unsupplied_energy_bound
+          definition: max_load - curtailment # The load not curtailed, as for antares_legacy_models.load
 
 
     - id: electrolyser
@@ -66,9 +71,21 @@ library:
         - port: power_port
           field: flow
           definition: -power
+        - port: power_port
+          field: spillage_bound
+          definition: 0
+        - port: power_port
+          field: unsupplied_energy_bound
+          definition: 0
         - port: hydrogen_port
           field: flow
           definition: efficiency * power
+        - port: hydrogen_port
+          field: spillage_bound
+          definition: 0
+        - port: hydrogen_port
+          field: unsupplied_energy_bound
+          definition: 0
 
     - id: battery
       parameters:
@@ -121,9 +138,382 @@ library:
         - port: injection_port
           field: flow
           definition: p_withdrawal - p_injection
+        - port: injection_port
+          field: spillage_bound
+          definition: p_withdrawal # Withdrawn energy may be spilled, as for antares_legacy_models.short_term_storage
+        - port: injection_port
+          field: unsupplied_energy_bound
+          definition: 0
       constraints:
         - id: level_equation
-          expression: level[t+1] = level + efficiency_injection * p_injection - efficiency_withdrawal * p_withdrawal 
+          expression: level[t+1] = level + efficiency_injection * p_injection - efficiency_withdrawal * p_withdrawal
       objective-contributions:
         - id: obj
           expression: sum(marginal_cost * p_injection)
+
+    # antares_legacy_models.short_term_storage, plus a hurdle cost on both flows and McCormick
+    # cuts against simultaneous injection and withdrawal. Daily cycle limits are additional
+    # constraints of the storage (short_term_storage_constraint_less, on storage_port).
+    - id: short_term_storage_mccormick
+      taxonomy-category: short_term_storage
+      parameters:
+        - id: reservoir_capacity
+          time-dependent: false
+          scenario-dependent: false
+        - id: nominal_injection_capacity
+          time-dependent: false
+          scenario-dependent: false
+        - id: nominal_withdrawal_capacity
+          time-dependent: false
+          scenario-dependent: false
+        - id: injection_efficiency
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_efficiency
+          time-dependent: false
+          scenario-dependent: false
+        - id: lower_rule_curve
+          time-dependent: true
+          scenario-dependent: true
+        - id: upper_rule_curve
+          time-dependent: true
+          scenario-dependent: true
+        - id: max_injection_modulation
+          time-dependent: true
+          scenario-dependent: true
+        - id: max_withdrawal_modulation
+          time-dependent: true
+          scenario-dependent: true
+        - id: inflows
+          time-dependent: true
+          scenario-dependent: true
+        - id: initial_level
+          time-dependent: false
+          scenario-dependent: true
+        - id: injection_cost
+          time-dependent: true
+          scenario-dependent: true
+        - id: withdrawal_cost
+          time-dependent: true
+          scenario-dependent: true
+        - id: level_cost
+          time-dependent: true
+          scenario-dependent: true
+        - id: is_overflow_allowed
+          time-dependent: false
+          scenario-dependent: false
+        - id: is_injection_variation_penalized
+          time-dependent: false
+          scenario-dependent: false
+        - id: is_withdrawal_variation_penalized
+          time-dependent: false
+          scenario-dependent: false
+        - id: injection_variation_penalty
+          time-dependent: true
+          scenario-dependent: true
+        - id: withdrawal_variation_penalty
+          time-dependent: true
+          scenario-dependent: true
+        - id: overflow_cost
+          time-dependent: false
+          scenario-dependent: false
+        - id: is_initial_level_optimized
+          time-dependent: false
+          scenario-dependent: false
+        - id: hurdle_cost # On injection and withdrawal, against simultaneous injection and withdrawal
+          time-dependent: false
+          scenario-dependent: false
+        - id: is_mccormick_cut # 1 to add the McCormick cut, 0 otherwise
+          time-dependent: false
+          scenario-dependent: false
+        - id: withdrawal_at_max_injection # Withdrawal allowed by the cut at maximum injection: 0 for the usual cut (620 for Grand'Maison)
+          time-dependent: false
+          scenario-dependent: false
+      variables:
+        - id: injection_power
+          lower-bound: 0
+          upper-bound: max_injection_modulation * nominal_injection_capacity
+          variable-type: continuous
+        - id: withdrawal_power
+          lower-bound: 0
+          upper-bound: max_withdrawal_modulation * nominal_withdrawal_capacity
+          variable-type: continuous
+        - id: level
+          lower-bound: lower_rule_curve * reservoir_capacity
+          upper-bound: upper_rule_curve * reservoir_capacity
+          variable-type: continuous
+        - id: overflow
+          lower-bound: 0
+          upper-bound: reservoir_capacity * is_overflow_allowed
+          variable-type: continuous
+        - id: injection_variation
+          lower-bound: 0
+          variable-type: continuous
+        - id: withdrawal_variation
+          lower-bound: 0
+          variable-type: continuous
+      ports:
+        - id: balance_port
+          type: flow
+        - id: storage_port # To the additional constraints of the storage
+          type: storage
+      port-field-definitions:
+        - port: balance_port
+          field: flow
+          definition: withdrawal_power - injection_power
+        - port: balance_port
+          field: spillage_bound
+          definition: withdrawal_power # Withdrawn energy may be spilled, injected energy does not reduce the bound
+        - port: balance_port
+          field: unsupplied_energy_bound
+          definition: 0
+        - port: storage_port
+          field: injection_power
+          definition: injection_power
+        - port: storage_port
+          field: withdrawal_power
+          definition: withdrawal_power
+      constraints:
+        - id: initial_level_constraint
+          expression: level[167] * (1 - is_initial_level_optimized) = initial_level * reservoir_capacity * (1 - is_initial_level_optimized) # 167 = last timestep of the week (168h - 1); enforces end-of-week level target; becomes 0 = 0 when is_initial_level_optimized = 1
+        - id: level_equation
+          expression: level = level[t-1] + injection_efficiency * injection_power - withdrawal_efficiency * withdrawal_power + inflows - overflow
+        - id: up_injection_variation
+          expression: injection_variation >= injection_power[t+1] - injection_power
+        - id: down_injection_variation
+          expression: injection_variation >= injection_power - injection_power[t+1]
+        - id: up_withdrawal_variation
+          expression: withdrawal_variation >= withdrawal_power[t+1] - withdrawal_power
+        - id: down_withdrawal_variation
+          expression: withdrawal_variation >= withdrawal_power - withdrawal_power[t+1]
+        # The cut through (max injection, withdrawal_at_max_injection) and (0, max withdrawal):
+        # the usual McCormick cut when withdrawal_at_max_injection is 0, looser otherwise.
+        - id: mccormick_cut
+          expression: is_mccormick_cut * (injection_power * (nominal_withdrawal_capacity * max_withdrawal_modulation - withdrawal_at_max_injection) + withdrawal_power * nominal_injection_capacity * max_injection_modulation) <= max_injection_modulation * nominal_injection_capacity * max_withdrawal_modulation * nominal_withdrawal_capacity
+      objective-contributions:
+        - id: objective
+          expression: sum(injection_cost * injection_power + withdrawal_cost * withdrawal_power + level_cost * level + injection_variation_penalty * injection_variation * is_injection_variation_penalized + withdrawal_variation_penalty * withdrawal_variation * is_withdrawal_variation_penalized + overflow_cost * overflow * is_overflow_allowed + hurdle_cost * (injection_power + withdrawal_power))
+      # Required by the short_term_storage category of antares_legacy_taxonomy
+      extra-outputs:
+        - id: profit
+          expression: floor((withdrawal_power - injection_power) * sum_connections(balance_port.price) + 0.5)
+      properties: # Required by the taxonomy category; GemsPy requires every component to set them
+        - id: carrier
+        - id: technology
+        - id: name
+
+    # Curtailment of a renewable generation modelled elsewhere (e.g. by a renewable
+    # cluster): the curtailed power is withdrawn from the area.
+    - id: renewable_curtailment
+      parameters:
+        - id: generation_cost # Positive cost of curtailing, per MWh: the marginal price is -generation_cost when curtailing
+          time-dependent: false
+          scenario-dependent: false
+        - id: available_power # Renewable generation that may be curtailed, in MW, as for antares_legacy_models.renewable
+          time-dependent: true
+          scenario-dependent: true
+        - id: non_curtailable_share # Between 0 and 1
+          time-dependent: true
+          scenario-dependent: true
+      variables:
+        - id: curtailed_power
+          lower-bound: 0
+          upper-bound: available_power * (1 - non_curtailable_share)
+          variable-type: continuous
+      ports:
+        - id: balance_port
+          type: flow
+      port-field-definitions:
+        - port: balance_port
+          field: flow
+          definition: -curtailed_power
+        - port: balance_port
+          field: spillage_bound
+          definition: 0
+        - port: balance_port
+          field: unsupplied_energy_bound
+          definition: 0
+      objective-contributions:
+        - id: objective
+          expression: sum(generation_cost * curtailed_power)
+      extra-outputs:
+        - id: non_curtailable_power
+          expression: available_power * non_curtailable_share
+        - id: non_curtailed_power # Curtailable power that is not curtailed
+          expression: available_power * (1 - non_curtailable_share) - curtailed_power
+
+    # Curtailment in 5 bands, each with its own share and cost. The bands are
+    # independent: this model is equivalent to 5 renewable_curtailment components
+    # (non_curtailable_share = 1 - curtailable_share_<i>).
+    - id: renewable_curtailment_bands
+      taxonomy-category: renewable_curtailment
+      parameters:
+        - id: available_power # Renewable generation that may be curtailed, in MW, as for antares_legacy_models.renewable
+          time-dependent: true
+          scenario-dependent: true
+        - id: generation_cost_1 # Positive cost of curtailing band 1, per MWh
+          time-dependent: false
+          scenario-dependent: false
+        - id: curtailable_share_1 # Between 0 and 1
+          time-dependent: true
+          scenario-dependent: true
+        - id: generation_cost_2
+          time-dependent: false
+          scenario-dependent: false
+        - id: curtailable_share_2
+          time-dependent: true
+          scenario-dependent: true
+        - id: generation_cost_3
+          time-dependent: false
+          scenario-dependent: false
+        - id: curtailable_share_3
+          time-dependent: true
+          scenario-dependent: true
+        - id: generation_cost_4
+          time-dependent: false
+          scenario-dependent: false
+        - id: curtailable_share_4
+          time-dependent: true
+          scenario-dependent: true
+        - id: generation_cost_5
+          time-dependent: false
+          scenario-dependent: false
+        - id: curtailable_share_5
+          time-dependent: true
+          scenario-dependent: true
+      variables:
+        - id: curtailed_power_1
+          lower-bound: 0
+          upper-bound: available_power * curtailable_share_1
+          variable-type: continuous
+        - id: curtailed_power_2
+          lower-bound: 0
+          upper-bound: available_power * curtailable_share_2
+          variable-type: continuous
+        - id: curtailed_power_3
+          lower-bound: 0
+          upper-bound: available_power * curtailable_share_3
+          variable-type: continuous
+        - id: curtailed_power_4
+          lower-bound: 0
+          upper-bound: available_power * curtailable_share_4
+          variable-type: continuous
+        - id: curtailed_power_5
+          lower-bound: 0
+          upper-bound: available_power * curtailable_share_5
+          variable-type: continuous
+      ports:
+        - id: balance_port
+          type: flow
+      port-field-definitions:
+        - port: balance_port
+          field: flow
+          definition: -(curtailed_power_1 + curtailed_power_2 + curtailed_power_3 + curtailed_power_4 + curtailed_power_5)
+        - port: balance_port
+          field: spillage_bound
+          definition: 0
+        - port: balance_port
+          field: unsupplied_energy_bound
+          definition: 0
+      objective-contributions:
+        - id: objective
+          expression: sum(generation_cost_1 * curtailed_power_1 + generation_cost_2 * curtailed_power_2 + generation_cost_3 * curtailed_power_3 + generation_cost_4 * curtailed_power_4 + generation_cost_5 * curtailed_power_5)
+      # Required by the renewable_curtailment category of antares_legacy_taxonomy
+      extra-outputs:
+        - id: curtailed_power
+          expression: curtailed_power_1 + curtailed_power_2 + curtailed_power_3 + curtailed_power_4 + curtailed_power_5
+        - id: minus_curtailed_power # Added to the generation of the curtailed cluster, it gives its actual generation
+          expression: -(curtailed_power_1 + curtailed_power_2 + curtailed_power_3 + curtailed_power_4 + curtailed_power_5)
+      properties: # Required by the taxonomy category; those of the curtailed cluster, to share its breakdown rows
+        - id: technology
+        - id: name
+
+    # Generation constraints: the generation of the clusters connected to
+    # generation_constraint_port (their generation_constraint_port), compared to
+    # right_hand_side + availability_coefficient * their availability.
+    - id: generation_constraint_hourly_less
+      parameters:
+        - id: right_hand_side
+          time-dependent: true
+          scenario-dependent: true
+        - id: availability_coefficient # Constant: if time-dependent, a daily constraint would get one row per time step
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: generation_constraint_port
+          type: generation_constraint
+      binding-constraints:
+        - id: hourly_constraint
+          expression: sum_connections(generation_constraint_port.generation) <= right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability)
+
+    - id: generation_constraint_hourly_greater
+      parameters:
+        - id: right_hand_side
+          time-dependent: true
+          scenario-dependent: true
+        - id: availability_coefficient # Constant: if time-dependent, a daily constraint would get one row per time step
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: generation_constraint_port
+          type: generation_constraint
+      binding-constraints:
+        - id: hourly_constraint
+          expression: sum_connections(generation_constraint_port.generation) >= right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability)
+
+    - id: generation_constraint_daily_less # Days of a weekly horizon (time steps 0 to 167)
+      parameters:
+        - id: right_hand_side
+          time-dependent: true
+          scenario-dependent: true
+        - id: availability_coefficient # Constant: if time-dependent, a daily constraint would get one row per time step
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: generation_constraint_port
+          type: generation_constraint
+      binding-constraints:
+        - id: daily_constraint_0
+          expression: sum(0 .. 23, sum_connections(generation_constraint_port.generation)) <= sum(0 .. 23, right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+        - id: daily_constraint_1
+          expression: sum(24 .. 47, sum_connections(generation_constraint_port.generation)) <= sum(24 .. 47, right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+        - id: daily_constraint_2
+          expression: sum(48 .. 71, sum_connections(generation_constraint_port.generation)) <= sum(48 .. 71, right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+        - id: daily_constraint_3
+          expression: sum(72 .. 95, sum_connections(generation_constraint_port.generation)) <= sum(72 .. 95, right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+        - id: daily_constraint_4
+          expression: sum(96 .. 119, sum_connections(generation_constraint_port.generation)) <= sum(96 .. 119, right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+        - id: daily_constraint_5
+          expression: sum(120 .. 143, sum_connections(generation_constraint_port.generation)) <= sum(120 .. 143, right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+        - id: daily_constraint_6
+          expression: sum(144 .. 167, sum_connections(generation_constraint_port.generation)) <= sum(144 .. 167, right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+
+    - id: generation_constraint_weekly_less
+      parameters:
+        - id: right_hand_side
+          time-dependent: true
+          scenario-dependent: true
+        - id: availability_coefficient # Constant: if time-dependent, a daily constraint would get one row per time step
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: generation_constraint_port
+          type: generation_constraint
+      binding-constraints:
+        - id: weekly_constraint
+          expression: sum(sum_connections(generation_constraint_port.generation)) <= sum(right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))
+
+    - id: generation_constraint_weekly_greater
+      parameters:
+        - id: right_hand_side
+          time-dependent: true
+          scenario-dependent: true
+        - id: availability_coefficient # Constant: if time-dependent, a daily constraint would get one row per time step
+          time-dependent: false
+          scenario-dependent: false
+      ports:
+        - id: generation_constraint_port
+          type: generation_constraint
+      binding-constraints:
+        - id: weekly_constraint
+          expression: sum(sum_connections(generation_constraint_port.generation)) >= sum(right_hand_side + availability_coefficient * sum_connections(generation_constraint_port.availability))

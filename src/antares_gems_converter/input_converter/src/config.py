@@ -11,6 +11,9 @@
 # This file is part of the Antares project.
 
 from dataclasses import fields
+from enum import Enum
+from types import UnionType
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from antares.craft.model.area import AreaProperties
 from antares.craft.model.binding_constraint import BindingConstraintProperties
@@ -25,6 +28,8 @@ from antares.craft.model.st_storage import (
     STStorageAdditionalConstraint,
     STStorageProperties,
 )
+from antares.craft.model.settings.advanced_parameters import AdvancedParameters
+from antares.craft.model.settings.optimization import OptimizationParameters
 from antares.craft.model.thermal import ThermalCluster, ThermalClusterProperties
 
 TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD = {
@@ -200,9 +205,54 @@ def _filter_keys(properties: type, data: type | None = None) -> set[str]:
     return keys
 
 
+# The type of an exclude entry on the study settings: when it matches, the
+# template applies to no object
+STUDY_ENTRY_TYPE = "study"
+
+
+def _setting_types(settings: type) -> dict[str, type]:
+    """{field: its type, without `| None`} of the scalar fields of `settings`
+    (a set, e.g. accuracy_on_correlation, can never equal a filter value)."""
+    types = {}
+    for key, hint in get_type_hints(settings).items():
+        if get_origin(hint) in (Union, UnionType):
+            hint = next(a for a in get_args(hint) if a is not type(None))
+        if isinstance(hint, type) and issubclass(hint, (bool, int, float, str, Enum)):
+            types[key] = hint
+    return types
+
+
+_SETTING_TYPES = {
+    "optimization_parameters": _setting_types(OptimizationParameters),
+    "advanced_parameters": _setting_types(AdvancedParameters),
+}
+# The study settings a `{type: study}` entry of an exclude can filter on:
+# {setting: attribute of the antares-craft StudySettings holding it}
+STUDY_SETTING_KEYS: dict[str, str] = {
+    key: attribute for attribute, types in _SETTING_TYPES.items() for key in types
+}
+# The settings of STUDY_SETTING_KEYS that are enums, and their enum
+STUDY_SETTING_ENUMS: dict[str, type[Enum]] = {
+    key: hint
+    for types in _SETTING_TYPES.values()
+    for key, hint in types.items()
+    if issubclass(hint, Enum)
+}
+
+
+def equals_value(actual: Any, value: Union[bool, float, str, None]) -> bool:
+    """Whether the scalar `actual` is the filter `value`: enums compared by
+    value, strings case-insensitively (as Antares does groups)."""
+    if isinstance(actual, Enum):
+        actual = actual.value
+    if isinstance(actual, str) and isinstance(value, str):
+        actual, value = actual.casefold(), value.casefold()
+    return bool(actual == value)
+
+
 # The keys the `filter` of an include or exclude entry can set, by entry type:
 # the properties and series of an object, or "value" for an area matrix (the
-# series itself, or its `column`)
+# series itself, or its `column`), or the study settings for "study"
 ENTRY_FILTER_KEYS: dict[str, set[str]] = {
     "area": _filter_keys(AreaProperties),
     "link": _filter_keys(LinkProperties, Link),
@@ -213,6 +263,7 @@ ENTRY_FILTER_KEYS: dict[str, set[str]] = {
     "binding_constraint": _filter_keys(BindingConstraintProperties),
     "st_storage_constraint": _filter_keys(STStorageAdditionalConstraint),
     **{matrix_type: {"value"} for matrix_type in MATRIX_TYPES_TO_GET_METHOD},
+    STUDY_ENTRY_TYPE: set(STUDY_SETTING_KEYS),
 }
 
 

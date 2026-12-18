@@ -14,7 +14,6 @@ instantiated for."""
 import fnmatch
 import logging
 from dataclasses import dataclass, field, replace
-from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Optional, Sequence, Union
 
@@ -26,8 +25,10 @@ from antares.craft.model.study import Study
 from antares_gems_converter.input_converter.src.config import (
     AREA_DATA_TYPES,
     MATRIX_TYPES_TO_GET_METHOD,
+    STUDY_SETTING_KEYS,
     TEMPLATE_CLUSTER_TYPE_TO_GET_METHOD,
     TIMESERIES_NAME_TO_METHOD,
+    equals_value,
 )
 from antares_gems_converter.input_converter.src.parsing import (
     ConversionTemplate,
@@ -40,11 +41,18 @@ from antares_gems_converter.input_converter.src.parsing import (
 MODEL_TEMPLATE_FOLDER = Path(__file__).parents[1] / "data" / "model_configuration"
 # The direct equivalents of the Antares objects: converted by default
 DEFAULT_TEMPLATE_FOLDER = MODEL_TEMPLATE_FOLDER / "antares_historic"
-# Each replaces a set of Antares objects that imitates another one (e.g. a
-# battery). Converted only if listed: the default templates convert them too
-ARTEFACT_TEMPLATE_FOLDER = MODEL_TEMPLATE_FOLDER / "modelling_artefacts"
-# Former model names (MODEL_NAME_TO_FILE_NAME keys), to help old configs
-RENAMED_TEMPLATES = {"hydro": "lt_storage", "short-term-storage": "st_storage"}
+# The models of libs/reference_models: alternatives to the default templates
+# (e.g. st_storage_mccormick), additions (generation constraints, curtailment)
+# or replacements of a set of Antares objects that imitates another one (a
+# battery). Converted only if listed
+REFERENCE_TEMPLATE_FOLDER = MODEL_TEMPLATE_FOLDER / "reference_models"
+# Former template names (and MODEL_NAME_TO_FILE_NAME keys), to help old configs
+RENAMED_TEMPLATES: dict[str, tuple[str, ...]] = {
+    "hydro": ("lt_storage",),
+    "short-term-storage": ("st_storage",),
+    # One per unit-commitment mode: the study settings keep one
+    "thermal": ("thermal_accurate", "thermal_milp", "thermal_fast"),
+}
 
 
 @dataclass(frozen=True)
@@ -132,7 +140,7 @@ def available_templates(
     A user template cannot have the name of a built-in one."""
     templates = {
         **discover_templates(DEFAULT_TEMPLATE_FOLDER, logger),
-        **discover_templates(ARTEFACT_TEMPLATE_FOLDER, logger),
+        **discover_templates(REFERENCE_TEMPLATE_FOLDER, logger),
     }
     if template_folder is not None:
         user_templates = discover_templates(template_folder, logger)
@@ -159,10 +167,13 @@ def select_templates(
     for model in models:
         matching = {n: t for n, t in templates.items() if fnmatch.fnmatchcase(n, model)}
         if not matching:
-            renamed = RENAMED_TEMPLATES.get(model)
+            renamed = RENAMED_TEMPLATES.get(model, ())
+            hint = " or ".join(f"'{name}'" for name in renamed)
+            if len(renamed) > 1:
+                hint += ": list them all, the study settings keep one"
             raise ValueError(
                 f"Unknown model '{model}' to convert"
-                + (f" (renamed '{renamed}')" if renamed else "")
+                + (f" (renamed {hint})" if renamed else "")
                 + f", expected template names or patterns among {list(templates)}"
             )
         selected.update(matching)
@@ -194,11 +205,7 @@ def _equals(actual: Any, value: Union[bool, float, str, None]) -> bool:
     if isinstance(actual, pd.DataFrame):
         # Also true for an empty series
         return bool((actual == 0).all().all())
-    if isinstance(actual, Enum):
-        actual = actual.value
-    if isinstance(actual, str) and isinstance(value, str):
-        actual, value = actual.casefold(), value.casefold()
-    return bool(actual == value)
+    return equals_value(actual, value)
 
 
 def _passes_filter(source: Any, entry: ObjectSelector) -> bool:
@@ -256,6 +263,25 @@ def matches(
         if ids_match and _passes_filter(obj.source, entry):
             return True
     return False
+
+
+def excluding_study_entry(
+    parameter: TemplateParameter, study: Study
+) -> Optional[ObjectSelector]:
+    """The first `{type: study}` entry of the `exclude` of `parameter` whose
+    filter the study settings match, or None if the template applies to the
+    study."""
+    entries = parameter.study_exclusions
+    if not entries:
+        return None
+    settings = study.get_settings()
+    for entry in entries:
+        if all(
+            _equals(getattr(getattr(settings, STUDY_SETTING_KEYS[key]), key), value)
+            for key, value in (entry.filter or {}).items()
+        ):
+            return entry
+    return None
 
 
 def _all_study_objects(
@@ -325,7 +351,14 @@ def study_objects(
     that `conversion_template` is instantiated for (see `_select`). A binding
     constraint comes with its terms, those of non-zero weight that each term
     parameter selects; one without active term (see `_active_terms`) is skipped,
-    as Antares does."""
+    as Antares does. None if the study settings match a `{type: study}` entry
+    of the exclude of the template."""
+    if entry := excluding_study_entry(conversion_template.parameter, study):
+        logger.info(
+            f"Template '{conversion_template.name}' not applied: the study "
+            f"settings match its exclude entry {entry.set_fields}"
+        )
+        return
     objects = _all_study_objects(conversion_template.for_each, study, areas)
     selected = _select(conversion_template.parameter, objects, logger)
     if conversion_template.for_each != ObjectKind.BINDING_CONSTRAINT:
@@ -372,7 +405,8 @@ def _select(
     """Yield the `objects` matching the `include` of `parameter`, if given,
     except those matching its `exclude` and the disabled ones."""
     include = parameter.include
-    exclude = parameter.exclude or []
+    # The study entries are checked once, in `study_objects`
+    exclude = parameter.object_exclusions
     for obj in objects:
         if include is not None and not matches(obj, include, parameter):
             continue
@@ -471,7 +505,11 @@ def check_include_matches_study(
     matches none of the study's objects of its kind, ignoring `exclude` and
     whether clusters are enabled: a misspelt id, or an area with no cluster of
     the parameter's type. An entry setting only a filter, with no id to
-    misspell, may match nothing (e.g. no weekly binding constraint): a warning."""
+    misspell, may match nothing (e.g. no weekly binding constraint): a warning.
+    Not checked when the template does not apply to the study (a `{type:
+    study}` entry of its exclude)."""
+    if excluding_study_entry(conversion_template.parameter, study):
+        return
     for parameter in conversion_template.all_parameters:
         if parameter.include is None:
             continue

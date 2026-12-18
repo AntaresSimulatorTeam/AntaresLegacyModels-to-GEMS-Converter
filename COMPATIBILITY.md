@@ -31,6 +31,8 @@ This table maps converter versions to the tool versions they are compatible with
 
 - **Antares Legacy Investment Candidates Library** — version tracked in `src/antares_gems_converter/libs/antares_legacy_investment_candidates/antares_legacy_investment_candidates.yml` (`library.version`). Independent versioning, same rules as above (Major for a new model); see its `CHANGELOG-antares_legacy_investment_candidates_library.md`.
 
+- **Andromede V1 Models Library** — version tracked in `src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml` (`library.version`). Independent versioning, same rules as above (Major for a new model); see its `CHANGELOG-andromede_v1_models_library.md`.
+
 - **Antares-Simulator** — tracked version in `dependencies.json` (`antares_simulator_version`). The version downloaded by CI and used for all tests.
 
 - **antares-craft** — pinned version in `pyproject.toml`. The library used to read Antares studies.
@@ -72,7 +74,8 @@ Runtime and development Python packages are pinned to exact versions in `pyproje
 |-----------|----------------|--------------|
 | Converter | 0.5.2 | `pyproject.toml` |
 | Antares Legacy Investment Candidates Library | 1.0.0 | `src/antares_gems_converter/libs/antares_legacy_investment_candidates/antares_legacy_investment_candidates.yml` |
-| Antares Legacy Models Library | 3.1.0 | `src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml` |
+| Antares Legacy Models Library | 4.0.0 | `src/antares_gems_converter/libs/antares_historic/antares_legacy_models.yml` |
+| Andromede V1 Models Library | 2.0.0 | `src/antares_gems_converter/libs/reference_models/andromede_v1_models.yml` |
 | Antares-Simulator | 10.2.1 | `dependencies.json` |
 | antares-craft | 0.21.0 | `pyproject.toml` |
 | GemsPy | 0.3.0 | `pyproject.toml` |

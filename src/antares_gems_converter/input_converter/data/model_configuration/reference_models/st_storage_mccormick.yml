@@ -1,0 +1,270 @@
+#
+# See AUTHORS.txt
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# This file is part of the Antares project.
+
+# The short-term storages of an Antares study, as st_storage.yml, with a hurdle cost and a
+# McCormick cut against simultaneous injection and withdrawal. List it instead of st_storage
+# (both give the same component ids). The component keeps the id and the scenario group of
+# st_storage, so the st_storage_constraint_* templates convert its additional constraints.
+# hurdle_cost, is_mccormick_cut and withdrawal_at_max_injection have no legacy counterpart:
+# 0, the legacy behaviour. Copy this template to a user template_folder, under another
+# name, to set them (e.g. is_mccormick_cut: 1).
+
+template:
+  name: st_storage_mccormick
+  generator-version-compatibility: X.Y #TODO: find this information
+  model: andromede-v1-models.short_term_storage_mccormick
+  template-parameters:
+    - type: st_storage
+      placeholders:
+        area: ${area}
+        cluster: ${st_storage}
+      description: "Area identifier for the component"
+      # exclude:
+
+  components:
+    - id: ${area}_short_term_storage_${st_storage}
+      scenario-group: st_storage_${area}_${st_storage}_group
+      parameters:
+        - id: reservoir_capacity
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: reservoir_capacity
+        - id: nominal_injection_capacity
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: injection_nominal_capacity
+        - id: nominal_withdrawal_capacity
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: withdrawal_nominal_capacity
+        - id: injection_efficiency
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: efficiency
+        - id: withdrawal_efficiency
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: efficiency_withdrawal
+        - id: lower_rule_curve
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: lower_rule_curve
+        - id: upper_rule_curve
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: upper_rule_curve
+        - id: max_injection_modulation
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: pmax_injection
+        - id: max_withdrawal_modulation
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: pmax_withdrawal
+        - id: inflows
+          time-dependent: true
+          scenario-dependent: true
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: storage_inflows
+        - id: initial_level
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: initial_level
+        - id: injection_cost
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: cost_injection
+        - id: withdrawal_cost
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: cost_withdrawal
+        - id: level_cost
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: cost_level
+        - id: is_overflow_allowed
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: allow_overflow
+        - id: is_injection_variation_penalized
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: penalize_variation_injection
+        - id: is_withdrawal_variation_penalized
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: penalize_variation_withdrawal
+        - id: injection_variation_penalty
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: cost_variation_injection
+        - id: withdrawal_variation_penalty
+          time-dependent: true
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: cost_variation_withdrawal
+        - id: overflow_cost
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: hydro
+              area: ${area}
+              field: overflow_spilled_cost_difference
+        - id: is_initial_level_optimized
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: initial_level_optim
+        - id: hurdle_cost # on injection and withdrawal
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: is_mccormick_cut # 1 to add the cut
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+        - id: withdrawal_at_max_injection # 0 for the usual cut
+          time-dependent: false
+          scenario-dependent: false
+          value:
+            constant: 0
+      properties:
+        - id: carrier
+          value:
+            constant: electricity
+        - id: technology
+          value:
+            object-properties:
+              type: st_storage
+              area: ${area}
+              cluster: ${st_storage}
+              field: group
+        - id: name
+          value:
+            constant: ${st_storage}
+
+  # For full modeler mode
+  connections:
+    - component1: ${area}_short_term_storage_${st_storage}
+      port1: balance_port
+      component2: ${area}_node
+      port2: balance_port
+
+  # For hybrid mode
+  area-connections:
+    - component: ${area}_short_term_storage_${st_storage}
+      port: balance_port
+      area: ${area}
+
+  legacy-objects-to-delete:
+    - type: st_storage
+      area: ${area}
+      cluster: ${st_storage}

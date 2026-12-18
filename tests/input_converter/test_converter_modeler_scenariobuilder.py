@@ -101,7 +101,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["area", "wind", "thermal"]
+            fr_wind, model_list=["area", "wind", "thermal_accurate"]
         )
         system, _ = converter.system_and_scenario_groups(converter.check_templates())
         converter.process_all()
@@ -145,7 +145,9 @@ class TestConverterScenarioBuilder:
         sb.thermal.get_cluster("fr", "gaz").set_new_scenario([2, None, 3])
         fr_wind.set_scenario_builder(sb)
 
-        converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["thermal_accurate"]
+        )
         with pytest.raises(ValueError, match=r"thermal fr / gaz.*MC years \[1\]"):
             converter.system_and_scenario_groups(converter.check_templates())
 
@@ -162,7 +164,9 @@ class TestConverterScenarioBuilder:
         sb.thermal.get_cluster("fr", "gaz").set_new_scenario(scenario)
         fr_wind.set_scenario_builder(sb)
 
-        converter = self._init_converter_from_study(fr_wind, model_list=["thermal"])
+        converter = self._init_converter_from_study(
+            fr_wind, model_list=["thermal_accurate"]
+        )
         system, groups = converter.system_and_scenario_groups(
             converter.check_templates()
         )
@@ -224,7 +228,7 @@ class TestConverterScenarioBuilder:
         fr_wind.set_scenario_builder(sb)
 
         converter = self._init_converter_from_study(
-            fr_wind, model_list=["wind", "thermal"], mode="hybrid"
+            fr_wind, model_list=["wind", "thermal_accurate"], mode="hybrid"
         )
         converter.process_all()
 
@@ -747,7 +751,7 @@ class TestScenarioGroupRules:
             study_input=study,
             logger=Logger(__name__, study.path),
             lib_paths=LIB_PATHS,
-            models_to_convert=["area", "wind", "thermal"],
+            models_to_convert=["area", "wind", "thermal_accurate"],
             output_path=study.path.parent / "converter_output" / study.path.name,
             modeler_scenario_builder_file=sb_file,
         )
@@ -796,7 +800,7 @@ class TestScenarioGroupRules:
         infos = [
             r for r in caplog.records if "legacy scenario builder not read" in r.message
         ]
-        assert len(infos) == 1 and "'thermal'" in infos[0].message
+        assert len(infos) == 1 and "'thermal_accurate'" in infos[0].message
 
     def test_user_group_with_a_single_series(self, fr_wind: Study, tmp_path: Path):
         # The group of the user file is kept, but a parameter reading a single
@@ -807,7 +811,7 @@ class TestScenarioGroupRules:
         sb_file.write_text("thermal_fr_gaz_group, 0 = 1")
         converter = self._converter(fr_wind, sb_file)
         system, groups = converter.system_and_scenario_groups(
-            {"thermal": self._template("thermal")}
+            {"thermal_accurate": self._template("thermal_accurate")}
         )
         assert groups == {}
         [gaz_component] = system.components
@@ -821,7 +825,7 @@ class TestScenarioGroupRules:
     ):
         templates = {
             "wind": self._template("wind"),
-            "thermal": self._template("thermal"),
+            "thermal_accurate": self._template("thermal_accurate"),
         }
 
         def unreadable():
@@ -852,7 +856,7 @@ class TestScenarioGroupRules:
             logger=Logger(__name__, fr_wind.path),
             mode="hybrid",
             lib_paths=LIB_PATHS,
-            models_to_convert=["wind", "thermal"],
+            models_to_convert=["wind", "thermal_accurate"],
             output_path=fr_wind.path.parent / "converter_output" / fr_wind.path.name,
             modeler_scenario_builder_file=sb_file,
         )
@@ -953,7 +957,7 @@ class TestScenarioGroupRules:
 
         monkeypatch.setattr(converter, "_component_schema", fail)
         _, groups = converter.system_and_scenario_groups(
-            {"thermal": self._template("thermal")}
+            {"thermal_accurate": self._template("thermal_accurate")}
         )
         assert groups == {}
 
@@ -963,7 +967,7 @@ class TestScenarioGroupRules:
         fr_wind.get_areas()["fr"].create_thermal_cluster(
             "coal", ThermalClusterProperties()
         )
-        templates = {"thermal": self._template("thermal")}
+        templates = {"thermal_accurate": self._template("thermal_accurate")}
         system, groups = self._converter(fr_wind).system_and_scenario_groups(templates)
         assert groups == {}
         assert all(c.scenario_group is None for c in system.components)
@@ -989,7 +993,11 @@ class TestScenarioGroupRules:
         several_series(fr_wind)
         self._set_sb(fr_wind, gaz=[2], coal=[2])
         converter = self._converter(fr_wind)
-        templates = {"thermal": self._template("thermal", "thermal_${area}_group")}
+        templates = {
+            "thermal_accurate": self._template(
+                "thermal_accurate", "thermal_${area}_group"
+            )
+        }
         system, groups = converter.system_and_scenario_groups(templates)
         assert [c.scenario_group for c in system.components] == ["thermal_fr_group"] * 2
         assert groups == {"thermal_fr_group": {0: 2}}
@@ -1001,7 +1009,9 @@ class TestScenarioGroupRules:
     def test_several_legacy_objects(self, fr_wind: Study):
         # A thermal component reading the series of its cluster and fr's wind
         several_series(fr_wind)
-        data = load_conversion_template("thermal").model_dump(exclude_unset=True)
+        data = load_conversion_template("thermal_accurate").model_dump(
+            exclude_unset=True
+        )
         parameters = data["components"][0]["parameters"]
         max_generation = next(
             p for p in parameters if p["id"] == "cluster_max_generation"
@@ -1013,7 +1023,7 @@ class TestScenarioGroupRules:
         min_generation["scenario_dependent"] = True
         min_generation["value"]["object_properties"]["field"] = "thermal_series"
         del min_generation["value"]["column"]
-        templates = {"thermal": ConversionTemplate.model_validate(data)}
+        templates = {"thermal_accurate": ConversionTemplate.model_validate(data)}
         # Same entries: the group is kept
         self._set_sb(fr_wind, wind=[2], gaz=[2])
         _, groups = self._converter(fr_wind).system_and_scenario_groups(templates)
@@ -1033,7 +1043,7 @@ class TestScenarioGroupRules:
         self._set_sb(fr_wind, wind=[2], gaz=[3])
         templates = {
             "wind": self._template("wind", "shared_group"),
-            "thermal": self._template("thermal", "shared_group"),
+            "thermal_accurate": self._template("thermal_accurate", "shared_group"),
         }
         with pytest.raises(ValueError, match="'shared_group'"):
             self._converter(fr_wind).system_and_scenario_groups(templates)
@@ -1055,10 +1065,12 @@ class TestScenarioGroupRules:
     def test_missing_legacy_object_raises(self, fr_wind: Study):
         # Only a misconfigured template reads a legacy object missing from the
         # study: the conversion stops
-        data = load_conversion_template("thermal").model_dump(exclude_unset=True)
+        data = load_conversion_template("thermal_accurate").model_dump(
+            exclude_unset=True
+        )
         for parameter in data["components"][0]["parameters"]:
             if parameter["value"].get("object_properties"):
                 parameter["value"]["object_properties"]["cluster"] = "missing"
-        templates = {"thermal": ConversionTemplate.model_validate(data)}
+        templates = {"thermal_accurate": ConversionTemplate.model_validate(data)}
         with pytest.raises(ValueError, match="no thermal fr / missing.*missing from"):
             self._converter(fr_wind).system_and_scenario_groups(templates)

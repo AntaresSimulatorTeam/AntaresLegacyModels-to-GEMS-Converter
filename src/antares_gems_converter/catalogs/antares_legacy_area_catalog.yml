@@ -244,10 +244,36 @@ catalog:
       terms-operator: sum
       time-operator: sum
 
+    # Available generation: the curtailment (RES_CURTAILMENT) is not deducted
     - id: RES_GENERATION
       terms:
         - taxonomy-category: renewable_fatal_generation
           output-id: generation_power
+          location-port: balance_port
+      breakdown:
+        - key: technology
+      terms-operator: sum
+      time-operator: sum
+
+    # Curtailed generation; no counterpart in the digest
+    - id: RES_CURTAILMENT
+      terms:
+        - taxonomy-category: renewable_curtailment
+          output-id: curtailed_power
+          location-port: balance_port
+      breakdown:
+        - key: technology
+      terms-operator: sum
+      time-operator: sum
+
+    # Actual generation: available minus curtailed; no counterpart in the digest
+    - id: RES_NET_GENERATION
+      terms:
+        - taxonomy-category: renewable_fatal_generation
+          output-id: generation_power
+          location-port: balance_port
+        - taxonomy-category: renewable_curtailment
+          output-id: minus_curtailed_power
           location-port: balance_port
       breakdown:
         - key: technology
