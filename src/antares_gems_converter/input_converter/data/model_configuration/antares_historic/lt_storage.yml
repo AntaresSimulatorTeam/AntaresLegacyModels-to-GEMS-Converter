@@ -36,7 +36,7 @@ template:
               field: reservoir_capacity
         - id: nominal_pumping_capacity
           time-dependent: true
-          scenario-dependent: true
+          scenario-dependent: false
           value:
             object-properties:
               type: hydro
@@ -45,7 +45,7 @@ template:
             column: 2
         - id: nominal_generation_capacity
           time-dependent: true
-          scenario-dependent: true
+          scenario-dependent: false
           value:
             object-properties:
               type: hydro
@@ -96,7 +96,7 @@ template:
               field: mod_inflows
         - id: initial_and_final_level
           time-dependent: true
-          scenario-dependent: true
+          scenario-dependent: false
           value:
             object-properties:
               type: hydro
